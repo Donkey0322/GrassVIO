@@ -1,0 +1,12 @@
+dataset/
+.venv/
+.ruff_cache/
+*.egg-info/
+__pycache__/
+*.pyc
+.DS_Store
+
+# RealSense rosbag recordings stay on the machine that captured them.
+*.db3
+*.db3-wal
+*.db3-shm

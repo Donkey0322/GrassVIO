@@ -1,0 +1,3 @@
+# The extractor itself uses the Python standard library.
+# imageio-ffmpeg supplies the ffmpeg binary used by --preview.
+imageio-ffmpeg

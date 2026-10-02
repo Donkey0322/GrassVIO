@@ -1,0 +1,1 @@
+# Keeps data/ in git. Recordings (*.db3) stay local and are not committed.
