@@ -1,1 +1,98 @@
 # GrassVIO
+
+Vegetation-aware visual front end for visual-inertial odometry. The current code extracts a RealSense rosbag into timestamped RGB, depth, gyroscope, and accelerometer files.
+
+## Development
+
+Python 3.11 or newer. From the repo root:
+
+```bash
+sh scripts/bootstrap_venv.sh
+source .venv/bin/activate
+```
+
+That creates `.venv`, installs this project in editable mode (`pip install -e .` via `requirements-dev.txt`), installs Ruff and Pyright, and links `ffmpeg` onto the virtual environment `PATH`. `ffmpeg` is only used by `--preview`.
+
+In Cursor, choose the workspace interpreter `.venv/bin/python`. The recommended extensions are Python (`ms-python.python`) and Ruff (`charliermarsh.ruff`). After installing them, reload the window so format-on-save picks up the workspace settings.
+
+| Path | Role |
+| --- | --- |
+| `src/extract_bag/` | Extractor package. Run it with `python3 -m extract_bag`. |
+| `scripts/` | Setup only. `bootstrap_venv.sh` lives here. |
+| `data/` | Local recordings. `data/.gitkeep` keeps the folder in git. `*.db3` is ignored. |
+| `dataset/` | Extractor output. Ignored. |
+| `pyproject.toml` | Package metadata, Ruff, and Pyright. |
+| `.vscode/settings.json` | Workspace interpreter, Ruff format-on-save, Pyright strict. |
+
+Ruff is the formatter and linter (line length 100). Pyright runs in strict mode. This workspace leaves Flake8 disabled and uses Ruff for both jobs. Before handing off a change:
+
+```bash
+ruff check src
+ruff format src
+pyright
+```
+
+The extractor reads `topics` and `messages` from the bag and decodes CDR itself, so a ROS 2 install and a sibling `metadata.yaml` are unnecessary. Stream topics are chosen from message type, topic name, and, for images, pixel encoding.
+
+## Run
+
+```bash
+python3 -m extract_bag data/20260926_102608b.db3
+```
+
+The default output directory is `dataset/<bag stem>/`. Pass `--output` to choose another directory.
+
+Required streams are RGB, depth, gyro, and accel. If one is missing, or if more than one topic matches it, the script stops and names the candidates. Per-frame metadata is optional. A missing metadata topic leaves the global-time columns empty and prints a warning.
+
+Re-running replaces only the extractor's own products:
+
+- `rgb/<digits>.png` and `depth/<digits>.png`
+- `rgb_timestamps.csv`, `depth_timestamps.csv`, `gyro.csv`, `accel.csv`
+- `metadata.json`
+- `preview.mp4`, which is removed even when `--preview` is not passed
+
+Any other file in the output directory is left alone. If a run fails halfway, run it again; a partial directory should not be used.
+
+## Output
+
+```text
+dataset/20260926_102608b/
+├── rgb/                    # lossless RGB PNG
+├── depth/                  # lossless 16-bit grayscale PNG
+├── rgb_timestamps.csv
+├── depth_timestamps.csv
+├── gyro.csv                # rad/s
+├── accel.csv               # m/s^2
+└── metadata.json
+```
+
+RGB PNGs are standard RGB. A `bgr8` source is swapped to RGB; this recording is `rgb8`, so the bytes are unchanged. Depth PNGs are 16-bit grayscale. PNG stores those samples big-endian, and the values are the original `mono16` pixels, including zeros. They are not scaled and not converted to 8-bit.
+
+Depth in meters is `pixel * depth_units`. For this recording `depth_units` is `0.001`, under `streams.depth.depth_units` in `metadata.json`.
+
+Gyroscope columns are `angular_velocity_x/y/z` in rad/s. Accelerometer columns are `linear_acceleration_x/y/z` in m/s^2. Orientation is not available (`orientation_covariance[0] = -1`). On this recording the accelerometer magnitude is about one g, which matches those units.
+
+## Timestamps
+
+Each CSV has more than one clock. Do not mix them.
+
+| Column                | Meaning                                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `timestamp_ns`        | rosbag2 `messages.timestamp`, integer nanoseconds. Relative bag clock, not Unix time. Copied exactly.                                                              |
+| `header_stamp_ns`     | `sensor_msgs/Header` stamp in nanoseconds. In this recording it equals `timestamp_ns` for every RGB, depth, gyro, and accel sample.                                |
+| `global_timestamp`    | RealSense metadata field `timestamp`, original millisecond text. This recording uses the Global Time domain. Keep it as text; a binary float does not preserve it. |
+| `global_timestamp_ns` | That same value converted to integer nanoseconds. Use this to align RGB, depth, gyro, and accel.                                                                   |
+| `system_time`         | RealSense host clock, original text.                                                                                                                               |
+| `metadata`            | Full per-frame metadata string. `Frame Timestamp` is the device clock in microseconds for the same capture events as `global_timestamp`.                           |
+
+`timestamp_ns` is the right column to preserve the bag. It is a poor cross-sensor capture clock in this recording: image bag times are biased by several milliseconds, and IMU bag times arrive in bursts instead of the steady 200 Hz gyro / 100 Hz accel sensor period. `global_timestamp_ns` follows the sensor clock.
+
+The extractor prints nearest-sample offsets between RGB and the other streams on both clocks. Those numbers are diagnostics. Nothing is paired by filename, dropped, reordered, or interpolated. On this recording the same RGB and depth index happens to be the same hardware frame, about 33 µs apart in global time, but index pairing is not a rule for the next recording.
+
+## Preview video
+
+```bash
+python3 -m extract_bag data/20260926_102608b.db3 --preview
+```
+
+Activate `.venv` first so `ffmpeg` is on `PATH`. The file is `preview.mp4` in the output directory. It plays the RGB PNGs at the nominal stream rate for inspection. It is not a substitute for `rgb/` and the timestamp CSV.
