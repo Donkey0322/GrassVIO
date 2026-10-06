@@ -53,7 +53,7 @@ class OrbShiftTest(unittest.TestCase):
     def test_unknown_method_is_rejected(self) -> None:
         image_a, image_b = _picture(15)
         with self.assertRaises(FeatureError):
-            match_method("sift", image_a, image_b)
+            match_method("not-a-method", image_a, image_b)
 
 
 if __name__ == "__main__":

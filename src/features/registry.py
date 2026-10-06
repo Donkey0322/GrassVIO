@@ -8,12 +8,17 @@ from __future__ import annotations
 
 import numpy as np
 
+from .bfm import Bfm
 from .errors import FeatureError
+from .hog import Hog
 from .interface import FeatureMethod
 from .orb import Orb
+from .sift import Sift
 from .types import MatchResult
 
-MATCHERS: dict[str, FeatureMethod] = {method.name: method for method in (Orb(),)}
+MATCHERS: dict[str, FeatureMethod] = {
+    method.name: method for method in (Orb(), Sift(), Hog(), Bfm())
+}
 
 
 def match_method(name: str, gray_a: np.ndarray, gray_b: np.ndarray) -> MatchResult:
