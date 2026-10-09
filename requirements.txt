@@ -1,4 +1,5 @@
 # The extractor itself uses the Python standard library.
 # imageio-ffmpeg supplies the ffmpeg binary used by --preview.
 imageio-ffmpeg
-opencv-python-headless
+# HOG needs cv2.HOGDescriptor, which was removed in OpenCV 5.
+opencv-python-headless<5
