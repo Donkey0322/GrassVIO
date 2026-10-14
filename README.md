@@ -98,3 +98,47 @@ python3 -m extract_bag data/20260926_102608b.db3 --preview
 ```
 
 Activate `.venv` first so `ffmpeg` is on `PATH`. The file is `preview.mp4` in the output directory. It plays the RGB PNGs at the nominal stream rate for inspection. It is not a substitute for `rgb/` and the timestamp CSV.
+
+## Synthetic feature benchmark
+
+Evaluate ORB, SIFT, HOG, and BFM against known 2-D translations and rotations:
+
+```bash
+python3 -m features.synthetic dataset/20260926_102706d
+```
+
+By default the command evenly samples the first, middle, and last RGB frames. Use `--sample 5`
+for five frames, or repeat `--frame` to choose exact indices. It creates transformed images from
+each real RGB frame, then evaluates every method against the exact affine transform used to make
+each image. A match within 3 pixels of its ground-truth position is correct; change this with
+`--tolerance`.
+
+Results are written under `dataset/<recording>/features/synthetic/frame_<index>/`:
+
+- `results.csv`: detection repeatability, retention, match precision, pixel error, descriptor
+  ratio, RANSAC selection, and runtime.
+- `matches.csv`: every match with best/second-best distance, ratio, margin, ground-truth pixel
+  error, correct/incorrect label, and whether selection kept it.
+- `match_precision.svg`: correct-match fraction for all transformations.
+- `selected_match_precision.svg`: correct-match fraction after ratio and RANSAC selection.
+- `feature_retention.svg`: fraction of visible source detections found again.
+- `images/`: the generated translation and rotation trials.
+
+When several frames are used, their combined CSV and mean charts are under
+`features/synthetic/summary/`.
+
+This is a controlled 2-D benchmark. It does not estimate or claim the real camera motion in the
+recorded sequence. A later depth benchmark will use camera intrinsics, depth, and a known 3-D
+transform.
+
+Simulator output can use the JSON contract in `examples/simulator_manifest.example.json`. Each
+pair supplies two image paths and a source-to-target ground-truth homography. Camera `K`, `R`, and
+`t` can be included now and retained for the later motion test:
+
+```bash
+python3 -m features.simulator path/to/manifest.json
+```
+
+This writes `feature_results.csv` and `feature_results_matches.csv` beside the manifest. A
+homography or equivalent correspondence map is still required for pixel-level scoring: `R`, `t`,
+and `K` alone do not determine where a pixel moves without depth or a plane model.

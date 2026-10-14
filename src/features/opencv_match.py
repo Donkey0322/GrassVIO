@@ -12,7 +12,8 @@ from typing import Protocol, cast
 import cv2
 import numpy as np
 
-from .types import Keypoint, MatchPair, MatchResult
+from .descriptor_pair import pair_descriptors
+from .types import Keypoint, MatchResult
 
 _NORMS = {"hamming": cv2.NORM_HAMMING, "l2": cv2.NORM_L2}
 
@@ -20,14 +21,6 @@ _NORMS = {"hamming": cv2.NORM_HAMMING, "l2": cv2.NORM_L2}
 class _HasPt(Protocol):
     @property
     def pt(self) -> tuple[float, float]: ...
-
-
-class _HasMatch(Protocol):
-    @property
-    def queryIdx(self) -> int: ...
-
-    @property
-    def trainIdx(self) -> int: ...
 
 
 def match_with(create_name: str, norm: str, gray_a: np.ndarray, gray_b: np.ndarray) -> MatchResult:
@@ -47,12 +40,10 @@ def match_with(create_name: str, norm: str, gray_a: np.ndarray, gray_b: np.ndarr
     points_b = _keypoints(raw_b)
     if desc_a is None or desc_b is None or not points_a or not points_b:
         return {"points_a": points_a, "points_b": points_b, "matches": []}
-    matcher = cv2.BFMatcher(_NORMS[norm], crossCheck=True)
-    raw_matches = matcher.match(desc_a, desc_b)
     return {
         "points_a": points_a,
         "points_b": points_b,
-        "matches": _pairs(raw_matches, points_a, points_b),
+        "matches": pair_descriptors(points_a, desc_a, points_b, desc_b, _NORMS[norm]),
     }
 
 
@@ -65,28 +56,3 @@ def _keypoints(raw: object) -> list[Keypoint]:
         x, y = located.pt
         points.append({"x": float(x), "y": float(y)})
     return points
-
-
-def _pairs(
-    raw_matches: object,
-    points_a: list[Keypoint],
-    points_b: list[Keypoint],
-) -> list[MatchPair]:
-    pairs: list[MatchPair] = []
-    for item in cast(tuple[object, ...], raw_matches):
-        found = cast(_HasMatch, item)
-        index_a = int(found.queryIdx)
-        index_b = int(found.trainIdx)
-        point_a = points_a[index_a]
-        point_b = points_b[index_b]
-        pairs.append(
-            {
-                "index_a": index_a,
-                "index_b": index_b,
-                "x_a": point_a["x"],
-                "y_a": point_a["y"],
-                "x_b": point_b["x"],
-                "y_b": point_b["y"],
-            }
-        )
-    return pairs
