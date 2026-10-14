@@ -131,14 +131,43 @@ This is a controlled 2-D benchmark. It does not estimate or claim the real camer
 recorded sequence. A later depth benchmark will use camera intrinsics, depth, and a known 3-D
 transform.
 
-Simulator output can use the JSON contract in `examples/simulator_manifest.example.json`. Each
-pair supplies two image paths and a source-to-target ground-truth homography. Camera `K`, `R`, and
-`t` can be included now and retained for the later motion test:
+Generate known 6-DoF viewpoints with Julius's planar simulator, then score the four methods
+against the written homography. The local report batch used this exact generate command:
 
 ```bash
-python3 -m features.simulator path/to/manifest.json
+python3 -m simulate dataset/20260926_102706d \
+  --out dataset/sim_102706d_frame0 \
+  --frame 0 \
+  --height 1.0 \
+  --samples 6 \
+  --motion-xyz 0.05 0.03 0.00 \
+  --motion-rpy 0 0 0 \
+  --sigma-xyz 0.02 0.02 0.03 \
+  --sigma-rpy 3 3 5 \
+  --seed 1 \
+  --preview
+python3 -m features.simulator dataset/sim_102706d_frame0
 ```
 
-This writes `feature_results.csv` and `feature_results_matches.csv` beside the manifest. A
-homography or equivalent correspondence map is still required for pixel-level scoring: `R`, `t`,
-and `K` alone do not determine where a pixel moves without depth or a plane model.
+Cite those flags in the report. Mean motion is a small translation; the rotation on each pair
+comes from `--sigma-rpy`. `--seed 1` makes the six viewpoints repeatable. The simulator also
+writes `simulate_args.json` next to the images.
+
+`python3 -m features.simulator` also accepts the older pair-list JSON in
+`examples/simulator_manifest.example.json`. Julius's `simulation_ground_truth.json` is an array of
+frames; the evaluator pairs the source copy with every later simulated image and uses the stored
+`homography`, `r10`, and `t10`. Camera `K` comes from `src/simulate/camera.py` when the Julius
+file does not include it. A match is correct at 3 px versus that homography; selection is Lowe
+ratio 0.8 then RANSAC at 3 px.
+
+Results are written under `features/simulator/`:
+
+- `run.json`: evaluate settings plus the generate command when `simulate_args.json` is present
+- `analysis.md`: report-ready tables, commands, and observations
+- `results.csv`: per-pair motion, retention, precision, selected precision, descriptor
+  ratio/margin, and runtime
+- `summary.csv`: one pooled row per method
+- `ratio_precision_recall.csv`: Lowe-ratio sweep
+- `results_matches.csv`: every match with descriptor ratio, ground-truth pixel error, and whether
+  selection kept it
+- charts of precision, retention, and error versus rotation, translation, and image-center shift

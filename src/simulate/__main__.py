@@ -8,6 +8,7 @@ import argparse
 import csv
 import json
 import math
+import shlex
 import sys
 from pathlib import Path
 
@@ -283,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest = args.out / "simulation_ground_truth.json"
     manifest.write_text(json.dumps(ground_truth, indent=2) + "\n")
+    _write_simulate_args(args, sys.argv[1:] if argv is None else argv)
     print(f"wrote {total} RGB, depth, geometry depth, and valid mask frames to {args.out}")
     print(f"ground truth: {manifest}")
     print(f"source dataset real RGB frames: {source_count}")
@@ -292,6 +294,35 @@ def main(argv: list[str] | None = None) -> int:
         _write_preview(preview_path, preview_images)
         print(f"preview: {preview_path}")
     return 0
+
+
+def _write_simulate_args(args: argparse.Namespace, argv: list[str]) -> None:
+    """Keep the exact generate command next to the images for the report."""
+    argv_parts = ["python3", "-m", "simulate", *[str(part) for part in argv]]
+    record = {
+        "command": shlex.join(argv_parts),
+        "argv": argv_parts,
+        "parsed": {
+            "dataset": str(args.dataset),
+            "out": str(args.out),
+            "frame": int(args.frame),
+            "height": float(args.height),
+            "initial_rpy": [float(value) for value in args.initial_rpy],
+            "samples": int(args.samples),
+            "motion_xyz": [float(value) for value in args.motion_xyz],
+            "motion_rpy": [float(value) for value in args.motion_rpy],
+            "sigma_xyz": [float(value) for value in args.sigma_xyz],
+            "sigma_rpy": [float(value) for value in args.sigma_rpy],
+            "seed": int(args.seed),
+            "imu_dt": float(args.imu_dt),
+            "gyro_rate": float(args.gyro_rate),
+            "accel_rate": float(args.accel_rate),
+            "preview": bool(args.preview),
+        },
+    }
+    path = args.out / "simulate_args.json"
+    path.write_text(json.dumps(record, indent=2) + "\n")
+    print(f"command: {path}")
 
 
 if __name__ == "__main__":
