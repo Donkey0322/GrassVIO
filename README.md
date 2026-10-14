@@ -153,12 +153,10 @@ Cite those flags in the report. Mean motion is a small translation; the rotation
 comes from `--sigma-rpy`. `--seed 1` makes the six viewpoints repeatable. The simulator also
 writes `simulate_args.json` next to the images.
 
-`python3 -m features.simulator` also accepts the older pair-list JSON in
-`examples/simulator_manifest.example.json`. Julius's `simulation_ground_truth.json` is an array of
-frames; the evaluator pairs the source copy with every later simulated image and uses the stored
-`homography`, `r10`, and `t10`. Camera `K` comes from `src/simulate/camera.py` when the Julius
-file does not include it. A match is correct at 3 px versus that homography; selection is Lowe
-ratio 0.8 then RANSAC at 3 px.
+`python3 -m features.simulator` reads Julius's `simulation_ground_truth.json`: it pairs the
+source copy with every later simulated image and uses the stored `homography`, `r10`, and `t10`.
+Camera `K` comes from `src/simulate/camera.py`. A match is correct at 3 px versus that
+homography; selection is Lowe ratio 0.8 then RANSAC at 3 px.
 
 Results are written under `features/simulator/`:
 

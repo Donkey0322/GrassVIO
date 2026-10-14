@@ -19,6 +19,13 @@ from .types import MatchResult
 MATCHERS: dict[str, FeatureMethod] = {
     method.name: method for method in (Orb(), Sift(), Hog(), Bfm())
 }
+METHOD_NAMES: tuple[str, ...] = tuple(MATCHERS)
+METHOD_COLORS = {
+    "orb": "#2563eb",
+    "sift": "#dc2626",
+    "hog": "#16a34a",
+    "bfm": "#9333ea",
+}
 
 
 def match_method(name: str, gray_a: np.ndarray, gray_b: np.ndarray) -> MatchResult:

@@ -59,26 +59,38 @@ def list_frames(dataset: Path) -> list[Frame]:
 
 
 def gray_of(dataset: Path, frame: Frame) -> np.ndarray:
-    path = dataset / "rgb" / frame.filename
-    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    if image is None:
-        raise FeatureError(f"could not read {path}")
-    return _gray(image)
+    return read_gray(dataset / "rgb" / frame.filename)
 
 
 def load_frame(dataset: Path, index: int) -> tuple[Frame, np.ndarray]:
-    frame = _frame_record(dataset / "rgb_timestamps.csv", index)
-    path = dataset / "rgb" / frame.filename
-    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    for frame in list_frames(dataset):
+        if frame.index != index:
+            continue
+        path = dataset / "rgb" / frame.filename
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if image is None:
+            raise FeatureError(f"could not read {path}")
+        return frame, image
+    raise FeatureError(f"frame {index} is not in {dataset / 'rgb_timestamps.csv'}")
+
+
+def read_gray(path: Path) -> np.ndarray:
+    image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if image is None:
         raise FeatureError(f"could not read {path}")
-    return frame, image
+    return image
+
+
+def as_gray(image: np.ndarray) -> np.ndarray:
+    if image.ndim == 2:
+        return image
+    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
 def preview_matches(dataset: Path, method: str, index_a: int, index_b: int) -> MatchPreview:
     frame_a, image_a = load_frame(dataset, index_a)
     frame_b, image_b = load_frame(dataset, index_b)
-    result = match_method(method, _gray(image_a), _gray(image_b))
+    result = match_method(method, as_gray(image_a), as_gray(image_b))
     stem_a = Path(frame_a.filename).stem
     stem_b = Path(frame_b.filename).stem
     preview = dataset / "features" / f"{method}_{stem_a}_{stem_b}.png"
@@ -103,27 +115,6 @@ def preview_matches(dataset: Path, method: str, index_a: int, index_b: int) -> M
         preview=preview,
         followed_preview=followed_preview,
     )
-
-
-def _frame_record(csv_path: Path, index: int) -> Frame:
-    if not csv_path.is_file():
-        raise FeatureError(f"timestamp table not found: {csv_path}")
-    with csv_path.open(newline="") as handle:
-        for row in csv.DictReader(handle):
-            if row.get("index") != str(index):
-                continue
-            filename = row.get("filename") or ""
-            stamp = row.get("global_timestamp_ns") or ""
-            if not filename or not stamp:
-                raise FeatureError(f"frame {index} in {csv_path} has no filename or global time")
-            return Frame(index, filename, int(stamp))
-    raise FeatureError(f"frame {index} is not in {csv_path}")
-
-
-def _gray(image: np.ndarray) -> np.ndarray:
-    if image.ndim == 2:
-        return image
-    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
 def _draw(image_a: np.ndarray, image_b: np.ndarray, result: MatchResult) -> np.ndarray:

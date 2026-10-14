@@ -16,24 +16,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-import cv2
 import numpy as np
 
 from simulate.camera import COLOR
 
 from .errors import FeatureError
-from .registry import MATCHERS, match_method
-from .selection import select_matches, selected_result
-from .simulator_report import write_simulator_report
-from .synthetic import (
+from .match import list_frames, read_gray
+from .registry import METHOD_NAMES, match_method
+from .score import (
     MatchAuditRow,
     audit_matches,
+    csv_float,
     evaluate_result,
+    median_audit,
     transform_point,
     write_match_audit,
 )
+from .selection import select_matches, selected_result
+from .simulator_report import write_simulator_report
 
-_METHODS = ("orb", "sift", "hog", "bfm")
+_METHODS = METHOD_NAMES
 _Matrix = np.ndarray[tuple[int, int], np.dtype[np.float64]]
 
 
@@ -114,7 +116,7 @@ class SimulatorOutput:
 
 
 def load_manifest(path: Path) -> SimulatorManifest:
-    """Read a pair-list JSON, or Julius's ``simulation_ground_truth.json``.
+    """Read Julius's ``simulation_ground_truth.json``.
 
     A directory is treated as a simulator output folder. Homography is required
     for pixel scoring. ``R`` and ``t`` are kept for the later motion test.
@@ -124,51 +126,11 @@ def load_manifest(path: Path) -> SimulatorManifest:
         raw = cast(object, json.loads(manifest_path.read_text()))
     except (OSError, json.JSONDecodeError) as exc:
         raise FeatureError(f"could not read simulator manifest {manifest_path}: {exc}") from exc
-    if isinstance(raw, list):
-        return _from_julius(manifest_path, raw)
-    root = _dict(raw, "manifest")
-    camera_value = root.get("camera_matrix")
-    camera_matrix = None if camera_value is None else _matrix(camera_value, 3, 3, "camera_matrix")
-    pair_values = _list(root.get("pairs"), "pairs")
-    pairs: list[SimulatorPair] = []
-    for index, value in enumerate(pair_values):
-        item = _dict(value, f"pairs[{index}]")
-        pair_id = _string(item.get("id"), f"pairs[{index}].id")
-        image_a = manifest_path.parent / _string(item.get("image_a"), f"{pair_id}.image_a")
-        image_b = manifest_path.parent / _string(item.get("image_b"), f"{pair_id}.image_b")
-        homography = _matrix(
-            item.get("ground_truth_homography"),
-            3,
-            3,
-            f"{pair_id}.ground_truth_homography",
+    if not isinstance(raw, list):
+        raise FeatureError(
+            "simulator ground truth must be Julius's frame list (simulation_ground_truth.json)"
         )
-        rotation_value = item.get("rotation_a_to_b")
-        rotation = (
-            None
-            if rotation_value is None
-            else _matrix(rotation_value, 3, 3, f"{pair_id}.rotation_a_to_b")
-        )
-        translation_value = item.get("translation_m")
-        translation = (
-            None
-            if translation_value is None
-            else _vector3(translation_value, f"{pair_id}.translation_m")
-        )
-        pairs.append(
-            SimulatorPair(
-                pair_id,
-                image_a,
-                image_b,
-                homography,
-                rotation,
-                translation,
-                None,
-                None,
-            )
-        )
-    if not pairs:
-        raise FeatureError("simulator manifest has no pairs")
-    return SimulatorManifest(manifest_path, camera_matrix, tuple(pairs))
+    return _from_julius(manifest_path, raw)
 
 
 def _manifest_file(path: Path) -> Path:
@@ -217,18 +179,9 @@ def _from_julius(manifest_path: Path, raw: list[object]) -> SimulatorManifest:
 
 
 def _rgb_names(root: Path) -> dict[int, str]:
-    table = root / "rgb_timestamps.csv"
+    if (root / "rgb_timestamps.csv").is_file():
+        return {frame.index: frame.filename for frame in list_frames(root)}
     names: dict[int, str] = {}
-    if table.is_file():
-        with table.open(newline="") as handle:
-            for row in csv.DictReader(handle):
-                index = row.get("index") or ""
-                filename = row.get("filename") or ""
-                if not index or not filename:
-                    raise FeatureError(f"{table} has a row without index or filename")
-                names[int(index)] = filename
-        if names:
-            return names
     rgb_dir = root / "rgb"
     if rgb_dir.is_dir():
         for path in sorted(rgb_dir.glob("*.png")):
@@ -249,8 +202,8 @@ def run_manifest(
     rows: list[SimulatorRow] = []
     match_rows: list[MatchAuditRow] = []
     for pair_index, pair in enumerate(manifest.pairs):
-        image_a = _read_gray(pair.image_a)
-        image_b = _read_gray(pair.image_b)
+        image_a = read_gray(pair.image_a)
+        image_b = read_gray(pair.image_b)
         if image_a.shape[:2] != image_b.shape[:2]:
             raise FeatureError(
                 f"simulator pair {pair.pair_id!r} has different image sizes: "
@@ -263,8 +216,6 @@ def run_manifest(
         tx, ty, tz = _xyz(pair.translation_m)
         roll, pitch, yaw = _xyz(pair.motion_rpy)
         for method in _METHODS:
-            if method not in MATCHERS:
-                raise FeatureError(f"method {method!r} is not registered")
             started = time.perf_counter()
             result = match_method(method, image_a, image_b)
             runtime_ms = (time.perf_counter() - started) * 1000.0
@@ -331,12 +282,12 @@ def run_manifest(
                     selected_precision=selected_precision,
                     selected_median_error_px=selected_error,
                     correct_retention=selected_correct / correct if correct else 0.0,
-                    median_ratio=_median_field(audits, "ratio", None),
-                    median_ratio_correct=_median_field(audits, "ratio", True),
-                    median_ratio_wrong=_median_field(audits, "ratio", False),
-                    median_margin=_median_field(audits, "margin", None),
-                    median_margin_correct=_median_field(audits, "margin", True),
-                    median_margin_wrong=_median_field(audits, "margin", False),
+                    median_ratio=median_audit(audits, "ratio", None),
+                    median_ratio_correct=median_audit(audits, "ratio", True),
+                    median_ratio_wrong=median_audit(audits, "ratio", False),
+                    median_margin=median_audit(audits, "margin", None),
+                    median_margin_correct=median_audit(audits, "margin", True),
+                    median_margin_wrong=median_audit(audits, "margin", False),
                     runtime_ms=runtime_ms,
                 )
             )
@@ -413,14 +364,14 @@ def _write_rows(path: Path, rows: list[SimulatorRow]) -> None:
                     row.image_a,
                     row.image_b,
                     row.method,
-                    _csv_float(row.translation_norm_m),
-                    _csv_float(row.tx_m),
-                    _csv_float(row.ty_m),
-                    _csv_float(row.tz_m),
-                    _csv_float(row.rotation_deg),
-                    _csv_float(row.roll_deg),
-                    _csv_float(row.pitch_deg),
-                    _csv_float(row.yaw_deg),
+                    csv_float(row.translation_norm_m),
+                    csv_float(row.tx_m),
+                    csv_float(row.ty_m),
+                    csv_float(row.tz_m),
+                    csv_float(row.rotation_deg),
+                    csv_float(row.roll_deg),
+                    csv_float(row.pitch_deg),
+                    csv_float(row.yaw_deg),
                     f"{row.image_shift_px:.6f}",
                     row.detected_a,
                     row.detected_b,
@@ -439,22 +390,15 @@ def _write_rows(path: Path, rows: list[SimulatorRow]) -> None:
                     f"{row.selected_precision:.6f}",
                     f"{row.selected_median_error_px:.6f}",
                     f"{row.correct_retention:.6f}",
-                    _csv_float(row.median_ratio),
-                    _csv_float(row.median_ratio_correct),
-                    _csv_float(row.median_ratio_wrong),
-                    _csv_float(row.median_margin),
-                    _csv_float(row.median_margin_correct),
-                    _csv_float(row.median_margin_wrong),
+                    csv_float(row.median_ratio),
+                    csv_float(row.median_ratio_correct),
+                    csv_float(row.median_ratio_wrong),
+                    csv_float(row.median_margin),
+                    csv_float(row.median_margin_correct),
+                    csv_float(row.median_margin_wrong),
                     f"{row.runtime_ms:.3f}",
                 ]
             )
-
-
-def _read_gray(path: Path) -> np.ndarray:
-    image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-    if image is None:
-        raise FeatureError(f"could not read simulator image {path}")
-    return image
 
 
 def _dict(value: object, label: str) -> dict[str, object]:
@@ -472,12 +416,6 @@ def _list(value: object, label: str) -> list[object]:
     if not isinstance(value, list):
         raise FeatureError(f"{label} must be a list")
     return cast(list[object], value)
-
-
-def _string(value: object, label: str) -> str:
-    if not isinstance(value, str) or not value:
-        raise FeatureError(f"{label} must be a non-empty string")
-    return value
 
 
 def _number(value: object, label: str) -> float:
@@ -560,31 +498,6 @@ def _image_shift_px(homography: _Matrix, width: int, height: int) -> float:
     center_y = (height - 1) / 2.0
     target_x, target_y = transform_point(homography, center_x, center_y)
     return math.hypot(target_x - center_x, target_y - center_y)
-
-
-def _median_field(
-    rows: list[MatchAuditRow],
-    field: str,
-    correct: bool | None,
-) -> float | None:
-    values: list[float] = []
-    for row in rows:
-        if correct is not None and row.correct != correct:
-            continue
-        value = getattr(row, field)
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            values.append(float(value))
-    if not values:
-        return None
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) / 2.0
-
-
-def _csv_float(value: float | None) -> str:
-    return "" if value is None else f"{value:.6f}"
 
 
 def parse_args(argv: list[str]) -> SimulatorArgs:

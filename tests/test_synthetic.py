@@ -6,7 +6,8 @@ import unittest
 
 import numpy as np
 
-from features.synthetic import affine_matrix, evaluate_result, transform_point
+from features.score import evaluate_result, transform_point
+from features.synthetic import affine_matrix
 from features.types import MatchResult
 
 

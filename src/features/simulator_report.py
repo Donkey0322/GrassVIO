@@ -11,18 +11,15 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from .synthetic import MatchAuditRow
+from .consistency import median_or_none
+from .registry import METHOD_COLORS, METHOD_NAMES
+from .score import MatchAuditRow, csv_float
 
 if TYPE_CHECKING:
     from .simulator import SimulatorRow
 
-_METHODS = ("orb", "sift", "hog", "bfm")
-_COLORS = {
-    "orb": "#2563eb",
-    "sift": "#dc2626",
-    "hog": "#16a34a",
-    "bfm": "#9333ea",
-}
+_METHODS = METHOD_NAMES
+_COLORS = METHOD_COLORS
 _RATIO_THRESHOLDS = tuple(index / 20.0 for index in range(10, 21))
 
 
@@ -184,29 +181,29 @@ def _write_summary(
                 [
                     method,
                     len(group),
-                    _csv_float(_mean([row.precision for row in group])),
-                    _csv_float(
+                    csv_float(_mean([row.precision for row in group])),
+                    csv_float(
                         _pooled(
                             [row.correct for row in group],
                             [row.matches for row in group],
                         )
                     ),
-                    _csv_float(_mean([row.selected_precision for row in group])),
-                    _csv_float(
+                    csv_float(_mean([row.selected_precision for row in group])),
+                    csv_float(
                         _pooled(
                             [row.selected_correct for row in group],
                             [row.selected for row in group],
                         )
                     ),
-                    _csv_float(_mean([row.retention for row in group])),
-                    _csv_float(_mean([float(row.selected) for row in group])),
-                    _csv_float(_mean([float(row.selected_correct) for row in group])),
-                    _csv_float(_mean([row.median_error_px for row in group])),
-                    _csv_float(_median(_ratios(audits, correct=True))),
-                    _csv_float(_median(_ratios(audits, correct=False))),
-                    _csv_float(_median(_margins(audits, correct=True))),
-                    _csv_float(_median(_margins(audits, correct=False))),
-                    _csv_float(_mean([row.runtime_ms for row in group])),
+                    csv_float(_mean([row.retention for row in group])),
+                    csv_float(_mean([float(row.selected) for row in group])),
+                    csv_float(_mean([float(row.selected_correct) for row in group])),
+                    csv_float(_mean([row.median_error_px for row in group])),
+                    csv_float(median_or_none(_ratios(audits, correct=True))),
+                    csv_float(median_or_none(_ratios(audits, correct=False))),
+                    csv_float(median_or_none(_margins(audits, correct=True))),
+                    csv_float(median_or_none(_margins(audits, correct=False))),
+                    csv_float(_mean([row.runtime_ms for row in group])),
                 ]
             )
 
@@ -227,8 +224,8 @@ def _write_ratio_pr(path: Path, match_rows: list[MatchAuditRow]) -> None:
                         f"{threshold:.2f}",
                         len(kept),
                         correct,
-                        _csv_float(correct / len(kept) if kept else 0.0),
-                        _csv_float(correct / n_correct if n_correct else 0.0),
+                        csv_float(correct / len(kept) if kept else 0.0),
+                        csv_float(correct / n_correct if n_correct else 0.0),
                     ]
                 )
 
@@ -331,8 +328,8 @@ def _write_ratio_bars(path: Path, match_rows: list[MatchAuditRow]) -> None:
     bar_width = group_width * 0.28
     for index, method in enumerate(_METHODS):
         audits = [row for row in match_rows if row.method == method]
-        correct = _median(_ratios(audits, correct=True)) or 0.0
-        wrong = _median(_ratios(audits, correct=False)) or 0.0
+        correct = median_or_none(_ratios(audits, correct=True)) or 0.0
+        wrong = median_or_none(_ratios(audits, correct=False)) or 0.0
         center = left + group_width * (index + 0.5)
         x_correct = center - bar_width - 4
         x_wrong = center + 4
@@ -548,8 +545,8 @@ def _analysis_markdown(
         audits = [row for row in match_rows if row.method == method]
         if not group:
             continue
-        ratio_correct = _median(_ratios(audits, correct=True))
-        ratio_wrong = _median(_ratios(audits, correct=False))
+        ratio_correct = median_or_none(_ratios(audits, correct=True))
+        ratio_wrong = median_or_none(_ratios(audits, correct=False))
         method_lines.append(
             "| {method} | {precision:.3f} | {selected:.3f} | {retention:.3f} "
             "| {kept:.1f} | {ratio} | {runtime:.1f} |".format(
@@ -681,8 +678,8 @@ def _observations(rows: list[SimulatorRow], match_rows: list[MatchAuditRow]) -> 
         + "; ".join(operating)
         + "."
     )
-    hog_ratio = _median(_ratios(hog_audits, correct=True))
-    hog_wrong = _median(_ratios(hog_audits, correct=False))
+    hog_ratio = median_or_none(_ratios(hog_audits, correct=True))
+    hog_wrong = median_or_none(_ratios(hog_audits, correct=False))
     if hog_ratio is not None:
         lines.append(
             f"- HOG median Lowe ratio is {_md_float(hog_ratio)} on correct matches and "
@@ -743,20 +740,6 @@ def _mean(values: list[float]) -> float:
 def _pooled(numerators: list[int], denominators: list[int]) -> float:
     total = sum(denominators)
     return sum(numerators) / total if total else 0.0
-
-
-def _median(values: list[float]) -> float | None:
-    if not values:
-        return None
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) / 2.0
-
-
-def _csv_float(value: float | None) -> str:
-    return "" if value is None else f"{value:.6f}"
 
 
 def _md_float(value: float | None) -> str:

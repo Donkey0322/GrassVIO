@@ -61,3 +61,7 @@ def median(values: list[float]) -> float:
     if len(ordered) % 2 == 1:
         return ordered[mid]
     return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def median_or_none(values: list[float]) -> float | None:
+    return None if not values else median(values)

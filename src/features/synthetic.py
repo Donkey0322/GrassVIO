@@ -15,23 +15,22 @@ from __future__ import annotations
 import argparse
 import csv
 import html
-import math
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, cast
+from typing import cast
 
 import cv2
 import numpy as np
 
 from .errors import FeatureError
-from .match import list_frames, load_frame
-from .registry import MATCHERS, match_method
+from .match import as_gray, list_frames, load_frame
+from .registry import METHOD_COLORS, METHOD_NAMES, match_method
+from .score import MatchAuditRow, audit_matches, evaluate_result, write_match_audit
 from .selection import select_matches, selected_result
-from .types import Keypoint, MatchPair, MatchResult
 
-_METHODS = ("orb", "sift", "hog", "bfm")
+_METHODS = METHOD_NAMES
 _CASES = (
     ("identity", "identity", 0.0, 0.0),
     ("translate_5px", "translation", 5.0, 0.0),
@@ -44,11 +43,6 @@ _CASES = (
 
 _Matrix = np.ndarray[tuple[int, int], np.dtype[np.float64]]
 _Image = np.ndarray[tuple[int, ...], np.dtype[np.uint8]]
-
-
-class _HasDistance(Protocol):
-    @property
-    def distance(self) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -89,29 +83,6 @@ class BenchmarkRow:
 
 
 @dataclass(frozen=True)
-class MatchAuditRow:
-    frame: int
-    case: str
-    method: str
-    index_a: int
-    index_b: int
-    x_a: float
-    y_a: float
-    x_b: float
-    y_b: float
-    expected_x_b: float
-    expected_y_b: float
-    error_px: float
-    correct: bool
-    distance: float | None
-    second_distance: float | None
-    ratio: float | None
-    margin: float | None
-    ratio_kept: bool
-    selected: bool
-
-
-@dataclass(frozen=True)
 class BenchmarkOutput:
     table: Path
     match_table: Path
@@ -147,55 +118,6 @@ def affine_matrix(
     return matrix
 
 
-def transform_point(matrix: _Matrix, x: float, y: float) -> tuple[float, float]:
-    """Apply a 2-by-3 affine or 3-by-3 homography to one point."""
-    target_x = float(matrix[0, 0]) * x + float(matrix[0, 1]) * y + float(matrix[0, 2])
-    target_y = float(matrix[1, 0]) * x + float(matrix[1, 1]) * y + float(matrix[1, 2])
-    if matrix.shape == (2, 3):
-        return target_x, target_y
-    if matrix.shape != (3, 3):
-        raise ValueError("ground-truth transform must be 2-by-3 or 3-by-3")
-    scale = float(matrix[2, 0]) * x + float(matrix[2, 1]) * y + float(matrix[2, 2])
-    if scale == 0.0:
-        return math.inf, math.inf
-    return target_x / scale, target_y / scale
-
-
-def evaluate_result(
-    result: MatchResult,
-    matrix: _Matrix,
-    width: int,
-    height: int,
-    tolerance_px: float,
-) -> tuple[int, int, float, int, int, float, float]:
-    """Return visibility, repeatability and matching metrics.
-
-    A source detection is repeatable when the target detector has a point
-    within ``tolerance_px`` of its known transformed location. A returned
-    match is correct under the same pixel tolerance.
-    """
-    if tolerance_px < 0:
-        raise ValueError("tolerance_px must be >= 0")
-    expected = _visible_expected(result["points_a"], matrix, width, height)
-    repeated = _repeatable_count(expected, result["points_b"], tolerance_px)
-    visible = len(expected)
-    retention = repeated / visible if visible else 0.0
-
-    errors: list[float] = []
-    correct = 0
-    for pair in result["matches"]:
-        target_x, target_y = transform_point(matrix, pair["x_a"], pair["y_a"])
-        error = math.hypot(pair["x_b"] - target_x, pair["y_b"] - target_y)
-        errors.append(error)
-        if _inside(target_x, target_y, width, height) and error <= tolerance_px:
-            correct += 1
-    matches = len(result["matches"])
-    wrong = matches - correct
-    precision = correct / matches if matches else 0.0
-    median_error = _median(errors) if errors else 0.0
-    return visible, repeated, retention, correct, wrong, precision, median_error
-
-
 def run_benchmark(
     dataset: Path,
     frame_index: int = 0,
@@ -203,7 +125,7 @@ def run_benchmark(
 ) -> BenchmarkOutput:
     """Run all four methods against the same known transformations."""
     frame, source = load_frame(dataset, frame_index)
-    gray_source = _gray(source)
+    gray_source = as_gray(source)
     height, width = gray_source.shape[:2]
     root = dataset / "features" / "synthetic" / f"frame_{frame.index:06d}"
     image_dir = root / "images"
@@ -217,11 +139,9 @@ def run_benchmark(
         image_path = image_dir / f"{name}.png"
         if not cv2.imwrite(str(image_path), synthetic):
             raise FeatureError(f"could not write {image_path}")
-        gray_synthetic = _gray(synthetic)
+        gray_synthetic = as_gray(synthetic)
         case = SyntheticCase(name, kind, translation_px, rotation_deg, matrix)
         for method in _METHODS:
-            if method not in MATCHERS:
-                raise FeatureError(f"method {method!r} is not registered")
             started = time.perf_counter()
             result = match_method(method, gray_source, gray_synthetic)
             runtime_ms = (time.perf_counter() - started) * 1000.0
@@ -426,144 +346,6 @@ def write_results(path: Path, rows: list[BenchmarkRow]) -> None:
             )
 
 
-def write_match_audit(path: Path, rows: list[MatchAuditRow]) -> None:
-    """Write the confidence and ground-truth label for every returned match."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(
-            [
-                "frame",
-                "case",
-                "method",
-                "index_a",
-                "index_b",
-                "x_a",
-                "y_a",
-                "x_b",
-                "y_b",
-                "expected_x_b",
-                "expected_y_b",
-                "error_px",
-                "correct",
-                "distance",
-                "second_distance",
-                "ratio",
-                "margin",
-                "ratio_kept",
-                "selected",
-            ]
-        )
-        for row in rows:
-            writer.writerow(
-                [
-                    row.frame,
-                    row.case,
-                    row.method,
-                    row.index_a,
-                    row.index_b,
-                    f"{row.x_a:.6f}",
-                    f"{row.y_a:.6f}",
-                    f"{row.x_b:.6f}",
-                    f"{row.y_b:.6f}",
-                    f"{row.expected_x_b:.6f}",
-                    f"{row.expected_y_b:.6f}",
-                    f"{row.error_px:.6f}",
-                    int(row.correct),
-                    _optional_float(row.distance),
-                    _optional_float(row.second_distance),
-                    _optional_float(row.ratio),
-                    _optional_float(row.margin),
-                    int(row.ratio_kept),
-                    int(row.selected),
-                ]
-            )
-
-
-def audit_matches(
-    frame: int,
-    case: str,
-    method: str,
-    result: MatchResult,
-    ratio_kept: tuple[MatchPair, ...],
-    selected: tuple[MatchPair, ...],
-    matrix: _Matrix,
-    width: int,
-    height: int,
-    tolerance_px: float,
-) -> list[MatchAuditRow]:
-    ratio_keys = {(int(pair["index_a"]), int(pair["index_b"])) for pair in ratio_kept}
-    selected_keys = {(int(pair["index_a"]), int(pair["index_b"])) for pair in selected}
-    rows: list[MatchAuditRow] = []
-    for pair in result["matches"]:
-        expected_x, expected_y = transform_point(matrix, pair["x_a"], pair["y_a"])
-        error = math.hypot(pair["x_b"] - expected_x, pair["y_b"] - expected_y)
-        key = (pair["index_a"], pair["index_b"])
-        rows.append(
-            MatchAuditRow(
-                frame=frame,
-                case=case,
-                method=method,
-                index_a=pair["index_a"],
-                index_b=pair["index_b"],
-                x_a=pair["x_a"],
-                y_a=pair["y_a"],
-                x_b=pair["x_b"],
-                y_b=pair["y_b"],
-                expected_x_b=expected_x,
-                expected_y_b=expected_y,
-                error_px=error,
-                correct=(_inside(expected_x, expected_y, width, height) and error <= tolerance_px),
-                distance=pair.get("distance"),
-                second_distance=pair.get("second_distance"),
-                ratio=pair.get("ratio"),
-                margin=pair.get("margin"),
-                ratio_kept=key in ratio_keys,
-                selected=key in selected_keys,
-            )
-        )
-    return rows
-
-
-def _optional_float(value: float | None) -> str:
-    return "" if value is None else f"{value:.6f}"
-
-
-def _visible_expected(
-    points: list[Keypoint],
-    matrix: _Matrix,
-    width: int,
-    height: int,
-) -> list[tuple[float, float]]:
-    expected: list[tuple[float, float]] = []
-    for point in points:
-        x, y = transform_point(matrix, point["x"], point["y"])
-        if _inside(x, y, width, height):
-            expected.append((x, y))
-    return expected
-
-
-def _repeatable_count(
-    expected: list[tuple[float, float]],
-    target_points: list[Keypoint],
-    tolerance_px: float,
-) -> int:
-    if not expected or not target_points:
-        return 0
-    query = np.array(expected, dtype=np.float32)
-    target = np.array(
-        [(point["x"], point["y"]) for point in target_points],
-        dtype=np.float32,
-    )
-    raw_matches = cv2.BFMatcher(cv2.NORM_L2).match(query, target)
-    repeated = 0
-    for item in cast(tuple[object, ...], raw_matches):
-        match = cast(_HasDistance, item)
-        if float(match.distance) <= tolerance_px:
-            repeated += 1
-    return repeated
-
-
 def _warp(image: np.ndarray, matrix: _Matrix, width: int, height: int) -> _Image:
     warped = cv2.warpAffine(
         image,
@@ -574,24 +356,6 @@ def _warp(image: np.ndarray, matrix: _Matrix, width: int, height: int) -> _Image
         borderValue=0,
     )
     return np.asarray(warped, dtype=np.uint8)
-
-
-def _gray(image: np.ndarray) -> np.ndarray:
-    if image.ndim == 2:
-        return image
-    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-
-
-def _inside(x: float, y: float, width: int, height: int) -> bool:
-    return 0.0 <= x < width and 0.0 <= y < height
-
-
-def _median(values: list[float]) -> float:
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) / 2.0
 
 
 def _write_chart(
@@ -605,12 +369,7 @@ def _write_chart(
     plot_width = width - left - right
     plot_height = height - top - bottom
     cases = [name for name, _, _, _ in _CASES]
-    colors = {
-        "orb": "#2563eb",
-        "sift": "#dc2626",
-        "hog": "#16a34a",
-        "bfm": "#9333ea",
-    }
+    colors = METHOD_COLORS
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}">',

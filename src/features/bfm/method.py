@@ -6,21 +6,17 @@ The phase, which would say how far it turned, is not used for pairing.
 
 from __future__ import annotations
 
-from typing import cast
-
 import cv2
 import numpy as np
 
 from ..descriptor_pair import pair_descriptors
 from ..interface import FeatureMethod
+from ..patches import HALF, corners, window
 from ..types import Keypoint, MatchResult
 from .moments import magnitudes
 
 # BFM describes a patch but does not find points. Corners come from Shi-Tomasi,
 # same neighborhood size as HOG, and pairs are mutual nearest neighbors under L2.
-_PATCH = 32
-_HALF = _PATCH // 2
-_MAX_CORNERS = 500
 
 
 class Bfm(FeatureMethod):
@@ -47,30 +43,12 @@ class Bfm(FeatureMethod):
         return {"points_a": points_a, "points_b": points_b, "matches": matches}
 
 
-def _corners(gray: np.ndarray) -> list[Keypoint]:
-    """Shi-Tomasi corners, kept only where a full patch fits around them."""
-    found = cast(
-        np.ndarray | None,
-        cv2.goodFeaturesToTrack(gray, _MAX_CORNERS, 0.01, 10),
-    )
-    points: list[Keypoint] = []
-    if found is None:
-        return points
-    height, width = gray.shape[:2]
-    for x, y in found.reshape(-1, 2):
-        x, y = float(x), float(y)
-        if _HALF <= x < width - _HALF and _HALF <= y < height - _HALF:
-            points.append({"x": x, "y": y})
-    return points
-
-
 def _describe(gray: np.ndarray, order: int) -> tuple[list[Keypoint], np.ndarray | None]:
     """Return the kept corners and one magnitude vector per corner."""
     points: list[Keypoint] = []
     rows: list[np.ndarray[tuple[int], np.dtype[np.float32]]] = []
-    for point in _corners(gray):
-        x, y = int(round(point["x"])), int(round(point["y"]))
-        patch = gray[y - _HALF : y + _HALF, x - _HALF : x + _HALF]
+    for point in corners(gray):
+        patch = window(gray, point["x"], point["y"], HALF)
         descriptor = magnitudes(patch, order)
         if _flat(descriptor):
             continue
