@@ -17,7 +17,7 @@ from simulate.camera import COLOR
 _IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 
 
-def _write_julius(
+def _write_batch(
     root: Path,
     count: int = 2,
     translation: tuple[float, float, float] = (0.0, 0.0, 0.0),
@@ -65,10 +65,10 @@ def _write_julius(
 
 
 class SimulatorManifestTest(unittest.TestCase):
-    def test_julius_ground_truth_pairs_source_with_later_frames(self) -> None:
+    def test_batch_ground_truth_pairs_source_with_later_frames(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            _write_julius(root, translation=(0.05, 0.03, 0.0), motion_rpy=(-3.9, 2.7, 2.2))
+            _write_batch(root, translation=(0.05, 0.03, 0.0), motion_rpy=(-3.9, 2.7, 2.2))
             manifest = load_manifest(root)
 
             self.assertEqual(len(manifest.pairs), 1)
@@ -85,7 +85,7 @@ class SimulatorManifestTest(unittest.TestCase):
     def test_identity_pair_runs_all_four_methods(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            _write_julius(root)
+            _write_batch(root)
 
             output = run_manifest(root)
 
@@ -102,6 +102,49 @@ class SimulatorManifestTest(unittest.TestCase):
             self.assertTrue(all(row.rotation_deg == 0.0 for row in output.rows))
             self.assertTrue(all(row.translation_norm_m == 0.0 for row in output.rows))
             self.assertTrue(all(row.image_shift_px == 0.0 for row in output.rows))
+
+    def test_source_frame_groups_pair_independently(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rgb = root / "rgb"
+            rgb.mkdir()
+            rng = np.random.default_rng(4)
+            image = rng.integers(0, 256, size=(80, 80), dtype=np.uint8)
+            rows = ["index,filename,timestamp_ns,global_timestamp_ns"]
+            frames: list[dict[str, object]] = []
+            for index, source_frame, is_source, translation in (
+                (0, 0, True, (0.0, 0.0, 0.0)),
+                (1, 0, False, (0.05, 0.0, 0.0)),
+                (2, 1, True, (0.0, 0.0, 0.0)),
+                (3, 1, False, (0.0, 0.04, 0.0)),
+            ):
+                name = f"{index:06d}.png"
+                assert cv2.imwrite(str(rgb / name), image)
+                stamp = index * 33_333_333
+                rows.append(f"{index},{name},{stamp},{stamp}")
+                frames.append(
+                    {
+                        "index": index,
+                        "source": is_source,
+                        "source_frame": source_frame,
+                        "homography": _IDENTITY,
+                        "r10": _IDENTITY,
+                        "t10": list(translation),
+                        "motion_xyz": list(translation),
+                        "motion_rpy": [0.0, 0.0, 0.0],
+                    }
+                )
+            (root / "rgb_timestamps.csv").write_text("\n".join(rows) + "\n")
+            (root / "simulation_ground_truth.json").write_text(json.dumps(frames))
+
+            manifest = load_manifest(root)
+            self.assertEqual(len(manifest.pairs), 2)
+            self.assertEqual(manifest.pairs[0].pair_id, "000000_000001")
+            self.assertEqual(manifest.pairs[0].source_frame, 0)
+            self.assertEqual(manifest.pairs[0].translation_m, (0.05, 0.0, 0.0))
+            self.assertEqual(manifest.pairs[1].pair_id, "000002_000003")
+            self.assertEqual(manifest.pairs[1].source_frame, 1)
+            self.assertEqual(manifest.pairs[1].translation_m, (0.0, 0.04, 0.0))
 
     def test_object_manifest_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

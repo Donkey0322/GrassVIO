@@ -16,19 +16,13 @@ import cv2
 import numpy as np
 
 from .camera import COLOR, DEPTH, DEPTH_SCALE
+from .files import filename as _filename
+from .files import write_image as _write_image
+from .files import write_timestamps as _write_timestamps
 from .generate import load_rgb_frame, perturbed_pose, scale_intrinsics
 from .imu import synthesize_imu
 from .render import depth_planar, warp_coverage_mask, warp_planar
 from .transform import camera_pose_world, relative_transform
-
-
-def _filename(index: int, digits: int) -> str:
-    return f"{index:0{digits}d}.png"
-
-
-def _write_image(path: Path, image: np.ndarray) -> None:
-    if not cv2.imwrite(str(path), image):
-        raise RuntimeError(f"could not write {path}")
 
 
 def _csv_row_count(path: Path) -> int:
@@ -58,25 +52,6 @@ def _write_preview(path: Path, images: list[tuple[str, np.ndarray]]) -> None:
         row_images.append(cv2.hconcat(tiles))
     montage = cv2.vconcat(row_images)
     _write_image(path, montage)
-
-
-def _write_timestamps(path: Path, count: int, digits: int) -> None:
-    with path.open("w", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=["index", "filename", "timestamp_ns", "global_timestamp_ns"],
-        )
-        writer.writeheader()
-        for index in range(count):
-            stamp = index * 33_333_333
-            writer.writerow(
-                {
-                    "index": index,
-                    "filename": _filename(index, digits),
-                    "timestamp_ns": stamp,
-                    "global_timestamp_ns": stamp,
-                }
-            )
 
 
 def _write_imu_csv(

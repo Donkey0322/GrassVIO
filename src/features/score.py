@@ -214,6 +214,30 @@ def median_audit(
     return median(values)
 
 
+def homography_transfer_error(
+    estimated: _Matrix | None,
+    ground_truth: _Matrix,
+    width: int,
+    height: int,
+) -> float | None:
+    """Mean corner-and-center transfer error of a RANSAC homography versus ground truth."""
+    if estimated is None:
+        return None
+    samples = (
+        (0.0, 0.0),
+        (float(width - 1), 0.0),
+        (0.0, float(height - 1)),
+        (float(width - 1), float(height - 1)),
+        ((width - 1) / 2.0, (height - 1) / 2.0),
+    )
+    errors: list[float] = []
+    for x, y in samples:
+        expected_x, expected_y = transform_point(ground_truth, x, y)
+        got_x, got_y = transform_point(estimated, x, y)
+        errors.append(math.hypot(got_x - expected_x, got_y - expected_y))
+    return median(errors)
+
+
 def csv_float(value: float | None) -> str:
     return "" if value is None else f"{value:.6f}"
 

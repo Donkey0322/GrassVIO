@@ -37,7 +37,8 @@ def write_simulator_report(
     run_path = output_dir / "run.json"
     analysis_path = output_dir / "analysis.md"
     _write_summary(summary_path, rows, match_rows)
-    _write_ratio_pr(pr_path, match_rows)
+    if match_rows:
+        _write_ratio_pr(pr_path, match_rows)
     run_config = _run_config(manifest_path, output_dir, tolerance_px, rows)
     run_path.write_text(json.dumps(run_config, indent=2) + "\n")
     _write_xy_chart(
@@ -107,8 +108,52 @@ def write_simulator_report(
         0.0,
         1.0,
     )
-    _write_pr_chart(output_dir / "ratio_precision_recall.svg", match_rows)
-    _write_ratio_bars(output_dir / "descriptor_ratio_correct_wrong.svg", match_rows)
+    if any(row.source_frame is not None for row in rows):
+        _write_xy_chart(
+            output_dir / "precision_vs_source_frame.svg",
+            rows,
+            "source_frame",
+            "precision",
+            "Correct-match fraction versus source frame",
+            "Source frame in the recording",
+            "Precision",
+            0.0,
+            1.0,
+        )
+        _write_xy_chart(
+            output_dir / "ransac_error_vs_source_frame.svg",
+            rows,
+            "source_frame",
+            "ransac_error_px",
+            "RANSAC homography error versus source frame",
+            "Source frame in the recording",
+            "Transfer error (px)",
+            0.0,
+            max(
+                (row.ransac_error_px for row in rows if row.ransac_error_px is not None),
+                default=1.0,
+            )
+            * 1.1
+            or 1.0,
+        )
+        vo_max = max(
+            (row.vo_rotation_error_deg for row in rows if row.vo_rotation_error_deg is not None),
+            default=1.0,
+        )
+        _write_xy_chart(
+            output_dir / "vo_rotation_error_vs_source_frame.svg",
+            rows,
+            "source_frame",
+            "vo_rotation_error_deg",
+            "Two-frame VO rotation error versus source frame",
+            "Source frame in the recording",
+            "Rotation error (deg)",
+            0.0,
+            max(1.0, min(vo_max, 10.0) * 1.1),
+        )
+    if match_rows:
+        _write_pr_chart(output_dir / "ratio_precision_recall.svg", match_rows)
+        _write_ratio_bars(output_dir / "descriptor_ratio_correct_wrong.svg", match_rows)
     analysis_path.write_text(
         _analysis_markdown(run_config, rows, match_rows, tolerance_px, output_dir)
     )
@@ -165,6 +210,11 @@ def _write_summary(
                 "mean_selected",
                 "mean_selected_correct",
                 "mean_median_error_px",
+                "mean_ransac_error_px",
+                "vo_success_rate",
+                "median_vo_rotation_error_deg",
+                "median_vo_direction_error_deg",
+                "median_vo_translation_error_m",
                 "median_ratio_correct",
                 "median_ratio_wrong",
                 "median_margin_correct",
@@ -199,6 +249,19 @@ def _write_summary(
                     csv_float(_mean([float(row.selected) for row in group])),
                     csv_float(_mean([float(row.selected_correct) for row in group])),
                     csv_float(_mean([row.median_error_px for row in group])),
+                    csv_float(
+                        _mean(
+                            [
+                                row.ransac_error_px
+                                for row in group
+                                if row.ransac_error_px is not None
+                            ]
+                        )
+                    ),
+                    csv_float(_vo_success(group)),
+                    csv_float(median_or_none(_vo_values(group, "rotation"))),
+                    csv_float(median_or_none(_vo_values(group, "direction"))),
+                    csv_float(median_or_none(_vo_values(group, "translation"))),
                     csv_float(median_or_none(_ratios(audits, correct=True))),
                     csv_float(median_or_none(_ratios(audits, correct=False))),
                     csv_float(median_or_none(_margins(audits, correct=True))),
@@ -517,18 +580,57 @@ def _analysis_markdown(
         "descriptor-defined match. Rotation is the angle of `r10`. Translation is `||t10||`.",
         "Image-center shift is that homography applied to the image center.",
         "",
-        "| pair | translation (m) | rotation (deg) | commanded rpy (deg) | center shift (px) |",
-        "| --- | ---: | ---: | --- | ---: |",
+        f"Paired source-sim views: {len(pair_rows)}.",
+        "",
     ]
-    for row in pair_rows:
-        rpy = ""
+    unique_motions = {
+        (
+            None if row.translation_norm_m is None else round(row.translation_norm_m, 4),
+            None if row.rotation_deg is None else round(row.rotation_deg, 3),
+            None if row.roll_deg is None else round(row.roll_deg, 2),
+            None if row.pitch_deg is None else round(row.pitch_deg, 2),
+            None if row.yaw_deg is None else round(row.yaw_deg, 2),
+        )
+        for row in pair_rows
+    }
+    if len(unique_motions) == 1:
+        row = pair_rows[0]
+        rpy = "—"
         if row.roll_deg is not None and row.pitch_deg is not None and row.yaw_deg is not None:
             rpy = f"{row.roll_deg:.2f}, {row.pitch_deg:.2f}, {row.yaw_deg:.2f}"
-        pair_lines.append(
-            f"| `{row.pair_id}` | {_md_float(row.translation_norm_m)} | "
-            f"{_md_float(row.rotation_deg)} | {rpy} | {row.image_shift_px:.1f} |"
+        pair_lines.extend(
+            [
+                "Every pair uses the same commanded transport:",
+                "",
+                f"- translation `||t10||`: {_md_float(row.translation_norm_m)} m",
+                f"- relative rotation: {_md_float(row.rotation_deg)} deg",
+                f"- commanded rpy (deg): {rpy}",
+                f"- image-center shift: {row.image_shift_px:.1f} px",
+                "",
+                "This batch can rank detectors and source frames under that transport. It cannot",
+                "rank roll versus pitch versus yaw against each other.",
+                "",
+            ]
         )
-    pair_lines.append("")
+    else:
+        pair_lines.extend(
+            [
+                "| pair | translation (m) | rotation (deg) | commanded rpy (deg) "
+                "| center shift (px) |",
+                "| --- | ---: | ---: | --- | ---: |",
+            ]
+        )
+        for row in pair_rows[:24]:
+            rpy = ""
+            if row.roll_deg is not None and row.pitch_deg is not None and row.yaw_deg is not None:
+                rpy = f"{row.roll_deg:.2f}, {row.pitch_deg:.2f}, {row.yaw_deg:.2f}"
+            pair_lines.append(
+                f"| `{row.pair_id}` | {_md_float(row.translation_norm_m)} | "
+                f"{_md_float(row.rotation_deg)} | {rpy} | {row.image_shift_px:.1f} |"
+            )
+        if len(pair_rows) > 24:
+            pair_lines.append(f"| … | {len(pair_rows) - 24} more pairs | | | |")
+        pair_lines.append("")
     method_lines = [
         "## Method comparison",
         "",
@@ -537,19 +639,17 @@ def _analysis_markdown(
         "Pooled precision weights every match equally; mean precision averages the pairs.",
         "",
         "| method | pooled precision | selected pooled | mean retention "
-        "| mean selected correct | median ratio correct / wrong | mean runtime (ms) |",
-        "| --- | ---: | ---: | ---: | ---: | --- | ---: |",
+        "| mean selected correct | mean RANSAC error (px) | mean runtime (ms) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for method in _METHODS:
         group = [row for row in rows if row.method == method]
-        audits = [row for row in match_rows if row.method == method]
         if not group:
             continue
-        ratio_correct = median_or_none(_ratios(audits, correct=True))
-        ratio_wrong = median_or_none(_ratios(audits, correct=False))
+        ransac = [row.ransac_error_px for row in group if row.ransac_error_px is not None]
         method_lines.append(
             "| {method} | {precision:.3f} | {selected:.3f} | {retention:.3f} "
-            "| {kept:.1f} | {ratio} | {runtime:.1f} |".format(
+            "| {kept:.1f} | {ransac} | {runtime:.1f} |".format(
                 method=method.upper(),
                 precision=_pooled([row.correct for row in group], [row.matches for row in group]),
                 selected=_pooled(
@@ -558,35 +658,71 @@ def _analysis_markdown(
                 ),
                 retention=_mean([row.retention for row in group]),
                 kept=_mean([float(row.selected_correct) for row in group]),
-                ratio=f"{_md_float(ratio_correct)} / {_md_float(ratio_wrong)}",
+                ransac=_md_float(_mean(ransac) if ransac else None),
                 runtime=_mean([row.runtime_ms for row in group]),
+            )
+        )
+    method_lines.extend(
+        [
+            "",
+            "### Two-frame visual odometry",
+            "",
+            "Lowe-ratio matches back-project through the source depth image, then EPnP-RANSAC",
+            "(2 px) and an iterative refine solve the camera motion.",
+            "Errors compare with the simulator `r10`, `t10`.",
+            "Success means PnP returned a pose. Medians cover successful pairs only.",
+            "",
+            "| method | success | median inliers | rotation error (deg) "
+            "| direction error (deg) | translation error (m) |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    )
+    for method in _METHODS:
+        group = [row for row in rows if row.method == method]
+        if not group:
+            continue
+        inliers = [float(row.vo_inliers) for row in group if row.vo_inliers > 0]
+        method_lines.append(
+            "| {method} | {success:.3f} | {inliers} | {rot} | {direction} | {trans} |".format(
+                method=method.upper(),
+                success=_vo_success(group),
+                inliers=_md_float(median_or_none(inliers)),
+                rot=_md_float(median_or_none(_vo_values(group, "rotation"))),
+                direction=_md_float(median_or_none(_vo_values(group, "direction"))),
+                trans=_md_float(median_or_none(_vo_values(group, "translation"))),
             )
         )
     method_lines.append("")
     pair_method_lines = [
-        "## Per-pair precision",
+        "## Hardest source frames",
         "",
-        "| pair | ORB | SIFT | HOG | BFM | ORB selected | SIFT selected "
-        "| HOG selected | BFM selected |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "Ten pairs with the lowest mean precision across the four methods.",
+        "",
+        "| pair | source | ORB | SIFT | HOG | BFM | ORB RANSAC px | SIFT RANSAC px |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     by_pair: dict[str, dict[str, SimulatorRow]] = {}
     for row in rows:
         by_pair.setdefault(row.pair_id, {})[row.method] = row
-    for pair_id in [row.pair_id for row in pair_rows]:
+
+    def _pair_mean_precision(pair_id: str) -> float:
         group = by_pair[pair_id]
+        return _mean([item.precision for item in group.values()])
+
+    hardest = sorted(pair_rows, key=lambda row: _pair_mean_precision(row.pair_id))[:10]
+    for sample in hardest:
+        group = by_pair[sample.pair_id]
         pair_method_lines.append(
-            "| `{pair}` | {orb:.3f} | {sift:.3f} | {hog:.3f} | {bfm:.3f} | "
-            "{orb_s:.3f} | {sift_s:.3f} | {hog_s:.3f} | {bfm_s:.3f} |".format(
-                pair=pair_id,
+            "| `{pair}` | {source} | {orb:.3f} | {sift:.3f} | {hog:.3f} | {bfm:.3f} | "
+            "{orb_h} | {sift_h} |".format(
+                pair=sample.pair_id,
+                source="—" if sample.source_frame is None else sample.source_frame,
                 orb=group["orb"].precision,
                 sift=group["sift"].precision,
                 hog=group["hog"].precision,
                 bfm=group["bfm"].precision,
-                orb_s=group["orb"].selected_precision,
-                sift_s=group["sift"].selected_precision,
-                hog_s=group["hog"].selected_precision,
-                bfm_s=group["bfm"].selected_precision,
+                orb_h=_md_float(group["orb"].ransac_error_px),
+                sift_h=_md_float(group["sift"].ransac_error_px),
             )
         )
     pair_method_lines.append("")
@@ -604,17 +740,20 @@ def _analysis_markdown(
         f"- `{output_dir / 'median_error_vs_rotation.svg'}`",
         f"- `{output_dir / 'precision_vs_translation.svg'}`",
         f"- `{output_dir / 'precision_vs_image_shift.svg'}`",
+        f"- `{output_dir / 'precision_vs_source_frame.svg'}`",
+        f"- `{output_dir / 'ransac_error_vs_source_frame.svg'}`",
+        f"- `{output_dir / 'vo_rotation_error_vs_source_frame.svg'}`",
         f"- `{output_dir / 'ratio_precision_recall.svg'}`",
         f"- `{output_dir / 'descriptor_ratio_correct_wrong.svg'}`",
         "",
         "## Limits",
         "",
         "- The lawn is a static plane. These pairs do not measure non-rigid grass motion.",
-        "- One source RGB frame. Repeat on more frames or Julius's shared set "
-        "before claiming a ranking.",
-        "- Illumination is unchanged. Depth and IMU are available in the folder but unused here.",
-        "- Selection uses one Lowe threshold for every descriptor; HOG ratios often sit near 1.",
-        "- This is front-end matching quality, not VIO pose error.",
+        "- If every pair shares one commanded rpy/xyz, this run cannot say which axis is harder.",
+        "- Two-frame VO uses the source `depth/` image only. Valid masks, geometry depth, and",
+        "  IMU are in the simulator folder but unused here.",
+        "- Selection uses one Lowe threshold for every descriptor.",
+        "- RANSAC error and PnP error are two-view motion, not a VIO trajectory.",
         "",
     ]
     protocol_lines = [
@@ -663,21 +802,47 @@ def _observations(rows: list[SimulatorRow], match_rows: list[MatchAuditRow]) -> 
             "- After ratio and RANSAC, selected precision stays at or above 0.95 for every "
             "method and pair. Selection trades quantity for correctness."
         )
-    hog_audits = [row for row in match_rows if row.method == "hog"]
-    operating: list[str] = []
+    ransac_means: list[str] = []
     for method in _METHODS:
-        audits = [row for row in match_rows if row.method == method and row.ratio is not None]
-        n_correct = sum(1 for row in audits if row.correct)
-        kept = [row for row in audits if row.ratio is not None and row.ratio <= 0.8]
-        correct = sum(1 for row in kept if row.correct)
-        precision = correct / len(kept) if kept else 0.0
-        recall = correct / n_correct if n_correct else 0.0
-        operating.append(f"{method.upper()} P {precision:.3f} / R {recall:.3f}")
-    lines.append(
-        "- At the Lowe 0.8 operating point used for selection, ratio-only scores are "
-        + "; ".join(operating)
-        + "."
-    )
+        group = [row for row in rows if row.method == method]
+        errors = [row.ransac_error_px for row in group if row.ransac_error_px is not None]
+        if errors:
+            ransac_means.append(f"{method.upper()} {_mean(errors):.2f} px")
+    if ransac_means:
+        lines.append(
+            "- Mean RANSAC homography transfer error versus ground truth: "
+            + "; ".join(ransac_means)
+            + ". Lower is a better two-frame VO motion."
+        )
+    vo_parts: list[str] = []
+    for method in _METHODS:
+        group = [row for row in rows if row.method == method]
+        rotation = median_or_none(_vo_values(group, "rotation"))
+        if group and rotation is not None:
+            vo_parts.append(
+                f"{method.upper()} {_vo_success(group):.0%} success, "
+                f"{rotation:.2f} deg median rotation error"
+            )
+        elif group:
+            vo_parts.append(f"{method.upper()} 0% success")
+    if vo_parts:
+        lines.append("- Two-frame PnP VO versus ground truth: " + "; ".join(vo_parts) + ".")
+    hog_audits = [row for row in match_rows if row.method == "hog"]
+    if match_rows:
+        operating: list[str] = []
+        for method in _METHODS:
+            audits = [row for row in match_rows if row.method == method and row.ratio is not None]
+            n_correct = sum(1 for row in audits if row.correct)
+            kept = [row for row in audits if row.ratio is not None and row.ratio <= 0.8]
+            correct = sum(1 for row in kept if row.correct)
+            precision = correct / len(kept) if kept else 0.0
+            recall = correct / n_correct if n_correct else 0.0
+            operating.append(f"{method.upper()} P {precision:.3f} / R {recall:.3f}")
+        lines.append(
+            "- At the Lowe 0.8 operating point used for selection, ratio-only scores are "
+            + "; ".join(operating)
+            + "."
+        )
     hog_ratio = median_or_none(_ratios(hog_audits, correct=True))
     hog_wrong = median_or_none(_ratios(hog_audits, correct=False))
     if hog_ratio is not None:
@@ -707,6 +872,25 @@ def _observations(rows: list[SimulatorRow], match_rows: list[MatchAuditRow]) -> 
         "Cite those with the charts."
     )
     return lines
+
+
+def _vo_success(rows: list[SimulatorRow]) -> float:
+    if not rows:
+        return 0.0
+    return sum(1 for row in rows if row.vo_rotation_error_deg is not None) / len(rows)
+
+
+def _vo_values(rows: list[SimulatorRow], kind: str) -> list[float]:
+    values: list[float] = []
+    for row in rows:
+        value = {
+            "rotation": row.vo_rotation_error_deg,
+            "direction": row.vo_direction_error_deg,
+            "translation": row.vo_translation_error_m,
+        }[kind]
+        if value is not None:
+            values.append(value)
+    return values
 
 
 def _unique_pairs(rows: list[SimulatorRow]) -> list[SimulatorRow]:

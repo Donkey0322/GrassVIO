@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+import cv2
 import numpy as np
 
 from simulate.camera import COLOR
@@ -28,12 +29,14 @@ from .score import (
     audit_matches,
     csv_float,
     evaluate_result,
+    homography_transfer_error,
     median_audit,
     transform_point,
     write_match_audit,
 )
 from .selection import select_matches, selected_result
 from .simulator_report import write_simulator_report
+from .vo import estimate_pose, pose_error
 
 _METHODS = METHOD_NAMES
 _Matrix = np.ndarray[tuple[int, int], np.dtype[np.float64]]
@@ -44,11 +47,14 @@ class SimulatorPair:
     pair_id: str
     image_a: Path
     image_b: Path
+    depth_a: Path | None
+    depth_b: Path | None
     homography_a_to_b: _Matrix
     rotation_a_to_b: _Matrix | None
     translation_m: tuple[float, float, float] | None
     motion_xyz: tuple[float, float, float] | None
     motion_rpy: tuple[float, float, float] | None
+    source_frame: int | None
 
 
 @dataclass(frozen=True)
@@ -72,7 +78,15 @@ class SimulatorRow:
     roll_deg: float | None
     pitch_deg: float | None
     yaw_deg: float | None
+    source_frame: int | None
     image_shift_px: float
+    ransac_error_px: float | None
+    vo_inliers: int
+    vo_reprojection_px: float | None
+    vo_depth_check_m: float | None
+    vo_rotation_error_deg: float | None
+    vo_direction_error_deg: float | None
+    vo_translation_error_m: float | None
     detected_a: int
     detected_b: int
     visible_a: int
@@ -104,6 +118,7 @@ class SimulatorArgs:
     manifest: Path
     output: Path | None
     tolerance_px: float
+    max_pairs: int | None
 
 
 @dataclass(frozen=True)
@@ -116,7 +131,7 @@ class SimulatorOutput:
 
 
 def load_manifest(path: Path) -> SimulatorManifest:
-    """Read Julius's ``simulation_ground_truth.json``.
+    """Read a simulation batch's ``simulation_ground_truth.json``.
 
     A directory is treated as a simulator output folder. Homography is required
     for pixel scoring. ``R`` and ``t`` are kept for the later motion test.
@@ -128,9 +143,9 @@ def load_manifest(path: Path) -> SimulatorManifest:
         raise FeatureError(f"could not read simulator manifest {manifest_path}: {exc}") from exc
     if not isinstance(raw, list):
         raise FeatureError(
-            "simulator ground truth must be Julius's frame list (simulation_ground_truth.json)"
+            "simulator ground truth must be a frame list (simulation_ground_truth.json)"
         )
-    return _from_julius(manifest_path, raw)
+    return _from_batch(manifest_path, raw)
 
 
 def _manifest_file(path: Path) -> Path:
@@ -142,19 +157,48 @@ def _manifest_file(path: Path) -> Path:
     raise FeatureError(f"simulator manifest not found: {path}")
 
 
-def _from_julius(manifest_path: Path, raw: list[object]) -> SimulatorManifest:
-    """Pair the source frame with every later simulated viewpoint."""
+def _from_batch(manifest_path: Path, raw: list[object]) -> SimulatorManifest:
+    """Pair each source frame with the simulated viewpoints that share it."""
     frames: list[dict[str, object]] = []
     for index, value in enumerate(raw):
         frames.append(_dict(value, f"frames[{index}]"))
-    sources = [frame for frame in frames if bool(frame.get("source"))]
-    if len(sources) != 1:
-        raise FeatureError("Julius ground truth must contain exactly one source frame")
-    source = sources[0]
-    source_index = _int(source.get("index"), "source.index")
     root = manifest_path.parent
     names = _rgb_names(root)
+    grouped: dict[int, list[dict[str, object]]] = {}
+    if any("source_frame" in frame for frame in frames):
+        for frame in frames:
+            key = _int(frame.get("source_frame"), "source_frame")
+            grouped.setdefault(key, []).append(frame)
+    else:
+        sources = [frame for frame in frames if bool(frame.get("source"))]
+        if len(sources) != 1:
+            raise FeatureError("ground truth must contain exactly one source frame")
+        grouped[0] = frames
+    pairs: list[SimulatorPair] = []
+    for key in sorted(grouped):
+        pairs.extend(_pairs_in_group(root, names, grouped[key]))
+    if not pairs:
+        raise FeatureError("ground truth has no simulated frames")
+    return SimulatorManifest(manifest_path, COLOR.matrix().astype(np.float64), tuple(pairs))
+
+
+def _pairs_in_group(
+    root: Path,
+    names: dict[int, str],
+    frames: list[dict[str, object]],
+) -> list[SimulatorPair]:
+    sources = [frame for frame in frames if bool(frame.get("source"))]
+    if len(sources) != 1:
+        raise FeatureError("each source_frame group must contain exactly one source frame")
+    source = sources[0]
+    source_index = _int(source.get("index"), "source.index")
     source_image = root / "rgb" / names[source_index]
+    source_depth = _optional_file(root / "depth" / names[source_index])
+    source_frame = (
+        _int(source.get("source_frame"), "source.source_frame")
+        if "source_frame" in source
+        else source_index
+    )
     pairs: list[SimulatorPair] = []
     for frame in frames:
         if bool(frame.get("source")):
@@ -166,16 +210,21 @@ def _from_julius(manifest_path: Path, raw: list[object]) -> SimulatorManifest:
                 pair_id,
                 source_image,
                 root / "rgb" / names[index],
+                source_depth,
+                _optional_file(root / "depth" / names[index]),
                 _matrix(frame.get("homography"), 3, 3, f"{pair_id}.homography"),
                 _matrix(frame.get("r10"), 3, 3, f"{pair_id}.r10"),
                 _vector3(frame.get("t10"), f"{pair_id}.t10"),
                 _optional_vector3(frame.get("motion_xyz"), f"{pair_id}.motion_xyz"),
                 _optional_vector3(frame.get("motion_rpy"), f"{pair_id}.motion_rpy"),
+                source_frame,
             )
         )
-    if not pairs:
-        raise FeatureError("Julius ground truth has no simulated frames")
-    return SimulatorManifest(manifest_path, COLOR.matrix().astype(np.float64), tuple(pairs))
+    return pairs
+
+
+def _optional_file(path: Path) -> Path | None:
+    return path if path.is_file() else None
 
 
 def _rgb_names(root: Path) -> dict[int, str]:
@@ -195,13 +244,16 @@ def run_manifest(
     manifest_path: Path,
     output: Path | None = None,
     tolerance_px: float = 3.0,
+    max_pairs: int | None = None,
 ) -> SimulatorOutput:
     """Evaluate every simulator pair and write one CSV row per feature method."""
     manifest = load_manifest(manifest_path)
+    pairs = manifest.pairs if max_pairs is None else manifest.pairs[:max_pairs]
     default_output = manifest.path.parent / "features" / "simulator" / "results.csv"
     rows: list[SimulatorRow] = []
     match_rows: list[MatchAuditRow] = []
-    for pair_index, pair in enumerate(manifest.pairs):
+    keep_match_audit = len(pairs) <= 24
+    for pair_index, pair in enumerate(pairs):
         image_a = read_gray(pair.image_a)
         image_b = read_gray(pair.image_b)
         if image_a.shape[:2] != image_b.shape[:2]:
@@ -215,6 +267,8 @@ def run_manifest(
         translation_norm = _norm3(pair.translation_m)
         tx, ty, tz = _xyz(pair.translation_m)
         roll, pitch, yaw = _xyz(pair.motion_rpy)
+        depth_a = _read_depth(pair.depth_a)
+        depth_b = _read_depth(pair.depth_b)
         for method in _METHODS:
             started = time.perf_counter()
             result = match_method(method, image_a, image_b)
@@ -237,6 +291,20 @@ def run_manifest(
                     tolerance_px,
                 )
             )
+            estimate = None
+            vo_error = None
+            if depth_a is not None and manifest.camera_matrix is not None:
+                # As in Jinming's script, PnP-RANSAC is the geometric check: it gets the
+                # ratio-test matches, not the ones the homography RANSAC already kept.
+                estimate = estimate_pose(
+                    selection.ratio_kept, depth_a, manifest.camera_matrix, depth_b
+                )
+                if pair.rotation_a_to_b is not None and pair.translation_m is not None:
+                    vo_error = pose_error(
+                        estimate,
+                        pair.rotation_a_to_b,
+                        np.asarray(pair.translation_m, dtype=np.float64),
+                    )
             audits = audit_matches(
                 pair_index,
                 pair.pair_id,
@@ -249,7 +317,8 @@ def run_manifest(
                 height,
                 tolerance_px,
             )
-            match_rows.extend(audits)
+            if keep_match_audit:
+                match_rows.extend(audits)
             rows.append(
                 SimulatorRow(
                     pair_id=pair.pair_id,
@@ -264,7 +333,22 @@ def run_manifest(
                     roll_deg=roll,
                     pitch_deg=pitch,
                     yaw_deg=yaw,
+                    source_frame=pair.source_frame,
                     image_shift_px=image_shift,
+                    ransac_error_px=homography_transfer_error(
+                        selection.homography,
+                        pair.homography_a_to_b,
+                        width,
+                        height,
+                    ),
+                    vo_inliers=0 if estimate is None else estimate.inliers,
+                    vo_reprojection_px=None
+                    if estimate is None
+                    else estimate.median_reprojection_px,
+                    vo_depth_check_m=None if estimate is None else estimate.median_depth_check_m,
+                    vo_rotation_error_deg=None if vo_error is None else vo_error.rotation_deg,
+                    vo_direction_error_deg=None if vo_error is None else vo_error.direction_deg,
+                    vo_translation_error_m=None if vo_error is None else vo_error.translation_m,
                     detected_a=len(result["points_a"]),
                     detected_b=len(result["points_b"]),
                     visible_a=visible,
@@ -330,7 +414,15 @@ def _write_rows(path: Path, rows: list[SimulatorRow]) -> None:
                 "roll_deg",
                 "pitch_deg",
                 "yaw_deg",
+                "source_frame",
                 "image_shift_px",
+                "ransac_error_px",
+                "vo_inliers",
+                "vo_reprojection_px",
+                "vo_depth_check_m",
+                "vo_rotation_error_deg",
+                "vo_direction_error_deg",
+                "vo_translation_error_m",
                 "detected_a",
                 "detected_b",
                 "visible_a",
@@ -372,7 +464,15 @@ def _write_rows(path: Path, rows: list[SimulatorRow]) -> None:
                     csv_float(row.roll_deg),
                     csv_float(row.pitch_deg),
                     csv_float(row.yaw_deg),
+                    "" if row.source_frame is None else row.source_frame,
                     f"{row.image_shift_px:.6f}",
+                    csv_float(row.ransac_error_px),
+                    row.vo_inliers,
+                    csv_float(row.vo_reprojection_px),
+                    csv_float(row.vo_depth_check_m),
+                    csv_float(row.vo_rotation_error_deg),
+                    csv_float(row.vo_direction_error_deg),
+                    csv_float(row.vo_translation_error_m),
                     row.detected_a,
                     row.detected_b,
                     row.visible_a,
@@ -399,6 +499,16 @@ def _write_rows(path: Path, rows: list[SimulatorRow]) -> None:
                     f"{row.runtime_ms:.3f}",
                 ]
             )
+
+
+def _read_depth(path: Path | None) -> np.ndarray | None:
+    """Read the source depth PNG as stored (uint16 millimeters, zero is missing)."""
+    if path is None:
+        return None
+    depth = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if depth is None or depth.ndim != 2:
+        raise FeatureError(f"could not read single-channel depth image {path}")
+    return depth
 
 
 def _dict(value: object, label: str) -> dict[str, object]:
@@ -511,23 +621,30 @@ def parse_args(argv: list[str]) -> SimulatorArgs:
     )
     parser.add_argument("--output", type=Path, help="Result CSV path")
     parser.add_argument("--tolerance", type=float, default=3.0)
+    parser.add_argument(
+        "--max-pairs",
+        type=int,
+        help="Evaluate only the first N source-sim pairs",
+    )
     namespace = parser.parse_args(argv)
     manifest = namespace.manifest
     output = namespace.output
     tolerance = namespace.tolerance
+    max_pairs = namespace.max_pairs
     if (
         not isinstance(manifest, Path)
         or (output is not None and not isinstance(output, Path))
         or not isinstance(tolerance, float)
+        or (max_pairs is not None and not isinstance(max_pairs, int))
     ):
         raise FeatureError("invalid simulator arguments")
-    return SimulatorArgs(manifest, output, tolerance)
+    return SimulatorArgs(manifest, output, tolerance, max_pairs)
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(sys.argv[1:] if argv is None else argv)
-        output = run_manifest(args.manifest, args.output, args.tolerance_px)
+        output = run_manifest(args.manifest, args.output, args.tolerance_px, args.max_pairs)
     except (FeatureError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

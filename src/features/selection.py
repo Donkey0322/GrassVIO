@@ -23,6 +23,7 @@ class SelectionResult:
     selected: tuple[MatchPair, ...]
     geometric_rejected: tuple[MatchPair, ...]
     homography_found: bool
+    homography: np.ndarray | None
 
 
 def select_matches(
@@ -57,6 +58,7 @@ def select_matches(
             (),
             tuple(ratio_kept),
             False,
+            None,
         )
 
     source = np.array([(pair["x_a"], pair["y_a"]) for pair in ratio_kept], dtype=np.float32)
@@ -76,6 +78,7 @@ def select_matches(
             (),
             tuple(ratio_kept),
             False,
+            None,
         )
     selected: list[MatchPair] = []
     geometric_rejected: list[MatchPair] = []
@@ -93,6 +96,7 @@ def select_matches(
         tuple(selected),
         tuple(geometric_rejected),
         True,
+        np.asarray(homography, dtype=np.float64),
     )
 
 

@@ -131,7 +131,7 @@ This is a controlled 2-D benchmark. It does not estimate or claim the real camer
 recorded sequence. A later depth benchmark will use camera intrinsics, depth, and a known 3-D
 transform.
 
-Generate known 6-DoF viewpoints with Julius's planar simulator, then score the four methods
+Generate known 6-DoF viewpoints with the planar simulator, then score the four methods
 against the written homography. The local report batch used this exact generate command:
 
 ```bash
@@ -153,7 +153,7 @@ Cite those flags in the report. Mean motion is a small translation; the rotation
 comes from `--sigma-rpy`. `--seed 1` makes the six viewpoints repeatable. The simulator also
 writes `simulate_args.json` next to the images.
 
-`python3 -m features.simulator` reads Julius's `simulation_ground_truth.json`: it pairs the
+`python3 -m features.simulator` reads a batch's `simulation_ground_truth.json`: it pairs the
 source copy with every later simulated image and uses the stored `homography`, `r10`, and `t10`.
 Camera `K` comes from `src/simulate/camera.py`. A match is correct at 3 px versus that
 homography; selection is Lowe ratio 0.8 then RANSAC at 3 px.
@@ -169,3 +169,52 @@ Results are written under `features/simulator/`:
 - `results_matches.csv`: every match with descriptor ratio, ground-truth pixel error, and whether
   selection kept it
 - charts of precision, retention, and error versus rotation, translation, and image-center shift
+
+The same run also does two-frame visual odometry with the steps of Jinming's
+`rgbd_odometry.py`: Lowe-ratio matches back-project through the source frame's `depth/` image
+(bilinear, all four neighbours valid), EPnP-RANSAC (2 px, 3000 iterations) and an iterative
+refine solve the camera motion, and the simulated frame's `depth/` gives a 3D consistency check.
+The columns `vo_inliers`, `vo_reprojection_px`, `vo_depth_check_m`, `vo_rotation_error_deg`,
+`vo_direction_error_deg`, and `vo_translation_error_m` compare that pose with the stored `r10` and
+`t10`. A method with fewer than 6 PnP inliers has no pose, and that counts as a failure. This is
+two-view odometry, not a trajectory, and it has no IMU.
+
+### Recordings that share one motion
+
+`scripts/run_recording_study.sh` builds one source/sim pair per real frame for every bag in
+`data/`, using one shared commanded motion (`xyz` 0.05 0.03 0.1 m, `rpy` 5 10 20 deg), so the
+commanded motion cannot rank batches. What differs is how the real camera moved while the bag was
+recorded. `features.recordings` joins the scores with the bag gyro (aligned on
+`global_timestamp_ns`) and compares still versus moving recordings:
+
+```bash
+sh scripts/run_recording_study.sh
+```
+
+The script extracts any missing bag, writes each batch under `dataset/recordings/<bag>/`, scores
+them, and runs `python3 -m features.recordings dataset/recordings --extracts dataset --output
+dataset/recordings/study`. Pass a frame count and bag names to score a subset, for example
+`sh scripts/run_recording_study.sh 30 20260926_155555`.
+
+Those folders also carry `valid_mask/` (255 where the warp has pixels), `depth/` (planar mm,
+0 where invalid), and `geometry_depth/` (plane depth for every pixel). Scoring uses only `rgb/`,
+the source `depth/`, and the JSON.
+
+### Rebuilding the batch layout and one-axis sweeps locally
+
+`python3 -m simulate.sweep` writes the same folder layout as the imported batches (interleaved
+source/sim frames, `source_frame`, `valid_mask/`, `depth/`, `geometry_depth/`). With `--combined`
+it applies the one shared motion to every real frame; checked on frame 0 of `20261007_080033`, the
+RGB, valid mask, and source depth are byte-identical and the sim depth differs by at most 1 mm on a
+handful of pixels (rounding). The stored homography is the same up to a scale factor.
+
+```bash
+python3 -m simulate.sweep dataset/20261007_080033 --out dataset/combined_local --count 100000 --combined
+```
+
+Without `--combined` it applies one axis at a time (roll, pitch, yaw, X, Y, Z at three sizes each) to
+evenly spaced frames, and `features.transport` scores all of those batches and compares the axes:
+
+```bash
+sh scripts/run_axis_sweep.sh            # 30 frames x 4 recordings x 18 motions, about 30 min
+```
