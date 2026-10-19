@@ -4,6 +4,84 @@ Vegetation-aware visual front end for visual-inertial odometry. The current code
 
 Simulator usage and the 6-DoF data format: [src/simulate/simulator.md](src/simulate/simulator.md).
 
+## Current feature study
+
+The current study evaluates ORB, SIFT, HOG, and BFM on 15 grass recordings. Each real RGB frame
+is paired with a planar simulated view whose homography, camera rotation, translation, and depth
+are known. A match is correct when it is within 3 px of the homography ground truth. The same
+Lowe-ratio selection, RANSAC, and two-frame PnP VO evaluation are used for every descriptor.
+
+### Conclusions
+
+- SIFT is the most stable overall baseline. Its typical two-frame VO error on the shared
+  combined-motion study is about 0.01 degrees and 0.4 mm.
+- BFM often gives more accurate VO than ORB, but it is not universally better. Its main failure
+  is scale change: at z = 0.2 m its match precision is 0.31 and VO succeeds on 80% of trials.
+- ORB returns a pose reliably, but loses more precision on moving-camera recordings
+  (moving minus still: -0.105) and has larger VO error than SIFT or BFM.
+- HOG handles large roll and pitch well, but fails on large yaw. At yaw = 20 degrees its
+  precision is 0.61 and its VO success rate is 0%.
+- Planar x/y translation is generally easiest. Large rotation, yaw for HOG, and z translation
+  for BFM are the important stress cases.
+
+These are conditional findings, not a claim that one descriptor is always best. The simulation
+treats grass as a rigid plane, the moving and still groups contain different takes, and the VO
+result is a two-frame estimate rather than a complete VIO trajectory. The next research step is
+to combine appearance, depth, IMU residual, and temporal persistence into a landmark-reliability
+score.
+
+### Data flow
+
+```text
+data/<bag>.db3
+  -> extract_bag
+  -> dataset/<bag>/{rgb,depth,timestamps,gyro,accel}
+  -> simulate.sweep
+  -> known source/sim pairs + valid_mask + geometry_depth + ground-truth motion
+  -> ORB / SIFT / HOG / BFM matching
+  -> Lowe ratio 0.8
+  -> homography RANSAC (match evaluation) and PnP-RANSAC (two-frame VO)
+  -> compare matches and pose with simulator ground truth
+  -> aggregate CSV, SVG, and analysis.md reports
+```
+
+`extract_bag` preserves original timestamps and lossless 16-bit depth. It does not resample,
+interpolate, pair, or drop sensor samples. The simulator uses real RGB frames but applies known
+camera motion, allowing all four descriptors to be tested against the same answer.
+
+### Reproduce the studies
+
+From a bootstrapped repository:
+
+```bash
+# Shared six-axis motion: camera-moving versus camera-still recordings.
+# 30 evenly spaced source frames from every bag reproduces the latest study.
+sh scripts/run_recording_study.sh 30
+
+# One axis at a time: roll, pitch, yaw, x, y, and z at three magnitudes.
+# Defaults to 30 source frames from every bag in data/.
+sh scripts/run_axis_sweep.sh
+```
+
+Both scripts start from `data/*.db3`, extract missing recordings, generate the simulation
+batches, run all four feature methods, estimate VO, and write the final reports. Generated
+datasets and reports are ignored by git.
+
+### File guide
+
+- `src/extract_bag/`: rosbag2 decoding and lossless sensor extraction without ROS 2.
+- `src/simulate/`: planar camera simulation and one-axis/combined-motion batch generation.
+- `src/features/{orb,sift,hog,bfm}/`: the four feature methods.
+- `src/features/selection.py`: Lowe-ratio and homography-RANSAC match selection.
+- `src/features/vo.py`: depth back-projection, EPnP-RANSAC, iterative refinement, and pose error.
+- `src/features/simulator.py`: scores one simulation batch against known ground truth.
+- `src/features/transport.py`: aggregates the one-axis motion sweep.
+- `src/features/recordings.py`: joins combined-motion scores with bag gyro and compares recordings.
+- `scripts/run_axis_sweep.sh`: complete one-axis study pipeline.
+- `scripts/run_recording_study.sh`: complete combined-motion recording study pipeline.
+- `dataset/sweep/study/analysis.md`: latest one-axis conclusions and detailed tables.
+- `dataset/recordings/study/analysis.md`: latest moving-versus-still conclusions and tables.
+
 ## Development
 
 Python 3.11 or newer. From the repo root:
@@ -20,7 +98,7 @@ In Cursor, choose the workspace interpreter `.venv/bin/python`. The recommended 
 | Path | Role |
 | --- | --- |
 | `src/extract_bag/` | Extractor package. Run it with `python3 -m extract_bag`. |
-| `scripts/` | Setup only. `bootstrap_venv.sh` lives here. |
+| `scripts/` | Environment setup and end-to-end study scripts. |
 | `data/` | Local recordings. `data/.gitkeep` keeps the folder in git. `*.db3` is ignored. |
 | `dataset/` | Extractor output. Ignored. |
 | `pyproject.toml` | Package metadata, Ruff, and Pyright. |
@@ -216,5 +294,5 @@ Without `--combined` it applies one axis at a time (roll, pitch, yaw, X, Y, Z at
 evenly spaced frames, and `features.transport` scores all of those batches and compares the axes:
 
 ```bash
-sh scripts/run_axis_sweep.sh            # 30 frames x 4 recordings x 18 motions, about 30 min
+sh scripts/run_axis_sweep.sh            # 30 frames x every bag x 18 motions
 ```
