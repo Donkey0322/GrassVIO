@@ -42,20 +42,32 @@ Given two camera poses `(C0, R_wc0)` and `(C1, R_wc1)`, we can compute:
 - the relative transform `P1 = R10 P0 + t10`
 - the plane-induced homography `H = K (R10 - t10 n0^T / d0) K^-1`
 
+The homography is stored unnormalized. Its third row encodes the depth ratio:
+`H[2, :] @ [u, v, 1]^T = Z1 / Z0` for the ground point seen at pixel `(u, v)`.
+
 `cv2.warpPerspective` is then used to warp the source frame to the new
 viewpoint.
 
 ### 2.3 Depth Synthesis
 
 For each pixel `(u, v)`, the ray direction is `K^-1 [u, v, 1]^T`. Substituting
-this into the plane equation gives the depth:
+this into the plane equation `n_c^T P_c + d_c = 0` of the current camera pose
+gives the optical-axis depth:
 
 ```text
-Z = -d0 / (n0^T K^-1 [u, v, 1]^T)
+Z = -d_c / (n_c^T K^-1 [u, v, 1]^T)
 ```
 
+Two depth maps are produced per frame:
+
+- geometry depth: valid for every pixel whose ray intersects the ground plane,
+  independent of the RGB warp.
+- RGB-supported depth: the geometry depth masked to pixels whose warped RGB
+  actually sampled inside the source image (the coverage mask).
+
 Depth is saved as mono16 in millimeters (`DEPTH_SCALE = 0.001`). Invalid
-pixels are stored as 0.
+pixels are stored as 0, and a `valid_mask` image marks the RGB-supported
+pixels.
 
 ### 2.4 IMU Synthesis
 
@@ -148,7 +160,9 @@ dataset/sim_test/
 ├── rgb/                          # synthetic RGB frames
 │   ├── 000000.png                # copy of the source frame
 │   └── 000001.png                # simulated frame
-├── depth/                        # synthetic planar depth maps
+├── depth/                        # RGB-supported depth (mono16 mm, 0 invalid)
+├── geometry_depth/               # geometry-only depth (mono16 mm, 0 invalid)
+├── valid_mask/                   # 8-bit masks, 255 where depth is valid
 ├── rgb_timestamps.csv
 ├── depth_timestamps.csv
 ├── gyro.csv
@@ -174,6 +188,8 @@ dataset/sim_test/
 ```
 
 All matrices are flattened in row-major order.
+The homography is unnormalized, so its third row preserves the physical depth
+ratio `Z1 / Z0`; normalizing by `H[2, 2]` would discard that scale.
 
 ## 6. Consuming the Simulation with Existing Tools
 
@@ -198,8 +214,11 @@ python -m unittest discover -s tests\simulator_tests -v
 The tests cover:
 
 - the homography maps ground points to the correct pixels
+- the homography's third row encodes the depth ratio `Z1 / Z0`
 - planar depth at the image center equals the camera height
 - warp output keeps the expected shape
+- the coverage mask marks exactly the pixels sampled from the source image
+- RGB-supported depth is zeroed outside the coverage mask
 - a static camera reads zero gyro and gravity-only acceleration
 - the gyro matches the known rotation
 
@@ -224,7 +243,8 @@ Current limitations:
 - The lawn is assumed to be perfectly planar and static, with no wind-driven
   non-rigid motion.
 - Depth is synthesized from the planar model rather than warped from real
-  depth images.
+  depth images; geometry and RGB-supported depth are both written, but the
+  plane has no grass-blade height variation.
 - Timestamps are simplified to `index * 33.33 ms`.
 
 Planned next steps:

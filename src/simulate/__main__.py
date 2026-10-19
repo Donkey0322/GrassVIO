@@ -17,7 +17,7 @@ import numpy as np
 from .camera import COLOR, DEPTH, DEPTH_SCALE
 from .generate import load_rgb_frame, perturbed_pose, scale_intrinsics
 from .imu import synthesize_imu
-from .render import depth_planar, warp_planar
+from .render import depth_planar, warp_coverage_mask, warp_planar
 from .transform import camera_pose_world, relative_transform
 
 
@@ -176,14 +176,19 @@ def main(argv: list[str] | None = None) -> int:
     digits = max(6, len(str(total - 1)))
     rgb_dir = args.out / "rgb"
     depth_dir = args.out / "depth"
+    geometry_depth_dir = args.out / "geometry_depth"
+    valid_mask_dir = args.out / "valid_mask"
     rgb_dir.mkdir(parents=True, exist_ok=True)
     depth_dir.mkdir(parents=True, exist_ok=True)
+    geometry_depth_dir.mkdir(parents=True, exist_ok=True)
+    valid_mask_dir.mkdir(parents=True, exist_ok=True)
 
+    source_depth = depth_planar(depth_k, c0, r_wc0, source.shape[:2], DEPTH_SCALE)
+    source_valid = (source_depth > 0).astype(np.uint8) * 255
     _write_image(rgb_dir / _filename(0, digits), source)
-    _write_image(
-        depth_dir / _filename(0, digits),
-        depth_planar(depth_k, c0, r_wc0, source.shape[:2], DEPTH_SCALE),
-    )
+    _write_image(depth_dir / _filename(0, digits), source_depth)
+    _write_image(geometry_depth_dir / _filename(0, digits), source_depth)
+    _write_image(valid_mask_dir / _filename(0, digits), source_valid)
     _write_timestamps(args.out / "rgb_timestamps.csv", total, digits)
     _write_timestamps(args.out / "depth_timestamps.csv", total, digits)
 
@@ -237,11 +242,16 @@ def main(argv: list[str] | None = None) -> int:
         warped, homography = warp_planar(source, color_k, c0, r_wc0, c1, r_wc1)
         preview_images.append((f"sim {_filename(index, digits)}", warped))
         r10, t10 = relative_transform(c0, r_wc0, c1, r_wc1)
-        _write_image(rgb_dir / _filename(index, digits), warped)
-        _write_image(
-            depth_dir / _filename(index, digits),
-            depth_planar(depth_k, c1, r_wc1, source.shape[:2], DEPTH_SCALE),
+        coverage = warp_coverage_mask(source.shape[:2], homography)
+        geometry_depth = depth_planar(depth_k, c1, r_wc1, source.shape[:2], DEPTH_SCALE)
+        rgb_depth = depth_planar(
+            depth_k, c1, r_wc1, source.shape[:2], DEPTH_SCALE, valid_mask=coverage
         )
+        valid_mask = (coverage & (geometry_depth > 0)).astype(np.uint8) * 255
+        _write_image(rgb_dir / _filename(index, digits), warped)
+        _write_image(depth_dir / _filename(index, digits), rgb_depth)
+        _write_image(geometry_depth_dir / _filename(index, digits), geometry_depth)
+        _write_image(valid_mask_dir / _filename(index, digits), valid_mask)
         ground_truth.append(
             {
                 "index": index,
@@ -273,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest = args.out / "simulation_ground_truth.json"
     manifest.write_text(json.dumps(ground_truth, indent=2) + "\n")
-    print(f"wrote {total} RGB and depth frames to {args.out}")
+    print(f"wrote {total} RGB, depth, geometry depth, and valid mask frames to {args.out}")
     print(f"ground truth: {manifest}")
     print(f"source dataset real RGB frames: {source_count}")
     print(f"simulated frames: {args.samples} (+1 source copy = {total} output frames)")

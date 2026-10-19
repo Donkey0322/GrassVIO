@@ -86,8 +86,15 @@ def plane_homography(
     n0: np.ndarray,
     d0: float,
 ) -> np.ndarray:
-    """H10 = K1 (R10 - t10 n0^T / d0) K0^-1 for the plane n0^T P0 + d0 = 0."""
+    """H10 = K1 (R10 - t10 n0^T / d0) K0^-1 for the plane n0^T P0 + d0 = 0.
+
+    The matrix is returned unnormalized. Its third row then encodes the
+    physical depth ratio: for a homogeneous pixel ``x0 = [u, v, 1]``,
+    ``H10[2, :] @ x0`` equals ``Z1 / Z0``, where ``Z0`` and ``Z1`` are the
+    optical-axis depths of the corresponding ground point in frames 0 and 1.
+    Normalizing by ``H[2, 2]`` would discard this scale information.
+    """
     if abs(d0) < 1e-9:
         raise ValueError("camera center lies on the plane")
     h = k1 @ (r10 - np.outer(t10, n0) / d0) @ np.linalg.inv(k0)
-    return h / h[2, 2]
+    return h

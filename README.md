@@ -2,6 +2,8 @@
 
 Vegetation-aware visual front end for visual-inertial odometry. The current code extracts a RealSense rosbag into timestamped RGB, depth, gyroscope, and accelerometer files.
 
+Simulator usage and the 6-DoF data format: [src/simulate/simulator.md](src/simulate/simulator.md).
+
 ## Development
 
 Python 3.11 or newer. From the repo root:
