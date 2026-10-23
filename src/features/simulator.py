@@ -245,6 +245,7 @@ def run_manifest(
     output: Path | None = None,
     tolerance_px: float = 3.0,
     max_pairs: int | None = None,
+    quiet: bool = False,
 ) -> SimulatorOutput:
     """Evaluate every simulator pair and write one CSV row per feature method."""
     manifest = load_manifest(manifest_path)
@@ -375,7 +376,8 @@ def run_manifest(
                     runtime_ms=runtime_ms,
                 )
             )
-            print(f"scored {pair.pair_id:20s} {method}", file=sys.stderr)
+            if not quiet:
+                print(f"scored {pair.pair_id:20s} {method}", file=sys.stderr)
     output_path = output or default_output
     match_output = output_path.with_name(f"{output_path.stem}_matches.csv")
     _write_rows(output_path, rows)

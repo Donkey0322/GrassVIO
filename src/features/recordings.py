@@ -91,9 +91,14 @@ class Recording:
         )
 
 
-def load_recording(sim_dir: Path, extract_dir: Path) -> Recording:
+def load_recording(
+    sim_dir: Path,
+    extract_dir: Path,
+    results: Path | None = None,
+) -> Recording:
     """Read one scored simulator batch and the rosbag extract it was made from."""
-    results = sim_dir / "features" / "simulator" / "results.csv"
+    if results is None:
+        results = sim_dir / "features" / "simulator" / "results.csv"
     if not results.is_file():
         raise FeatureError(f"no simulator results: {results} (run features.simulator first)")
     scores, source_images = _read_results(results)
@@ -114,9 +119,7 @@ def load_recording(sim_dir: Path, extract_dir: Path) -> Recording:
     )
     rate = np.degrees(np.linalg.norm(gyro_w, axis=1))
     accel_norm = np.linalg.norm(accel_a, axis=1)
-    rotation = _rotation_between_frames(
-        [stamps[frame] for frame in frames], gyro_t, gyro_w
-    )
+    rotation = _rotation_between_frames([stamps[frame] for frame in frames], gyro_t, gyro_w)
     rotation_by_frame = dict(zip(frames, (float(value) for value in rotation), strict=True))
     sharpness = {frame: _sharpness(source_images[frame]) for frame in frames}
     p95 = float(np.percentile(rate, 95))
@@ -274,11 +277,12 @@ def _group_difference(
     method: str,
     field: str,
     rng: np.random.Generator,
+    block: int = BLOCK_FRAMES,
 ) -> tuple[float, float, float] | None:
     if not moving or not still:
         return None
-    draws_a = block_bootstrap_mean([_values(r, method, field) for r in moving], rng)
-    draws_b = block_bootstrap_mean([_values(r, method, field) for r in still], rng)
+    draws_a = block_bootstrap_mean([_values(r, method, field) for r in moving], rng, block=block)
+    draws_b = block_bootstrap_mean([_values(r, method, field) for r in still], rng, block=block)
     delta = draws_a - draws_b
     low, high = interval(delta)
     observed = float(
@@ -303,13 +307,17 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     return f"{value:.{digits}f}"
 
 
-def _recording_rows(recordings: list[Recording], rng: np.random.Generator) -> list[list[str]]:
+def _recording_rows(
+    recordings: list[Recording],
+    rng: np.random.Generator,
+    block: int = BLOCK_FRAMES,
+) -> list[list[str]]:
     rows: list[list[str]] = []
     for recording in recordings:
         for method in METHOD_NAMES:
             frames = recording.frames(method)
             precision = _values(recording, method, "precision")
-            low, high = interval(block_bootstrap_mean([precision], rng))
+            low, high = interval(block_bootstrap_mean([precision], rng, block=block))
             ransac = [f.ransac_error_px for f in frames if f.ransac_error_px is not None]
             ok_rotation = [
                 f.vo_rotation_error_deg for f in frames if f.vo_rotation_error_deg is not None
@@ -489,6 +497,23 @@ def _color(method: str) -> str:
     return METHOD_COLORS[method]
 
 
+def _group_captions(labels: list[str]) -> list[tuple[str, str]]:
+    """``20260926_102608b (still)`` becomes ``(102608b, still)``.
+
+    The full recording name is wider than one bar group, so the chart uses the
+    unique suffix. If two suffixes collide, the full name is kept.
+    """
+    parsed: list[tuple[str, str]] = []
+    for label in labels:
+        name, separator, rest = label.partition(" (")
+        motion = rest[:-1] if separator and rest.endswith(")") else ""
+        parsed.append((name, motion))
+    shorts = [name.rsplit("_", 1)[-1] for name, _motion in parsed]
+    if len(set(shorts)) < len(shorts):
+        shorts = [name for name, _motion in parsed]
+    return [(short, motion) for short, (_name, motion) in zip(shorts, parsed, strict=True)]
+
+
 def _write_bar_chart(
     path: Path,
     title: str,
@@ -498,10 +523,14 @@ def _write_bar_chart(
     error: dict[str, list[tuple[float, float]]] | None,
     y_max: float,
 ) -> None:
-    width, height = 960, 520
-    left, top, right, bottom = 76, 64, 28, 110
+    captions = _group_captions(groups)
+    left, top, right = 76, 64, 28
+    # Wide enough that a short id at 12px, centered, does not meet its neighbor.
+    group_w = 84.0
+    plot_h = 320.0
+    width = int(left + right + group_w * max(1, len(groups)))
+    height = int(top + plot_h + 92)
     plot_w = width - left - right
-    plot_h = height - top - bottom
     parts = _svg_open(width, height, title)
     for tick in range(6):
         value = y_max * tick / 5.0
@@ -515,7 +544,7 @@ def _write_bar_chart(
         )
     group_w = plot_w / max(1, len(groups))
     bar_w = group_w * 0.8 / len(METHOD_NAMES)
-    for gi, label in enumerate(groups):
+    for gi, _label in enumerate(groups):
         base = left + gi * group_w + group_w * 0.1
         for mi, method in enumerate(METHOD_NAMES):
             value = min(values[method][gi], y_max)
@@ -534,10 +563,18 @@ def _write_bar_chart(
                     f'<line x1="{cx:.1f}" y1="{y_low:.1f}" x2="{cx:.1f}" y2="{y_high:.1f}" '
                     'stroke="#111827" stroke-width="1.5"/>'
                 )
+        short, motion = captions[gi]
+        cx = left + (gi + 0.5) * group_w
         parts.append(
-            f'<text x="{base + group_w * 0.4:.1f}" y="{top + plot_h + 22}" text-anchor="middle" '
-            f'font-family="sans-serif" font-size="12">{html.escape(label)}</text>'
+            f'<text x="{cx:.1f}" y="{top + plot_h + 20:.1f}" text-anchor="middle" '
+            f'font-family="sans-serif" font-size="12">{html.escape(short)}</text>'
         )
+        if motion:
+            parts.append(
+                f'<text x="{cx:.1f}" y="{top + plot_h + 36:.1f}" text-anchor="middle" '
+                f'font-family="sans-serif" font-size="11" fill="#57534e">'
+                f"{html.escape(motion)}</text>"
+            )
     parts.append(
         f'<line x1="{left}" y1="{top + plot_h}" x2="{left + plot_w}" y2="{top + plot_h}" '
         'stroke="#111827"/>'
@@ -625,16 +662,30 @@ def _correlation(xs: list[float], ys: list[float]) -> tuple[float, float]:
     return float(result.statistic), float(result.pvalue)
 
 
+def _interval_sentence(block: int) -> str:
+    draws = f"({BOOTSTRAP_ITERATIONS} draws, seed {SEED})."
+    if block <= 1:
+        return f"The interval resamples frames inside each recording {draws}"
+    return f"The interval resamples blocks of {block} neighbouring frames {draws}"
+
+
 def write_recordings_report(
     recordings: list[Recording],
     output_dir: Path,
     command: str,
+    block: int = BLOCK_FRAMES,
 ) -> Path:
-    """Write CSV tables, charts, and ``analysis.md`` for the cross-recording study."""
+    """Write CSV tables, charts, and ``analysis.md`` for the cross-recording study.
+
+    ``block`` is how many consecutive scored frames each resample keeps together.
+    One means each scored frame is drawn on its own. That matches evenly spaced
+    frames. The default keeps a run of neighbouring frames together, which is
+    what a recording scored on every camera frame needs.
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(SEED)
 
-    recording_rows = _recording_rows(recordings, rng)
+    recording_rows = _recording_rows(recordings, rng, block)
     _write_csv(output_dir / "recordings_summary.csv", _RECORDING_HEADER, recording_rows)
     _write_csv(output_dir / "by_real_rotation.csv", _BIN_HEADER, _bin_rows(recordings))
     _write_csv(output_dir / "per_source_frame.csv", _frame_header(), _frame_rows(recordings))
@@ -647,7 +698,7 @@ def write_recordings_report(
     precision_error: dict[str, list[tuple[float, float]]] = {}
     for method in METHOD_NAMES:
         precision_error[method] = [
-            interval(block_bootstrap_mean([_values(r, method, "precision")], rng))
+            interval(block_bootstrap_mean([_values(r, method, "precision")], rng, block=block))
             for r in recordings
         ]
     _write_bar_chart(
@@ -724,7 +775,7 @@ def write_recordings_report(
             ("precision", "precision"),
             ("selected_correct", "selected correct / pair"),
         ):
-            diff = _group_difference(moving, still, method, field, rng)
+            diff = _group_difference(moving, still, method, field, rng, block)
             if diff is None:
                 continue
             observed, low, high = diff
@@ -852,8 +903,7 @@ def write_recordings_report(
         "A match is correct at ≤ 3 px against the homography. Selection is Lowe 0.8 followed by",
         "RANSAC homography at 3 px. VO follows Jinming's rgbd_odometry: Lowe-ratio matches,",
         "source depth, EPnP-RANSAC at 2 px, then an iterative refine.",
-        "The interval resamples blocks of "
-        f"{BLOCK_FRAMES} neighbouring frames ({BOOTSTRAP_ITERATIONS} draws, seed {SEED}).",
+        _interval_sentence(block),
         "",
         *table_lines,
         "",
@@ -942,7 +992,7 @@ def write_recordings_report(
                 ],
                 "moving_gyro_p95_deg_s": MOVING_GYRO_P95_DEG_S,
                 "bootstrap": {
-                    "block_frames": BLOCK_FRAMES,
+                    "block_frames": block,
                     "iterations": BOOTSTRAP_ITERATIONS,
                     "seed": SEED,
                 },

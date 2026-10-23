@@ -54,13 +54,17 @@ camera motion, allowing all four descriptors to be tested against the same answe
 From a bootstrapped repository:
 
 ```bash
-# Shared six-axis motion: camera-moving versus camera-still recordings.
-# 30 evenly spaced source frames from every bag reproduces the latest study.
-sh scripts/run_recording_study.sh 30
-
 # One axis at a time: roll, pitch, yaw, x, y, and z at three magnitudes.
 # Defaults to 30 source frames from every bag in data/.
 sh scripts/run_axis_sweep.sh
+
+# Combined motion (all six degrees of freedom at once): still versus moving recordings.
+sh scripts/run_recording_study.sh 30
+
+# Both studies, with a progress bar, from the bags through the figures and analysis text.
+# Existing files under out/ are kept. --force rebuilds simulations and scores.
+# out/source, out/simulation, out/feature, and out/feature/figures.
+.venv/bin/python -m features.study
 ```
 
 Both scripts start from `data/*.db3`, extract missing recordings, generate the simulation
@@ -77,10 +81,13 @@ datasets and reports are ignored by git.
 - `src/features/simulator.py`: scores one simulation batch against known ground truth.
 - `src/features/transport.py`: aggregates the one-axis motion sweep.
 - `src/features/recordings.py`: joins combined-motion scores with bag gyro and compares recordings.
-- `scripts/run_axis_sweep.sh`: complete one-axis study pipeline.
-- `scripts/run_recording_study.sh`: complete combined-motion recording study pipeline.
-- `dataset/sweep/study/analysis.md`: latest one-axis conclusions and detailed tables.
-- `dataset/recordings/study/analysis.md`: latest moving-versus-still conclusions and tables.
+- `scripts/run_axis_sweep.sh`: complete one-axis study pipeline. Writes `dataset/`.
+- `scripts/run_recording_study.sh`: complete combined-motion recording study pipeline. Writes `dataset/`.
+- `out/source/<bag>/`: extracted RGB, depth, and IMU from `python -m features.study`.
+- `out/simulation/axis/` and `out/simulation/combined/`: simulated frames from that command.
+- `out/feature/axis/analysis.md`: one-axis conclusions and tables from that command.
+- `out/feature/combined/analysis.md`: moving-versus-still conclusions and tables.
+- `out/feature/figures/`: the figures from that command.
 
 ## Development
 
