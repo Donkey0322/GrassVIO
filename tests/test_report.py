@@ -17,7 +17,7 @@ from features.study import main
 
 
 class ProgressTests(unittest.TestCase):
-    def test_duration_matches_the_jobradar_shape(self) -> None:
+    def test_duration_uses_compact_units(self) -> None:
         self.assertEqual(format_duration(3000), "3s")
         self.assertEqual(format_duration(65000), "1m05s")
         self.assertEqual(format_duration(3661000), "1h01m01s")
