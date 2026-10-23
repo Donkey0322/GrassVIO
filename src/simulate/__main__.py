@@ -8,6 +8,7 @@ import argparse
 import csv
 import json
 import math
+import shlex
 import sys
 from pathlib import Path
 
@@ -15,19 +16,13 @@ import cv2
 import numpy as np
 
 from .camera import COLOR, DEPTH, DEPTH_SCALE
+from .files import filename as _filename
+from .files import write_image as _write_image
+from .files import write_timestamps as _write_timestamps
 from .generate import load_rgb_frame, perturbed_pose, scale_intrinsics
 from .imu import synthesize_imu
 from .render import depth_planar, warp_coverage_mask, warp_planar
 from .transform import camera_pose_world, relative_transform
-
-
-def _filename(index: int, digits: int) -> str:
-    return f"{index:0{digits}d}.png"
-
-
-def _write_image(path: Path, image: np.ndarray) -> None:
-    if not cv2.imwrite(str(path), image):
-        raise RuntimeError(f"could not write {path}")
 
 
 def _csv_row_count(path: Path) -> int:
@@ -57,25 +52,6 @@ def _write_preview(path: Path, images: list[tuple[str, np.ndarray]]) -> None:
         row_images.append(cv2.hconcat(tiles))
     montage = cv2.vconcat(row_images)
     _write_image(path, montage)
-
-
-def _write_timestamps(path: Path, count: int, digits: int) -> None:
-    with path.open("w", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=["index", "filename", "timestamp_ns", "global_timestamp_ns"],
-        )
-        writer.writeheader()
-        for index in range(count):
-            stamp = index * 33_333_333
-            writer.writerow(
-                {
-                    "index": index,
-                    "filename": _filename(index, digits),
-                    "timestamp_ns": stamp,
-                    "global_timestamp_ns": stamp,
-                }
-            )
 
 
 def _write_imu_csv(
@@ -283,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest = args.out / "simulation_ground_truth.json"
     manifest.write_text(json.dumps(ground_truth, indent=2) + "\n")
+    _write_simulate_args(args, sys.argv[1:] if argv is None else argv)
     print(f"wrote {total} RGB, depth, geometry depth, and valid mask frames to {args.out}")
     print(f"ground truth: {manifest}")
     print(f"source dataset real RGB frames: {source_count}")
@@ -292,6 +269,35 @@ def main(argv: list[str] | None = None) -> int:
         _write_preview(preview_path, preview_images)
         print(f"preview: {preview_path}")
     return 0
+
+
+def _write_simulate_args(args: argparse.Namespace, argv: list[str]) -> None:
+    """Keep the exact generate command next to the images for the report."""
+    argv_parts = ["python3", "-m", "simulate", *[str(part) for part in argv]]
+    record = {
+        "command": shlex.join(argv_parts),
+        "argv": argv_parts,
+        "parsed": {
+            "dataset": str(args.dataset),
+            "out": str(args.out),
+            "frame": int(args.frame),
+            "height": float(args.height),
+            "initial_rpy": [float(value) for value in args.initial_rpy],
+            "samples": int(args.samples),
+            "motion_xyz": [float(value) for value in args.motion_xyz],
+            "motion_rpy": [float(value) for value in args.motion_rpy],
+            "sigma_xyz": [float(value) for value in args.sigma_xyz],
+            "sigma_rpy": [float(value) for value in args.sigma_rpy],
+            "seed": int(args.seed),
+            "imu_dt": float(args.imu_dt),
+            "gyro_rate": float(args.gyro_rate),
+            "accel_rate": float(args.accel_rate),
+            "preview": bool(args.preview),
+        },
+    }
+    path = args.out / "simulate_args.json"
+    path.write_text(json.dumps(record, indent=2) + "\n")
+    print(f"command: {path}")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,84 @@ Vegetation-aware visual front end for visual-inertial odometry. The current code
 
 Simulator usage and the 6-DoF data format: [src/simulate/simulator.md](src/simulate/simulator.md).
 
+## Current feature study
+
+The current study evaluates ORB, SIFT, HOG, and BFM on 15 grass recordings. Each real RGB frame
+is paired with a planar simulated view whose homography, camera rotation, translation, and depth
+are known. A match is correct when it is within 3 px of the homography ground truth. The same
+Lowe-ratio selection, RANSAC, and two-frame PnP VO evaluation are used for every descriptor.
+
+### Conclusions
+
+- SIFT is the most stable overall baseline. Its typical two-frame VO error on the shared
+  combined-motion study is about 0.01 degrees and 0.4 mm.
+- BFM often gives more accurate VO than ORB, but it is not universally better. Its main failure
+  is scale change: at z = 0.2 m its match precision is 0.31 and VO succeeds on 80% of trials.
+- ORB returns a pose reliably, but loses more precision on moving-camera recordings
+  (moving minus still: -0.105) and has larger VO error than SIFT or BFM.
+- HOG handles large roll and pitch well, but fails on large yaw. At yaw = 20 degrees its
+  precision is 0.61 and its VO success rate is 0%.
+- Planar x/y translation is generally easiest. Large rotation, yaw for HOG, and z translation
+  for BFM are the important stress cases.
+
+These are conditional findings, not a claim that one descriptor is always best. The simulation
+treats grass as a rigid plane, the moving and still groups contain different takes, and the VO
+result is a two-frame estimate rather than a complete VIO trajectory. The next research step is
+to combine appearance, depth, IMU residual, and temporal persistence into a landmark-reliability
+score.
+
+### Data flow
+
+```text
+data/<bag>.db3
+  -> extract_bag
+  -> dataset/<bag>/{rgb,depth,timestamps,gyro,accel}
+  -> simulate.sweep
+  -> known source/sim pairs + valid_mask + geometry_depth + ground-truth motion
+  -> ORB / SIFT / HOG / BFM matching
+  -> Lowe ratio 0.8
+  -> homography RANSAC (match evaluation) and PnP-RANSAC (two-frame VO)
+  -> compare matches and pose with simulator ground truth
+  -> aggregate CSV, SVG, and analysis.md reports
+```
+
+`extract_bag` preserves original timestamps and lossless 16-bit depth. It does not resample,
+interpolate, pair, or drop sensor samples. The simulator uses real RGB frames but applies known
+camera motion, allowing all four descriptors to be tested against the same answer.
+
+### Reproduce the studies
+
+From a bootstrapped repository:
+
+```bash
+# Shared six-axis motion: camera-moving versus camera-still recordings.
+# 30 evenly spaced source frames from every bag reproduces the latest study.
+sh scripts/run_recording_study.sh 30
+
+# One axis at a time: roll, pitch, yaw, x, y, and z at three magnitudes.
+# Defaults to 30 source frames from every bag in data/.
+sh scripts/run_axis_sweep.sh
+```
+
+Both scripts start from `data/*.db3`, extract missing recordings, generate the simulation
+batches, run all four feature methods, estimate VO, and write the final reports. Generated
+datasets and reports are ignored by git.
+
+### File guide
+
+- `src/extract_bag/`: rosbag2 decoding and lossless sensor extraction without ROS 2.
+- `src/simulate/`: planar camera simulation and one-axis/combined-motion batch generation.
+- `src/features/{orb,sift,hog,bfm}/`: the four feature methods.
+- `src/features/selection.py`: Lowe-ratio and homography-RANSAC match selection.
+- `src/features/vo.py`: depth back-projection, EPnP-RANSAC, iterative refinement, and pose error.
+- `src/features/simulator.py`: scores one simulation batch against known ground truth.
+- `src/features/transport.py`: aggregates the one-axis motion sweep.
+- `src/features/recordings.py`: joins combined-motion scores with bag gyro and compares recordings.
+- `scripts/run_axis_sweep.sh`: complete one-axis study pipeline.
+- `scripts/run_recording_study.sh`: complete combined-motion recording study pipeline.
+- `dataset/sweep/study/analysis.md`: latest one-axis conclusions and detailed tables.
+- `dataset/recordings/study/analysis.md`: latest moving-versus-still conclusions and tables.
+
 ## Development
 
 Python 3.11 or newer. From the repo root:
@@ -20,7 +98,7 @@ In Cursor, choose the workspace interpreter `.venv/bin/python`. The recommended 
 | Path | Role |
 | --- | --- |
 | `src/extract_bag/` | Extractor package. Run it with `python3 -m extract_bag`. |
-| `scripts/` | Setup only. `bootstrap_venv.sh` lives here. |
+| `scripts/` | Environment setup and end-to-end study scripts. |
 | `data/` | Local recordings. `data/.gitkeep` keeps the folder in git. `*.db3` is ignored. |
 | `dataset/` | Extractor output. Ignored. |
 | `pyproject.toml` | Package metadata, Ruff, and Pyright. |
@@ -98,3 +176,123 @@ python3 -m extract_bag data/20260926_102608b.db3 --preview
 ```
 
 Activate `.venv` first so `ffmpeg` is on `PATH`. The file is `preview.mp4` in the output directory. It plays the RGB PNGs at the nominal stream rate for inspection. It is not a substitute for `rgb/` and the timestamp CSV.
+
+## Synthetic feature benchmark
+
+Evaluate ORB, SIFT, HOG, and BFM against known 2-D translations and rotations:
+
+```bash
+python3 -m features.synthetic dataset/20260926_102706d
+```
+
+By default the command evenly samples the first, middle, and last RGB frames. Use `--sample 5`
+for five frames, or repeat `--frame` to choose exact indices. It creates transformed images from
+each real RGB frame, then evaluates every method against the exact affine transform used to make
+each image. A match within 3 pixels of its ground-truth position is correct; change this with
+`--tolerance`.
+
+Results are written under `dataset/<recording>/features/synthetic/frame_<index>/`:
+
+- `results.csv`: detection repeatability, retention, match precision, pixel error, descriptor
+  ratio, RANSAC selection, and runtime.
+- `matches.csv`: every match with best/second-best distance, ratio, margin, ground-truth pixel
+  error, correct/incorrect label, and whether selection kept it.
+- `match_precision.svg`: correct-match fraction for all transformations.
+- `selected_match_precision.svg`: correct-match fraction after ratio and RANSAC selection.
+- `feature_retention.svg`: fraction of visible source detections found again.
+- `images/`: the generated translation and rotation trials.
+
+When several frames are used, their combined CSV and mean charts are under
+`features/synthetic/summary/`.
+
+This is a controlled 2-D benchmark. It does not estimate or claim the real camera motion in the
+recorded sequence. A later depth benchmark will use camera intrinsics, depth, and a known 3-D
+transform.
+
+Generate known 6-DoF viewpoints with the planar simulator, then score the four methods
+against the written homography. The local report batch used this exact generate command:
+
+```bash
+python3 -m simulate dataset/20260926_102706d \
+  --out dataset/sim_102706d_frame0 \
+  --frame 0 \
+  --height 1.0 \
+  --samples 6 \
+  --motion-xyz 0.05 0.03 0.00 \
+  --motion-rpy 0 0 0 \
+  --sigma-xyz 0.02 0.02 0.03 \
+  --sigma-rpy 3 3 5 \
+  --seed 1 \
+  --preview
+python3 -m features.simulator dataset/sim_102706d_frame0
+```
+
+Cite those flags in the report. Mean motion is a small translation; the rotation on each pair
+comes from `--sigma-rpy`. `--seed 1` makes the six viewpoints repeatable. The simulator also
+writes `simulate_args.json` next to the images.
+
+`python3 -m features.simulator` reads a batch's `simulation_ground_truth.json`: it pairs the
+source copy with every later simulated image and uses the stored `homography`, `r10`, and `t10`.
+Camera `K` comes from `src/simulate/camera.py`. A match is correct at 3 px versus that
+homography; selection is Lowe ratio 0.8 then RANSAC at 3 px.
+
+Results are written under `features/simulator/`:
+
+- `run.json`: evaluate settings plus the generate command when `simulate_args.json` is present
+- `analysis.md`: report-ready tables, commands, and observations
+- `results.csv`: per-pair motion, retention, precision, selected precision, descriptor
+  ratio/margin, and runtime
+- `summary.csv`: one pooled row per method
+- `ratio_precision_recall.csv`: Lowe-ratio sweep
+- `results_matches.csv`: every match with descriptor ratio, ground-truth pixel error, and whether
+  selection kept it
+- charts of precision, retention, and error versus rotation, translation, and image-center shift
+
+The same run also does two-frame visual odometry with the steps of Jinming's
+`rgbd_odometry.py`: Lowe-ratio matches back-project through the source frame's `depth/` image
+(bilinear, all four neighbours valid), EPnP-RANSAC (2 px, 3000 iterations) and an iterative
+refine solve the camera motion, and the simulated frame's `depth/` gives a 3D consistency check.
+The columns `vo_inliers`, `vo_reprojection_px`, `vo_depth_check_m`, `vo_rotation_error_deg`,
+`vo_direction_error_deg`, and `vo_translation_error_m` compare that pose with the stored `r10` and
+`t10`. A method with fewer than 6 PnP inliers has no pose, and that counts as a failure. This is
+two-view odometry, not a trajectory, and it has no IMU.
+
+### Recordings that share one motion
+
+`scripts/run_recording_study.sh` builds one source/sim pair per real frame for every bag in
+`data/`, using one shared commanded motion (`xyz` 0.05 0.03 0.1 m, `rpy` 5 10 20 deg), so the
+commanded motion cannot rank batches. What differs is how the real camera moved while the bag was
+recorded. `features.recordings` joins the scores with the bag gyro (aligned on
+`global_timestamp_ns`) and compares still versus moving recordings:
+
+```bash
+sh scripts/run_recording_study.sh
+```
+
+The script extracts any missing bag, writes each batch under `dataset/recordings/<bag>/`, scores
+them, and runs `python3 -m features.recordings dataset/recordings --extracts dataset --output
+dataset/recordings/study`. Pass a frame count and bag names to score a subset, for example
+`sh scripts/run_recording_study.sh 30 20260926_155555`.
+
+Those folders also carry `valid_mask/` (255 where the warp has pixels), `depth/` (planar mm,
+0 where invalid), and `geometry_depth/` (plane depth for every pixel). Scoring uses only `rgb/`,
+the source `depth/`, and the JSON.
+
+### Rebuilding the batch layout and one-axis sweeps locally
+
+`python3 -m simulate.sweep` writes the same folder layout as the imported batches (interleaved
+source/sim frames, `source_frame`, `valid_mask/`, `depth/`, `geometry_depth/`). With `--combined`
+it applies the one shared motion to every real frame; checked on frame 0 of `20261007_080033`, the
+RGB, valid mask, and source depth are byte-identical and the sim depth differs by at most 1 mm on a
+handful of pixels (rounding). The stored homography is the same up to a scale factor.
+
+```bash
+python3 -m simulate.sweep dataset/20261007_080033 --out dataset/combined_local --count 100000 --combined
+```
+
+Without `--combined` it applies one axis at a time (roll, pitch, yaw, X, Y, Z at three sizes each) to
+evenly spaced frames, and `features.transport` scores all of those batches and compares the axes:
+
+```bash
+sh scripts/run_axis_sweep.sh            # 30 frames x every bag x 18 motions
+```

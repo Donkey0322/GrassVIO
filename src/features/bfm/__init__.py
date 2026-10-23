@@ -1,4 +1,4 @@
-"""BFM feature method."""
+"""BFM feature method: Bessel–Fourier moment magnitudes."""
 
 from .method import Bfm
 

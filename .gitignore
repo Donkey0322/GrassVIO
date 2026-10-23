@@ -1,4 +1,5 @@
 dataset/
+references/
 .venv/
 .ruff_cache/
 *.egg-info/
@@ -10,3 +11,5 @@ __pycache__/
 *.db3
 *.db3-wal
 *.db3-shm
+
+.cursor/
