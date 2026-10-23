@@ -53,6 +53,19 @@ class BootstrapTests(unittest.TestCase):
         self.assertLess(low, float(values.mean()))
         self.assertGreater(high, float(values.mean()))
 
+    def test_block_as_long_as_the_series_cannot_move(self) -> None:
+        rng = np.random.default_rng(3)
+        values = np.linspace(0.0, 1.0, 30)
+        draws = block_bootstrap_mean([values], rng, iterations=30, block=30)
+        self.assertEqual(len(set(np.round(draws, 10))), 1)
+
+    def test_single_frames_can_move(self) -> None:
+        rng = np.random.default_rng(4)
+        values = np.linspace(0.0, 1.0, 30)
+        low, high = interval(block_bootstrap_mean([values], rng, iterations=200, block=1))
+        self.assertLess(low, float(values.mean()))
+        self.assertGreater(high, float(values.mean()))
+
     def test_short_recording_is_not_replaced_by_a_long_one(self) -> None:
         rng = np.random.default_rng(2)
         draws = block_bootstrap_mean([np.zeros(10), np.ones(990)], rng, iterations=100, block=5)

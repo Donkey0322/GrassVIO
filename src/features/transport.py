@@ -21,6 +21,7 @@ import html
 import json
 import math
 import sys
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,7 +96,12 @@ def _score(path: Path) -> str:
     return path.name
 
 
-def score_batches(batches: list[tuple[str, str, Path]], jobs: int, rescore: bool) -> None:
+def score_batches(
+    batches: list[tuple[str, str, Path]],
+    jobs: int,
+    rescore: bool,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> None:
     todo = [
         path
         for _, _, path in batches
@@ -103,19 +109,31 @@ def score_batches(batches: list[tuple[str, str, Path]], jobs: int, rescore: bool
     ]
     if not todo:
         return
-    print(f"scoring {len(todo)} of {len(batches)} batches with {jobs} processes", file=sys.stderr)
+    if on_progress is None:
+        message = f"scoring {len(todo)} of {len(batches)} batches with {jobs} processes"
+        print(message, file=sys.stderr)
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         for done, name in enumerate(pool.map(_score, todo), start=1):
-            print(f"  [{done}/{len(todo)}] {name}", file=sys.stderr)
+            if on_progress is None:
+                print(f"  [{done}/{len(todo)}] {name}", file=sys.stderr)
+            else:
+                on_progress(done, len(todo))
 
 
-def load_trials(batches: list[tuple[str, str, Path]]) -> list[Trial]:
+def load_trials(
+    batches: list[tuple[str, str, Path]],
+    results_csv: Callable[[str, str, Path], Path] | None = None,
+) -> list[Trial]:
     trials: list[Trial] = []
     for recording, motion, path in batches:
         axis, level = parse_motion(motion)
-        table = path / "features" / "simulator" / "results.csv"
+        table = (
+            results_csv(recording, motion, path)
+            if results_csv is not None
+            else path / "features" / "simulator" / "results.csv"
+        )
         if not table.is_file():
-            raise FeatureError(f"no results for {path}")
+            raise FeatureError(f"no results for {path}: {table}")
         shift = grid_shift_px(path / "simulation_ground_truth.json")
         with table.open(newline="") as handle:
             for row in csv.DictReader(handle):
@@ -316,8 +334,10 @@ def _top_axis_table(
                 if c.axis == axis and c.level == top_levels[axis] and c.method == method
             ]
             raw = getattr(match[0], field) if match else None
-            numeric = isinstance(raw, (int, float)) and not isinstance(raw, bool)
-            row.append(_fmt(float(raw) if numeric else None, digits))
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                row.append(_fmt(float(raw), digits))
+            else:
+                row.append(_fmt(None, digits))
         table.append("| " + " | ".join(row) + " |")
     return table
 
@@ -394,11 +414,14 @@ def _write_panels(
     y_max: float,
 ) -> None:
     """Six small plots, one per axis, each with a line per method."""
-    panel_w, panel_h = 300, 230
-    left, top = 56, 66
+    # y_gutter keeps tick labels inside the panel, clear of the previous plot.
+    y_gutter, plot_w, plot_h = 48, 250, 210
+    h_gap, v_gap = 28, 64
+    panel_w = y_gutter + plot_w
+    left, top = 16, 66
     columns, rows = 3, 2
-    width = left + columns * (panel_w + 24)
-    height = top + rows * (panel_h + 56) + 40
+    width = left + columns * panel_w + (columns - 1) * h_gap + 16
+    height = top + rows * plot_h + (rows - 1) * v_gap + 76
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}">',
@@ -408,27 +431,31 @@ def _write_panels(
     ]
     for index, (axis, unit, _) in enumerate(AXES):
         col, row = index % columns, index // columns
-        x0 = left + col * (panel_w + 24)
-        y0 = top + row * (panel_h + 56)
+        x0 = left + col * (panel_w + h_gap)
+        y0 = top + row * (plot_h + v_gap)
+        x_plot = x0 + y_gutter
         levels = sorted({c.level for c in cells if c.axis == axis})
         parts.append(
-            f'<text x="{x0}" y="{y0 - 10}" font-family="sans-serif" font-size="15" '
+            f'<text x="{x_plot}" y="{y0 - 12}" font-family="sans-serif" font-size="15" '
             f'font-weight="bold">{axis} ({unit})</text>'
         )
         for tick in range(5):
             value = y_max * tick / 4.0
-            y = y0 + panel_h * (1.0 - tick / 4.0)
+            y = y0 + plot_h * (1.0 - tick / 4.0)
             parts.append(
-                f'<line x1="{x0}" y1="{y:.1f}" x2="{x0 + panel_w}" y2="{y:.1f}" stroke="#e5e7eb"/>'
+                f'<line x1="{x_plot}" y1="{y:.1f}" x2="{x_plot + plot_w}" y2="{y:.1f}" '
+                'stroke="#e5e7eb"/>'
             )
             parts.append(
-                f'<text x="{x0 - 6}" y="{y + 4:.1f}" text-anchor="end" font-family="sans-serif" '
-                f'font-size="11">{_panel_tick(value, y_max)}</text>'
+                f'<text x="{x_plot - 8}" y="{y + 4:.1f}" text-anchor="end" '
+                'font-family="sans-serif" font-size="11">'
+                f"{_panel_tick(value, y_max)}</text>"
             )
+        slot = plot_w / max(1, len(levels))
         for li, level in enumerate(levels):
-            x = x0 + panel_w * (li + 0.5) / max(1, len(levels))
+            x = x_plot + slot * (li + 0.5)
             parts.append(
-                f'<text x="{x:.1f}" y="{y0 + panel_h + 18}" text-anchor="middle" '
+                f'<text x="{x:.1f}" y="{y0 + plot_h + 20}" text-anchor="middle" '
                 f'font-family="sans-serif" font-size="12">{level:g}</text>'
             )
         for method in METHOD_NAMES:
@@ -443,8 +470,8 @@ def _write_panels(
                 if raw is None:
                     continue
                 value = min(float(raw), y_max)
-                x = x0 + panel_w * (li + 0.5) / len(levels)
-                y = y0 + panel_h * (1.0 - value / y_max)
+                x = x_plot + slot * (li + 0.5)
+                y = y0 + plot_h * (1.0 - value / y_max)
                 points.append(f"{x:.1f},{y:.1f}")
             if len(points) > 1:
                 parts.append(

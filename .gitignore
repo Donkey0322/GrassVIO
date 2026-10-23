@@ -1,4 +1,5 @@
 dataset/
+out/
 references/
 .venv/
 .ruff_cache/
