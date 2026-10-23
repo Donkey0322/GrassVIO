@@ -54,7 +54,7 @@ class ChartLabelTests(unittest.TestCase):
             _write_bar_chart(path, "Precision", "Mean precision", groups, values, None, 1.0)
             xs = _label_xs(path.read_text(), "000000b")
         self.assertEqual(len(xs), 15)
-        gaps = [right - left for left, right in zip(xs, xs[1:])]
+        gaps = [right - left for left, right in zip(xs, xs[1:], strict=False)]
         self.assertTrue(all(gap >= 70 for gap in gaps))
 
 
