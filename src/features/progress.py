@@ -1,7 +1,7 @@
 """Terminal progress bar.
 
-The TTY layout follows jobradar ``renderProgress``: a 30-cell bar, ``current/total``,
-a percentage, and elapsed / ETA. The bar updates as soon as the count changes.
+The TTY layout shows a 30-cell bar, ``current/total``, a percentage, and
+elapsed / ETA. The bar updates as soon as the count changes.
 Elapsed and ETA change once per wall-clock second, including while a step is
 still running. Without a TTY, each update is one log line.
 """
