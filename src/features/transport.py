@@ -287,6 +287,41 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     return "—" if value is None or math.isnan(value) else f"{value:.{digits}f}"
 
 
+def _panel_tick(value: float, y_max: float) -> str:
+    if y_max >= 1:
+        return f"{value:.2f}"
+    if y_max >= 0.1:
+        return f"{value:.2f}"
+    if y_max >= 0.01:
+        return f"{value:.3f}"
+    return f"{value:.4f}"
+
+
+def _top_axis_table(
+    cells: list[Cell],
+    top_levels: dict[str, float],
+    field: str,
+    digits: int,
+) -> list[str]:
+    table = [
+        "| method | " + " | ".join(f"{a} {top_levels[a]:g} {u}" for a, u, _ in AXES) + " |",
+        "| --- | " + " | ".join("---:" for _ in AXES) + " |",
+    ]
+    for method in METHOD_NAMES:
+        row = [method.upper()]
+        for axis, _, _ in AXES:
+            match = [
+                c
+                for c in cells
+                if c.axis == axis and c.level == top_levels[axis] and c.method == method
+            ]
+            raw = getattr(match[0], field) if match else None
+            numeric = isinstance(raw, (int, float)) and not isinstance(raw, bool)
+            row.append(_fmt(float(raw) if numeric else None, digits))
+        table.append("| " + " | ".join(row) + " |")
+    return table
+
+
 def _write_cells(path: Path, cells: list[Cell]) -> None:
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle)
@@ -388,7 +423,7 @@ def _write_panels(
             )
             parts.append(
                 f'<text x="{x0 - 6}" y="{y + 4:.1f}" text-anchor="end" font-family="sans-serif" '
-                f'font-size="11">{value:.2f}</text>'
+                f'font-size="11">{_panel_tick(value, y_max)}</text>'
             )
         for li, level in enumerate(levels):
             x = x0 + panel_w * (li + 0.5) / max(1, len(levels))
@@ -404,7 +439,10 @@ def _write_panels(
                 ]
                 if not match:
                     continue
-                value = min(float(getattr(match[0], field) or 0.0), y_max)
+                raw = getattr(match[0], field)
+                if raw is None:
+                    continue
+                value = min(float(raw), y_max)
                 x = x0 + panel_w * (li + 0.5) / len(levels)
                 y = y0 + panel_h * (1.0 - value / y_max)
                 points.append(f"{x:.1f},{y:.1f}")
@@ -463,6 +501,22 @@ def write_transport_report(
         "vo_success",
         "fraction of frames with a pose",
         1.0,
+    )
+    _write_panels(
+        output_dir / "vo_rotation_error_by_axis.svg",
+        "Two-frame VO rotation error by motion axis and size",
+        cells,
+        "vo_rotation_error_deg",
+        "median |R_est − R| (deg)",
+        1.5,
+    )
+    _write_panels(
+        output_dir / "vo_translation_error_by_axis.svg",
+        "Two-frame VO translation error by motion axis and size",
+        cells,
+        "vo_translation_error_m",
+        "median ||t_est − t|| (m)",
+        0.03,
     )
 
     recordings = sorted({t.recording for t in trials})
@@ -531,20 +585,9 @@ def write_transport_report(
             row.append(_fmt(match[0].precision) if match else "—")
         matched.append("| " + " | ".join(row) + " |")
 
-    vo_table = [
-        "| method | " + " | ".join(f"{a} {top_levels[a]:g} {u}" for a, u, _ in AXES) + " |",
-        "| --- | " + " | ".join("---:" for _ in AXES) + " |",
-    ]
-    for method in METHOD_NAMES:
-        row = [method.upper()]
-        for axis, _, _ in AXES:
-            match = [
-                c
-                for c in cells
-                if c.axis == axis and c.level == top_levels[axis] and c.method == method
-            ]
-            row.append(f"{match[0].vo_success:.2f}" if match else "—")
-        vo_table.append("| " + " | ".join(row) + " |")
+    vo_table = _top_axis_table(cells, top_levels, "vo_success", 2)
+    vo_rotation_table = _top_axis_table(cells, top_levels, "vo_rotation_error_deg", 3)
+    vo_translation_table = _top_axis_table(cells, top_levels, "vo_translation_error_m", 4)
 
     # Best descriptor per axis and how consistently across recordings.
     winner_lines = [
@@ -638,6 +681,19 @@ def write_transport_report(
         "",
         *vo_table,
         "",
+        "## Largest size on each axis: two-frame VO error",
+        "",
+        "Medians cover successful poses only. Rotation is `|R_est − R|` in degrees.",
+        "Translation is `||t_est − t||` in metres.",
+        "",
+        "Rotation error (deg):",
+        "",
+        *vo_rotation_table,
+        "",
+        "Translation error (m):",
+        "",
+        *vo_translation_table,
+        "",
         "## Best method per axis and size",
         "",
         "Methods within 0.02 precision of the best are listed together: that is a tie, not a",
@@ -654,6 +710,8 @@ def write_transport_report(
         "",
         f"- `{output_dir / 'precision_by_axis.svg'}`",
         f"- `{output_dir / 'vo_success_by_axis.svg'}`",
+        f"- `{output_dir / 'vo_rotation_error_by_axis.svg'}`",
+        f"- `{output_dir / 'vo_translation_error_by_axis.svg'}`",
         f"- `{output_dir / 'axis_summary.csv'}`",
         f"- `{output_dir / 'trials.csv'}` (one row per frame, method, and motion)",
         "",
