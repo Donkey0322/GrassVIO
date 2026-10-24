@@ -56,8 +56,6 @@
 
 % Custom packages
 
-\usepackage{hyperref}
-\hypersetup{hidelinks}
 \usepackage{dblfloatfix}
 \usepackage{float}
 \usepackage{balance}
@@ -72,6 +70,8 @@
 
 % Added by J Xu
 \usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{hidelinks}
 
 % Clean, compact list style with zero extra margins or spacing
 \newlist{tablelist}{enumerate}{1}
@@ -553,30 +553,22 @@ The reliability model above cannot be tested until its inputs are measurable. On
 
 The preceding proposal asks whether a lawn point is a safe landmark. Answering that requires knowing, first, whether a descriptor can still name the same point after the camera moves. This section measures that prior question for the four baselines named above: ORB, SIFT, HOG, and BFM. A match that fails here is an appearance failure. A match that succeeds here is only a candidate for the later reliability score, because the grass in this experiment is not allowed to bend.
 
-In the Introduction, the observed image motion is split into camera motion, vegetation motion, and noise. To isolate the descriptor, this experiment sets vegetation motion to zero: each real RGB frame is warped as a rigid plane by a known camera motion. The homography of that warp is the ground truth, so the descriptor under test does not define the correct answer. The section then asks two narrower questions. The one-axis trials ask which camera motion breaks each descriptor. The combined-motion trials keep that simulated motion fixed and ask whether the same ranking holds from one real recording to another. Neither question computes the IMU residual in the proposal, and neither estimates $R_i$.
+The introduction divides image motion into camera motion, grass motion, and noise. In this experiment the grass stays still. A known camera motion warps each real color frame into a second view, treating the lawn as a flat rigid plane, and a match is correct at the position that warp predicts.
+
+Two comparisons follow. The one-axis trials move the camera along a single direction and ask which direction breaks which descriptor. Each of those results pools all 15 recordings. The combined trials give every recording one common motion, a translation together with a rotation, and keep the recordings separate, so the remaining difference is the grass in the frame. Methods are compared by how often a pose is returned and by the rotation error of the returned poses. The fraction of matches within 3 pixels of the predicted position is reported alongside, and can rank the methods differently. Roll, pitch, yaw, and the three translations are separated in the one-axis trials. The combined motion changes all six at once. Neither comparison computes the IMU residual in the proposal or estimates $R_i$.
 
 \subsection{Controlled Evaluation}
 
-We used 15 Intel RealSense D455f lawn recordings and selected 30 evenly spaced RGB
-source frames from each recording. For every source frame, the same planar warp
-generated a second view with a known homography, relative rotation, translation, and
-depth. Thus, ground truth was independent of the descriptor under test. A
-correspondence was counted as correct when its destination was within 3 pixels of the
-location predicted by the ground-truth homography. Match precision below is that
-correct fraction among mutual nearest-neighbor pairs, before the ratio test and the
-planar-motion check. A selected match is one kept by both of those checks. A selected
-correct match is a selected match that still falls within 3 pixels of the ground-truth
-location.
+Fifteen Intel RealSense D455f recordings provide the images, 30 evenly spaced color frames from each. The second view of each pair is simulated: a chosen rotation $R$ and translation $t$ warp the real frame across the flat lawn. Figure~\ref{fig:camera_motion} shows one real frame under the motions used below. The camera looks straight down. Roll and pitch tilt it about its two horizontal axes, yaw spins the image in its plane, $x$ and $y$ slide it across the lawn, and $z$ changes its height. The axis study uses one of these at a time, at $5/10/20^\circ$ or $0.05/0.1/0.2$~m, with $15\times30=450$ trials in each cell. The combined study uses one motion on every recording: translation $(0.05,0.03,0.10)$~m and rotation $(5,10,20)^\circ$ in roll, pitch, and yaw.
 
-Two complementary experiments were performed. The camera looks straight down at the
-lawn. Roll and pitch rotate about the camera's two horizontal axes, and yaw rotates
-about the optical axis, so yaw turns the image in its own plane. Translation in $x$
-and $y$ slides the camera parallel to the ground, and translation in $z$ changes its
-height. The \emph{axis study} applied these six motions one at a time, at
-$5/10/20^\circ$ or $0.05/0.1/0.2$~m. Each setting contained $15\times30=450$ frame
-trials. The \emph{combined study} applied one fixed camera motion to every recording,
-with translation and rotation changing together: translation $(0.05,0.03,0.10)$~m
-along $x$, $y$, and $z$, and rotation $(5,10,20)^\circ$ in roll, pitch, and yaw.
+$R$ and $t$ are the pose ground truth. Rotation error is the angle between the estimated rotation and $R$, and translation error is the distance between the estimated translation and $t$. Matches use the homography of the same motion and the ground plane. A correspondence is correct within 3 pixels of the predicted position. Precision is that fraction among mutual nearest neighbors, before the ratio test and the planar-motion check. A selected match is kept by both checks, and a selected correct match is also inside the 3-pixel radius.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig/camera_motion.png}
+\caption{One real lawn frame and five simulated second views warped from it. Black regions fall outside the original picture. Each view has its own ground-truth rotation $R$ and translation $t$.}
+\label{fig:camera_motion}
+\end{figure*}
 
 \subsection{Detectors, Descriptors, and Fixed Parameters}
 
