@@ -57,6 +57,12 @@
 % Custom packages
 
 \usepackage{hyperref}
+\hypersetup{hidelinks}
+\usepackage{dblfloatfix}
+\usepackage{float}
+\usepackage{balance}
+\usepackage{cuted}
+\usepackage{capt-of}
 \usepackage{graphicx}
 
 \usepackage{booktabs}
@@ -513,7 +519,7 @@ Modern systems such as VINS-Mono~\cite{qin2018vins} and ORB-SLAM3~\cite{campos20
 
 Most relevant to our application, Schofield \emph{et al.}~\cite{schofield2023flow} studied VO in windblown vegetation and proposed outlier detection based on differences between camera-induced and vegetation-induced optical flow, including local flow consistency. Therefore, dynamic-feature rejection, IMU-based residuals, adaptive weighting, and local spatial flow consistency are established ideas and are not claimed here as new.
 
-Appearance descriptors remain useful inputs. Baselines will include native SIFT, ORB, HOG, and Bessel--Fourier moments (BFM). Native SIFT~\cite{lowe2004sift} is particularly important because its dominant-orientation normalization already provides substantial in-plane rotation robustness. BFM was introduced for rotation-invariant image analysis by Xiao \emph{et al.}~\cite{xiao2010bfm}. BFM is evaluated as a complementary appearance cue rather than presumed superior to established descriptors.
+Appearance descriptors remain useful inputs to that decision. The baselines are native SIFT, ORB, HOG, and Bessel--Fourier moments (BFM). Native SIFT~\cite{lowe2004sift} is particularly important because its dominant-orientation normalization already provides substantial in-plane rotation robustness. BFM was introduced for rotation-invariant image analysis by Xiao \emph{et al.}~\cite{xiao2010bfm}. The study below measures these four on the same lawn frames. BFM is a complementary appearance cue in that comparison, not a replacement that is presumed superior before the measurement.
 
 \section{Our Proposal}
 
@@ -540,29 +546,285 @@ A large motion residual is ambiguous. It may result from an isolated bad corresp
 
 GrassVIO therefore seeks to distinguish motion \emph{structure}, not merely motion magnitude. An isolated mismatch should be spatially incoherent and intermittent; a rigid object should move coherently while approximately preserving internal geometry; windblown vegetation can be locally correlated yet non-rigid and time-varying; a static landmark should remain consistent with predicted camera motion. This also avoids semantic over-rejection: the same grass patch may be a useful landmark when still and unreliable when windblown.
 
+The reliability model above cannot be tested until its inputs are measurable. One of those inputs is appearance consistency, $d_i^{app}$. The next section reports the measurement of that input by itself. The motion residual, the neighborhood terms, and the fused score $R_i$ are left to the evaluation plan that follows.
+
+\raggedbottom
+\section{Feature and Two-Frame VO Study}
+
+The preceding proposal asks whether a lawn point is a safe landmark. Answering that requires knowing, first, whether a descriptor can still name the same point after the camera moves. This section measures that prior question for the four baselines named above: ORB, SIFT, HOG, and BFM. A match that fails here is an appearance failure. A match that succeeds here is only a candidate for the later reliability score, because the grass in this experiment is not allowed to bend.
+
+In the Introduction, the observed image motion is split into camera motion, vegetation motion, and noise. To isolate the descriptor, this experiment sets vegetation motion to zero: each real RGB frame is warped as a rigid plane by a known camera motion. The homography of that warp is the ground truth, so the descriptor under test does not define the correct answer. The section then asks two narrower questions. The one-axis trials ask which camera motion breaks each descriptor. The combined-motion trials keep that simulated motion fixed and ask whether the same ranking holds from one real recording to another. Neither question computes the IMU residual in the proposal, and neither estimates $R_i$.
+
+\subsection{Controlled Evaluation}
+
+We used 15 Intel RealSense D455f lawn recordings and selected 30 evenly spaced RGB
+source frames from each recording. For every source frame, the same planar warp
+generated a second view with a known homography, relative rotation, translation, and
+depth. Thus, ground truth was independent of the descriptor under test. A
+correspondence was counted as correct when its destination was within 3 pixels of the
+location predicted by the ground-truth homography. Match precision below is that
+correct fraction among mutual nearest-neighbor pairs, before the ratio test and the
+planar-motion check. A selected match is one kept by both of those checks. A selected
+correct match is a selected match that still falls within 3 pixels of the ground-truth
+location.
+
+Two complementary experiments were performed. The camera looks straight down at the
+lawn. Roll and pitch rotate about the camera's two horizontal axes, and yaw rotates
+about the optical axis, so yaw turns the image in its own plane. Translation in $x$
+and $y$ slides the camera parallel to the ground, and translation in $z$ changes its
+height. The \emph{axis study} applied these six motions one at a time, at
+$5/10/20^\circ$ or $0.05/0.1/0.2$~m. Each setting contained $15\times30=450$ frame
+trials. The \emph{combined study} applied one fixed camera motion to every recording,
+with translation and rotation changing together: translation $(0.05,0.03,0.10)$~m
+along $x$, $y$, and $z$, and rotation $(5,10,20)^\circ$ in roll, pitch, and yaw.
+
+\subsection{Detectors, Descriptors, and Fixed Parameters}
+
+A detector chooses where to look; a descriptor turns the neighborhood of that point
+into a vector that can be compared across the two views. ORB and SIFT each supply both
+stages. HOG and BFM supply only the descriptor, so they share one detector. This split
+matters on grass: a later difference can come from which corners were found, not only
+from how those corners were described. Table~\ref{tab:descriptors} lists the operating
+point. None of these values was searched on the reported recordings.
+
+\begin{table*}[!t]
+\centering
+\caption{Detector, Descriptor, and the Parameters Held Fixed}
+\label{tab:descriptors}
+\footnotesize
+\begin{tabularx}{\textwidth}{lllX}
+\toprule
+Method & Detector & Descriptor & Fixed parameters \\
+\midrule
+ORB & Oriented FAST, Harris ranking & Steered binary pattern &
+500 points, 8 levels, scale 1.2,\newline patch $31\times31$, FAST threshold 20 \\
+SIFT & Difference of Gaussians & 128-D gradient histogram &
+No point cap, 3 layers/octave, $\sigma=1.6$,\newline contrast 0.04, edge threshold 10 \\
+HOG & Shi--Tomasi & Oriented-gradient histogram &
+500 corners, spacing 10 px, quality 0.01,\newline window $32\times32$, cell $8\times8$, 9 bins \\
+BFM & Shi--Tomasi, shared with HOG & Bessel--Fourier magnitudes &
+Same corners and window; order 5; phase discarded \\
+\bottomrule
+\end{tabularx}
+\vspace{1mm}
+
+\raggedright\scriptsize Shared after description: mutual nearest neighbor;
+Lowe ratio 0.8; homography RANSAC at 3 px. ORB uses Hamming distance; SIFT, HOG,
+and BFM use Euclidean distance.
+\end{table*}
+
+ORB uses the OpenCV default, \texttt{ORB\_create()}. Its detector is oriented FAST,
+ranked by the Harris corner score, with at most 500 points, a FAST threshold of 20,
+and an eight-level image pyramid whose scale step is 1.2. Its descriptor is a steered
+binary pattern on a $31\times31$ patch. Two ORB vectors are compared by Hamming
+distance, the number of differing bits.
+
+SIFT also uses the OpenCV default, \texttt{SIFT\_create()}. Its detector finds extrema
+in a difference-of-Gaussian pyramid: three layers per octave, a base Gaussian of
+$\sigma=1.6$, a contrast threshold of 0.04, and an edge threshold of 10. The point
+count is not capped. Its descriptor is the usual 128-dimensional gradient histogram,
+normalized so that a dominant orientation absorbs in-plane rotation~\cite{lowe2004sift}.
+SIFT vectors are compared by Euclidean distance.
+
+HOG does not detect points. Corners come from Shi--Tomasi
+(\texttt{goodFeaturesToTrack}): at most 500 corners, quality level 0.01, and at least
+10 pixels apart. A corner is kept only when a full $32\times32$ window fits inside the
+image, so points near the border are dropped. The descriptor is the histogram of
+oriented gradients of that window: $16\times16$ blocks, an $8\times8$ block stride,
+$8\times8$ cells, and 9 orientation bins. It records which way edges point. An in-plane
+rotation moves those directions into other bins, which is why large yaw is its expected
+stress case. HOG vectors are compared by Euclidean distance.
+
+BFM uses that same Shi--Tomasi detector and the same $32\times32$ window, so a
+HOG--BFM difference is a descriptor difference rather than a change of corners. The
+descriptor is the vector of Bessel--Fourier moment magnitudes through order
+5~\cite{xiao2010bfm}. Magnitude is unchanged by an ideal in-plane rotation of the
+patch; the phase, which would say how far the patch turned, is discarded before
+matching. Order is the truncation: a lower order ignores fine structure inside the
+patch, and a higher order keeps it. Only order 5 is reported here. A flat, all-zero
+magnitude is discarded. BFM vectors are compared by Euclidean distance.
+
+After description, every method uses the same pairing and selection. A correspondence
+is kept only when each point is the other's nearest neighbor. Lowe's ratio test then
+requires the best distance to be at most 0.8 times the second-best
+distance~\cite{lowe2004sift}. Homography RANSAC at 3 pixels decides which of those
+pairs agree with one planar motion. The 3-pixel correctness test against the simulator
+is separate: it grades a match, and it is not one of the detector or descriptor
+parameters.
+
+For the two-frame pose check, ratio-test matches with valid source depth were lifted
+from pixels to 3-D. A perspective-$n$-point solver then estimated the camera motion
+that places those points onto their matches in the second view. It discards a match
+that misses by more than 2 pixels, and it refits the pose on the matches that remain.
+A trial succeeded when that pose was returned with at least six agreeing matches.
+Pose errors below are medians over successful trials only; a failed pose is reported
+separately rather than hidden in the error statistic.
+
+\subsection{Single-Axis Results}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig/precision_by_axis.png}
+\caption{Correct-match fraction for one-axis camera motions. Each point pools 450
+frame trials. BFM remains competitive for in-plane yaw but degrades sharply under
+large $z$ translation; HOG shows the opposite stress case at yaw $20^\circ$.}
+\label{fig:axis_precision}
+\end{figure}
+
+Fig.~\ref{fig:axis_precision} shows that planar $x/y$ translation was generally the
+easiest condition, while the failure mode depended on the descriptor. Table
+\ref{tab:axis_precision} gives the largest tested motion on each axis. ORB was weakest
+under roll, SIFT under pitch, HOG under yaw, and BFM under $z$ translation. These are
+not simply consequences of pixel displacement: yaw at $20^\circ$ moved the image by
+about 85 pixels, similar to $x/y=0.2$~m at 77 pixels, yet its descriptor ranking was
+different.
+
+\begin{table}[!ht]
+\centering
+\caption{Correct-Match Fraction at the Largest Tested Motion, before the Ratio Test and RANSAC}
+\label{tab:axis_precision}
+\resizebox{\columnwidth}{!}{\footnotesize
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & Roll $20^\circ$ & Pitch $20^\circ$ & Yaw $20^\circ$ &
+$x$ 0.2 m & $y$ 0.2 m & $z$ 0.2 m \\
+\midrule
+ORB  & 0.671 & 0.673 & 0.870 & 0.950 & 0.844 & 0.778 \\
+SIFT & 0.765 & 0.755 & \textbf{0.909} & 0.985 & \textbf{0.968} & 0.866 \\
+HOG  & \textbf{0.831} & \textbf{0.873} & 0.606 & 0.979 & 0.960 & \textbf{0.887} \\
+BFM  & 0.577 & 0.565 & 0.881 & \textbf{0.989} & 0.960 & 0.306 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig/vo_success_by_axis.png}\\[4pt]
+\includegraphics[width=\columnwidth]{fig/vo_rotation_error_by_axis.png}
+\caption{Two-frame pose check on the same single-axis motions. Top: fraction of
+trials that returned a pose. ORB and SIFT succeed at every axis and size. HOG
+returns a pose on 1 of 450 trials at yaw $20^\circ$, and BFM succeeds on 80\% of
+trials at $z=0.2$~m. Bottom: median rotation error on the trials that returned a
+pose. The HOG marker at yaw $20^\circ$ is that single trial, at $1.38^\circ$, not
+a median over a working condition.}
+\label{fig:axis_vo}
+\end{figure}
+
+Match precision and pose availability were not interchangeable, and the bold
+entries in Table~\ref{tab:axis_precision} are not the matches sent to the pose
+solver. Those matches are the ones that pass Lowe's ratio test and homography
+RANSAC. Table~\ref{tab:axis_selected} counts how many of them were still within
+3 pixels of the ground truth.
+
+\begin{table}[!ht]
+\centering
+\caption{Selected Correct Matches per Frame at the Largest Tested Motion}
+\label{tab:axis_selected}
+\resizebox{\columnwidth}{!}{\footnotesize
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & Roll $20^\circ$ & Pitch $20^\circ$ & Yaw $20^\circ$ &
+$x$ 0.2 m & $y$ 0.2 m & $z$ 0.2 m \\
+\midrule
+ORB  & 104.6 & 113.5 & 229.3 & 322.3 & 228.2 & 173.6 \\
+SIFT & 1111.6 & 1198.0 & 1980.0 & 2590.2 & 2228.7 & 1269.7 \\
+HOG  & 151.5 & 163.4 & 0.02 & 375.3 & 319.2 & 218.6 \\
+BFM  & 78.3 & 79.0 & 190.1 & 367.3 & 309.3 & 16.0 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+As shown in Fig.~\ref{fig:axis_vo}, ORB returned a pose on every trial even when
+its roll precision fell to 0.671. Its median rotation error at roll $20^\circ$
+was $0.397^\circ$, compared with $0.012^\circ$ for SIFT. Conversely, HOG at yaw
+$20^\circ$ kept 0.02 selected correct matches per frame. The precision of that
+kept set was 0.005, against a raw precision of 0.606, and 1 of 450 trials
+returned a pose. BFM at $z=0.2$~m kept 16 selected correct matches per frame.
+Only 27\% of its geometrically correct matches survived selection, raw precision
+fell to 0.306, and pose success to 0.80. The matches that did survive were
+mostly correct: their precision was 0.901. SIFT was the most stable baseline.
+It did not always have the highest raw precision, but it returned a pose at
+every axis and size and its rotation error was typically near $0.01^\circ$.
+HOG led raw precision at large roll and pitch, including 0.873 at pitch
+$20^\circ$, and there it kept more than 150 correct matches per frame. Its
+orientation histogram did not survive large in-plane rotation under the shared
+matching rule. BFM behaved as a conditional cue rather than a universal
+replacement: at yaw $20^\circ$ it achieved precision 0.881, pose success 1.00,
+and median rotation error $0.038^\circ$, but the change in camera height from
+$z$ translation was its dominant failure. Only order 5 was tested, so trying
+other orders remains future work.
+
+\subsection{One Simulated Motion across Recordings}
+
+Every recording received that same simulated camera motion, so the warp cannot
+explain a difference between clips. Figure~\ref{fig:recording_precision} shows the
+correct-match fraction on each of the 15 recordings. SIFT stays between 0.808 and
+0.862 and returns a pose on every frame, with median rotation error from
+$0.007^\circ$ to $0.013^\circ$. ORB also returns a pose on every frame, but its
+precision runs from 0.606 to 0.892 and its median rotation error from $0.152^\circ$
+to $1.076^\circ$. BFM precision runs from 0.529 to 0.670, and it too returns a pose
+on every frame, with rotation error from $0.098^\circ$ to $0.199^\circ$. HOG keeps
+fewer than one selected correct match per pair on every recording, so its precision
+under this motion is not a usable correspondence set.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig/precision_by_recording.png}
+\caption{Correct-match fraction for one shared simulated motion, one group of bars
+per recording. The fraction is counted before the ratio test and the planar-motion
+check, on that recording alone. The interval resamples the 30 frames inside that
+recording. HOG keeps fewer than one selected correct match per pair, so its bar is
+not a usable correspondence set.}
+\label{fig:recording_precision}
+\end{figure*}
+
+The interval on each bar resamples those 30 frames (2000 resamples, seed 566). It is
+frame-to-frame variability inside one clip, not the uncertainty of filming a different
+lawn. Each bar is the raw correct-match fraction for this shared motion on that
+recording, before the ratio test and the planar-motion check.
+Table~\ref{tab:axis_precision} pools the largest one-axis motion across all fifteen
+recordings, so the two displays answer different questions. Under the shared motion
+the raw-precision order changes with the recording: ORB is above SIFT on four of the
+fifteen, and on recording 153825 the two fractions are 0.892 and 0.850. The pose
+order is the same on every recording. SIFT has the smallest rotation error on every
+recording. BFM is smaller than ORB on fourteen of the fifteen. ORB is the method
+whose error moves with the recording.
+
+\subsection{Findings and Limitations}
+
+Read against the proposal, the appearance study fixes the operating region of $d_i^{app}$ rather than choosing a single winner. SIFT is the stable pose-estimation baseline. HOG is competitive under out-of-plane roll and pitch but fails at large in-plane yaw, so a yaw match from HOG is a weak appearance cue. BFM is useful near in-plane rotation but fails under scale change, so a large change in camera height is where its magnitude descriptor stops being evidence. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
+
+\balance
+These limits are the boundary with the next section. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The following section is that remaining plan.
 
 \section{Evaluation and Beyond}
 
-We will use existing datasets where appropriate and collect synchronized RGB/stereo-depth/IMU sequences with an Intel RealSense D455f. A controlled scene will contain rigid static structure, stationary grass, windblown grass, and a rigid moving object. We will first use a stationary camera, then repeat with camera motion. A particularly important test uses the \emph{same grass} with wind off and on: a semantic vegetation filter treats both alike, whereas GrassVIO should change reliability according to observed motion.
+The preceding section used 15 extracted D455f lawn recordings and a rigid simulated warp. What remains is the rest of the controlled collection: synchronized RGB, stereo depth, and IMU, with rigid static structure, stationary grass, windblown grass, and a rigid moving object, first from a stationary camera and then with camera motion. The important contrast is the \emph{same grass} with wind off and on. A semantic vegetation filter treats both alike, whereas GrassVIO should change reliability according to observed motion. That contrast is not in the measurements above, because every simulated blade there was rigid.
 
-We will compare (1) residual magnitude only, (2) residual plus spatial consistency, and (3) the proposed spatiotemporal reliability model. Feature-level metrics will include ROC/PR performance, calibration, track lifetime, and failure analysis on held-out sequences/conditions. We will then feed reliability scores into the same VIO back end through feature selection or weighting and compare trajectory error, tracking failures, retained tracks, and computational cost. Appearance descriptors including native SIFT, ORB, HOG, and BFM will remain secondary ablations.
+We will compare (1) residual magnitude only, (2) residual plus spatial consistency, and (3) the proposed spatiotemporal reliability model. Feature-level metrics will include ROC/PR performance, calibration, track lifetime, and failure analysis on held-out sequences and conditions. We will then feed reliability scores into one common VIO back end through feature selection or weighting and compare trajectory error, tracking failures, retained tracks, and computational cost. ORB, SIFT, HOG, and BFM stay in that comparison as the appearance term already measured above. They are not rerun here as a search for a new winner, and they do not replace the residual or the reliability model.
 
 \subsection{Timeline}
 
 A tentative schedule is listed in Table~\ref{tab:schedule}.
 
-\begin{table*}[t]
+\clearpage
+\nobalance
+\begin{table*}[!t]
 \centering
-\caption{Schedule \\ (\textcolor{blue}{Blue: Done}).}
+\caption{Schedule (\textcolor{blue}{Blue: Done}).}
 \label{tab:schedule}
-\footnotesize
-\begin{tabular}{p{0.10\textwidth}p{0.80\textwidth}}
+\scriptsize
+\setlength{\aboverulesep}{0.3ex}
+\setlength{\belowrulesep}{0.3ex}
+\renewcommand{\arraystretch}{0.9}
+\begin{tabular}{p{0.12\textwidth}p{0.82\textwidth}}
 \toprule
 Weeks & Activities and milestones \\
 \midrule
-1--2 ($\sim$10/10) & \textcolor{blue} {Freeze research question and metrics;}\\
-                   & \textcolor{blue} {Extract D455f calibration/synchronization;} \\
-                   & reproduce descriptor and baseline tracking tests. \\
+1--2 ($\sim$10/10) & \textcolor{blue}{Freeze research question and metrics;} \\
+                   & \textcolor{blue}{Extract D455f calibration/synchronization;} \\
+                   & \textcolor{blue}{Compare ORB, SIFT, HOG, and BFM on one-axis and combined motion;} \\
+                   & baseline tracking tests on the VIO back end remain later. \\
 \midrule
 3 ($\sim$10/17)   & Collect controlled rigid/grass, wind-off/wind-on, illumination, and camera-motion sequences; \\
                    & Define controlled landmark-reliability ground truth (static structure, still grass, moving grass, and rigid moving objects); \\
@@ -742,8 +1004,10 @@ Weeks & Activities and milestones \\
 
 %\end{thebibliography}
 
-\bibliographystyle{IEEEtran}
-\bibliography{bibtex/bib/IEEEexample,bibtex/bib/IEEEabrv}
+% The example BibTeX databases do not contain the papers cited below.
+% The reference list is the handwritten thebibliography at the end of this file.
+%\bibliographystyle{IEEEtran}
+%\bibliography{bibtex/bib/IEEEexample,bibtex/bib/IEEEabrv}
 
 % biography section
 % 
@@ -756,7 +1020,10 @@ Weeks & Activities and milestones \\
 %\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{mshell}}]{Michael Shell}
 % or if you just want to reserve a space for a photo:
 
-\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/Xu.jpg}}]{Jinming Xu}
+\clearpage
+\flushbottom
+\nobalance
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/Xu.png}}]{Jinming Xu}
 I am a working professional specializing on power electronics in the automotive industry. 
 More about me is available from \href{https://www.linkedin.com/in/jinmingxu/}{LinkedIn}.
 At my free time, I coach middle school and high school robotics teams.
@@ -765,12 +1032,16 @@ in the past 4 years.
 I can be reached at my e-mail: jxu585@wisc.edu.
 \end{IEEEbiography}
 
-\begin{IEEEbiography}{Don Lee}
-Biography text here.
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/don.png}}]{Don Lee}
+I am a computer science student at the University of Wisconsin--Madison.
+For this report I measured when ORB, SIFT, HOG, and BFM still match the same
+lawn point after a known camera motion, and when those matches still support
+a two-frame pose.
+I can be reached at ylee965@wisc.edu.
 \end{IEEEbiography}
 
 % if you will not have a photo at all:
-\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/wu.jpg}}]{Julius Wu}
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/wu.png}}]{Julius Wu}
 I am a senior CS undergraduate student in UW Madison. My career goal is to get people understand and commercialized new generation of camera. At my free time, I like soccer, ski and watching movies.
 \end{IEEEbiography}
 
