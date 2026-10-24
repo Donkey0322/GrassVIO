@@ -37,13 +37,23 @@ from .transport import find_batches, load_trials, write_transport_report
 _ROOT = Path(__file__).resolve().parents[2]
 _AXIS_FIGURES = (
     "precision_by_axis.svg",
+    "selected_precision_by_axis.svg",
+    "correct_retention_by_axis.svg",
+    "keypoint_retention_by_axis.svg",
     "vo_success_by_axis.svg",
     "vo_rotation_error_by_axis.svg",
     "vo_translation_error_by_axis.svg",
+    "vo_direction_error_by_axis.svg",
+    "vo_inliers_by_axis.svg",
+    "vo_reprojection_by_axis.svg",
+    "vo_depth_check_by_axis.svg",
 )
 _COMBINED_FIGURES = (
     "precision_by_recording.svg",
+    "selected_precision_by_recording.svg",
     "vo_success_by_recording.svg",
+    "vo_rotation_error_by_recording.svg",
+    "vo_translation_error_by_recording.svg",
     "precision_vs_real_rotation.svg",
 )
 _Job = TypeVar("_Job")
@@ -119,9 +129,7 @@ def _extract_bags(
     log_dir = root / "out" / "feature" / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     pending = [
-        bag
-        for bag in bags
-        if not (root / "out" / "source" / bag / "rgb_timestamps.csv").is_file()
+        bag for bag in bags if not (root / "out" / "source" / bag / "rgb_timestamps.csv").is_file()
     ]
     skipped = len(bags) - len(pending)
     if skipped:

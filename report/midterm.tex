@@ -1,0 +1,1079 @@
+%% bare_jrnl.tex
+%% V1.4b
+%% 2015/08/26
+%% by Michael Shell
+%% see http://www.michaelshell.org/
+%% for current contact information.
+%%
+%% This is a skeleton file demonstrating the use of IEEEtran.cls
+%% (requires IEEEtran.cls version 1.8b or later) with an IEEE
+%% journal paper.
+%%
+%% Support sites:
+%% http://www.michaelshell.org/tex/ieeetran/
+%% http://www.ctan.org/pkg/ieeetran
+%% and
+%% http://www.ieee.org/
+
+%%*************************************************************************
+%% Legal Notice:
+%% This code is offered as-is without any warranty either expressed or
+%% implied; without even the implied warranty of MERCHANTABILITY or
+%% FITNESS FOR A PARTICULAR PURPOSE! å
+%% User assumes all risk.
+%% In no event shall the IEEE or any contributor to this code be liable for
+%% any damages or losses, including, but not limited to, incidental,
+%% consequential, or any other damages, resulting from the use or misuse
+%% of any information contained here.
+%%
+%% All comments are the opinions of their respective authors and are not
+%% necessarily endorsed by the IEEE.
+%%
+%% This work is distributed under the LaTeX Project Public License (LPPL)
+%% ( http://www.latex-project.org/ ) version 1.3, and may be freely used,
+%% distributed and modified. A copy of the LPPL, version 1.3, is included
+%% in the base LaTeX documentation of all distributions of LaTeX released
+%% 2003/12/01 or later.
+%% Retain all contribution notices and credits.
+%% ** Modified files should be clearly indicated as such, including  **
+%% ** renaming them and changing author support contact information. **
+%%*************************************************************************
+
+
+% *** Authors should verify (and, if needed, correct) their LaTeX system  ***
+% *** with the testflow diagnostic prior to trusting their LaTeX platform ***
+% *** with production work. The IEEE's font choices and paper sizes can   ***
+% *** trigger bugs that do not appear when using other class files.       ***                          ***
+% The testflow support page is at:
+% http://www.michaelshell.org/tex/testflow/
+
+
+\documentclass[journal]{IEEEtran}
+%
+% If IEEEtran.cls has not been installed into the LaTeX system files,
+% manually specify the path to it like:
+% \documentclass[journal]{../sty/IEEEtran}
+
+% Custom packages
+
+\usepackage{hyperref}
+\hypersetup{hidelinks}
+\usepackage{dblfloatfix}
+\usepackage{float}
+\usepackage{balance}
+\usepackage{cuted}
+\usepackage{capt-of}
+\usepackage{graphicx}
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{array}     
+
+% Added by J Xu
+\usepackage{xcolor}
+
+% Clean, compact list style with zero extra margins or spacing
+\newlist{tablelist}{enumerate}{1}
+\setlist[tablelist]{label=\arabic*., leftmargin=*, nosep}
+
+% Define vertically centered column types
+\newcolumntype{C}[1]{>{\centering\arraybackslash}m{#1}} % Centered horizontally and vertically
+\newcolumntype{M}[1]{>{\raggedright\arraybackslash}m{#1}} % Left aligned horizontally, centered vertically
+
+% Make tabularx 'X' column center vertically instead of top-align
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+
+
+% Some very useful LaTeX packages include:
+% (uncomment the ones you want to load)
+
+
+% *** MISC UTILITY PACKAGES ***
+%
+%\usepackage{ifpdf}
+% Heiko Oberdiek's ifpdf.sty is very useful if you need conditional
+% compilation based on whether the output is pdf or dvi.
+% usage:
+% \ifpdf
+%   % pdf code
+% \else
+%   % dvi code
+% \fi
+% The latest version of ifpdf.sty can be obtained from:
+% http://www.ctan.org/pkg/ifpdf
+% Also, note that IEEEtran.cls V1.7 and later provides a builtin
+% \ifCLASSINFOpdf conditional that works the same way.
+% When switching from latex to pdflatex and vice-versa, the compiler may
+% have to be run twice to clear warning/error messages.
+
+
+
+
+
+
+% *** CITATION PACKAGES ***
+%
+%\usepackage{cite}
+% cite.sty was written by Donald Arseneau
+% V1.6 and later of IEEEtran pre-defines the format of the cite.sty package
+% \cite{} output to follow that of the IEEE. Loading the cite package will
+% result in citation numbers being automatically sorted and properly
+% "compressed/ranged". e.g., [1], [9], [2], [7], [5], [6] without using
+% cite.sty will become [1], [2], [5]--[7], [9] using cite.sty. cite.sty's
+% \cite will automatically add leading space, if needed. Use cite.sty's
+% noadjust option (cite.sty V3.8 and later) if you want to turn this off
+% such as if a citation ever needs to be enclosed in parenthesis.
+% cite.sty is already installed on most LaTeX systems. Be sure and use
+% version 5.0 (2009-03-20) and later if using hyperref.sty.
+% The latest version can be obtained at:
+% http://www.ctan.org/pkg/cite
+% The documentation is contained in the cite.sty file itself.
+
+
+
+
+
+
+% *** GRAPHICS RELATED PACKAGES ***
+%
+\ifCLASSINFOpdf
+  % \usepackage[pdftex]{graphicx}
+  % declare the path(s) where your graphic files are
+  % \graphicspath{{../pdf/}{../jpeg/}}
+  % and their extensions so you won't have to specify these with
+  % every instance of \includegraphics
+  % \DeclareGraphicsExtensions{.pdf,.jpeg,.png}
+\else
+  % or other class option (dvipsone, dvipdf, if not using dvips). graphicx
+  % will default to the driver specified in the system graphics.cfg if no
+  % driver is specified.
+  % \usepackage[dvips]{graphicx}
+  % declare the path(s) where your graphic files are
+  % \graphicspath{{../eps/}}
+  % and their extensions so you won't have to specify these with
+  % every instance of \includegraphics
+  % \DeclareGraphicsExtensions{.eps}
+\fi
+% graphicx was written by David Carlisle and Sebastian Rahtz. It is
+% required if you want graphics, photos, etc. graphicx.sty is already
+% installed on most LaTeX systems. The latest version and documentation
+% can be obtained at: 
+% http://www.ctan.org/pkg/graphicx
+% Another good source of documentation is "Using Imported Graphics in
+% LaTeX2e" by Keith Reckdahl which can be found at:
+% http://www.ctan.org/pkg/epslatex
+%
+% latex, and pdflatex in dvi mode, support graphics in encapsulated
+% postscript (.eps) format. pdflatex in pdf mode supports graphics
+% in .pdf, .jpeg, .png and .mps (metapost) formats. Users should ensure
+% that all non-photo figures use a vector format (.eps, .pdf, .mps) and
+% not a bitmapped formats (.jpeg, .png). The IEEE frowns on bitmapped formats
+% which can result in "jaggedy"/blurry rendering of lines and letters as
+% well as large increases in file sizes.
+%
+% You can find documentation about the pdfTeX application at:
+% http://www.tug.org/applications/pdftex
+
+
+
+
+
+% *** MATH PACKAGES ***
+%
+%\usepackage{amsmath}
+% A popular package from the American Mathematical Society that provides
+% many useful and powerful commands for dealing with mathematics.
+%
+% Note that the amsmath package sets \interdisplaylinepenalty to 10000
+% thus preventing page breaks from occurring within multiline equations. Use:
+%\interdisplaylinepenalty=2500
+% after loading amsmath to restore such page breaks as IEEEtran.cls normally
+% does. amsmath.sty is already installed on most LaTeX systems. The latest
+% version and documentation can be obtained at:
+% http://www.ctan.org/pkg/amsmath
+
+
+
+
+
+% *** SPECIALIZED LIST PACKAGES ***
+%
+%\usepackage{algorithmic}
+% algorithmic.sty was written by Peter Williams and Rogerio Brito.
+% This package provides an algorithmic environment fo describing algorithms.
+% You can use the algorithmic environment in-text or within a figure
+% environment to provide for a floating algorithm. Do NOT use the algorithm
+% floating environment provided by algorithm.sty (by the same authors) or
+% algorithm2e.sty (by Christophe Fiorio) as the IEEE does not use dedicated
+% algorithm float types and packages that provide these will not provide
+% correct IEEE style captions. The latest version and documentation of
+% algorithmic.sty can be obtained at:
+% http://www.ctan.org/pkg/algorithms
+% Also of interest may be the (relatively newer and more customizable)
+% algorithmicx.sty package by Szasz Janos:
+% http://www.ctan.org/pkg/algorithmicx
+
+
+
+
+% *** ALIGNMENT PACKAGES ***
+%
+%\usepackage{array}
+% Frank Mittelbach's and David Carlisle's array.sty patches and improves
+% the standard LaTeX2e array and tabular environments to provide better
+% appearance and additional user controls. As the default LaTeX2e table
+% generation code is lacking to the point of almost being broken with
+% respect to the quality of the end results, all users are strongly
+% advised to use an enhanced (at the very least that provided by array.sty)
+% set of table tools. array.sty is already installed on most systems. The
+% latest version and documentation can be obtained at:
+% http://www.ctan.org/pkg/array
+
+
+% IEEEtran contains the IEEEeqnarray family of commands that can be used to
+% generate multiline equations as well as matrices, tables, etc., of high
+% quality.
+
+
+
+
+% *** SUBFIGURE PACKAGES ***
+%\ifCLASSOPTIONcompsoc
+%  \usepackage[caption=false,font=normalsize,labelfont=sf,textfont=sf]{subfig}
+%\else
+%  \usepackage[caption=false,font=footnotesize]{subfig}
+%\fi
+% subfig.sty, written by Steven Douglas Cochran, is the modern replacement
+% for subfigure.sty, the latter of which is no longer maintained and is
+% incompatible with some LaTeX packages including fixltx2e. However,
+% subfig.sty requires and automatically loads Axel Sommerfeldt's caption.sty
+% which will override IEEEtran.cls' handling of captions and this will result
+% in non-IEEE style figure/table captions. To prevent this problem, be sure
+% and invoke subfig.sty's "caption=false" package option (available since
+% subfig.sty version 1.3, 2005/06/28) as this is will preserve IEEEtran.cls
+% handling of captions.
+% Note that the Computer Society format requires a larger sans serif font
+% than the serif footnote size font used in traditional IEEE formatting
+% and thus the need to invoke different subfig.sty package options depending
+% on whether compsoc mode has been enabled.
+%
+% The latest version and documentation of subfig.sty can be obtained at:
+% http://www.ctan.org/pkg/subfig
+
+
+
+
+% *** FLOAT PACKAGES ***
+%
+%\usepackage{fixltx2e}
+% fixltx2e, the successor to the earlier fix2col.sty, was written by
+% Frank Mittelbach and David Carlisle. This package corrects a few problems
+% in the LaTeX2e kernel, the most notable of which is that in current
+% LaTeX2e releases, the ordering of single and double column floats is not
+% guaranteed to be preserved. Thus, an unpatched LaTeX2e can allow a
+% single column figure to be placed prior to an earlier double column
+% figure.
+% Be aware that LaTeX2e kernels dated 2015 and later have fixltx2e.sty's
+% corrections already built into the system in which case a warning will
+% be issued if an attempt is made to load fixltx2e.sty as it is no longer
+% needed.
+% The latest version and documentation can be found at:
+% http://www.ctan.org/pkg/fixltx2e
+
+
+%\usepackage{stfloats}
+% stfloats.sty was written by Sigitas Tolusis. This package gives LaTeX2e
+% the ability to do double column floats at the bottom of the page as well
+% as the top. (e.g., "\begin{figure*}[!b]" is not normally possible in
+% LaTeX2e). It also provides a command:
+%\fnbelowfloat
+% to enable the placement of footnotes below bottom floats (the standard
+% LaTeX2e kernel puts them above bottom floats). This is an invasive package
+% which rewrites many portions of the LaTeX2e float routines. It may not work
+% with other packages that modify the LaTeX2e float routines. The latest
+% version and documentation can be obtained at:
+% http://www.ctan.org/pkg/stfloats
+% Do not use the stfloats baselinefloat ability as the IEEE does not allow
+% \baselineskip to stretch. Authors submitting work to the IEEE should note
+% that the IEEE rarely uses double column equations and that authors should try
+% to avoid such use. Do not be tempted to use the cuted.sty or midfloat.sty
+% packages (also by Sigitas Tolusis) as the IEEE does not format its papers in
+% such ways.
+% Do not attempt to use stfloats with fixltx2e as they are incompatible.
+% Instead, use Morten Hogholm'a dblfloatfix which combines the features
+% of both fixltx2e and stfloats:
+%
+% \usepackage{dblfloatfix}
+% The latest version can be found at:
+% http://www.ctan.org/pkg/dblfloatfix
+
+
+
+
+%\ifCLASSOPTIONcaptionsoff
+%  \usepackage[nomarkers]{endfloat}
+% \let\MYoriglatexcaption\caption
+% \renewcommand{\caption}[2][\relax]{\MYoriglatexcaption[#2]{#2}}
+%\fi
+% endfloat.sty was written by James Darrell McCauley, Jeff Goldberg and 
+% Axel Sommerfeldt. This package may be useful when used in conjunction with 
+% IEEEtran.cls'  captionsoff option. Some IEEE journals/societies require that
+% submissions have lists of figures/tables at the end of the paper and that
+% figures/tables without any captions are placed on a page by themselves at
+% the end of the document. If needed, the draftcls IEEEtran class option or
+% \CLASSINPUTbaselinestretch interface can be used to increase the line
+% spacing as well. Be sure and use the nomarkers option of endfloat to
+% prevent endfloat from "marking" where the figures would have been placed
+% in the text. The two hack lines of code above are a slight modification of
+% that suggested by in the endfloat docs (section 8.4.1) to ensure that
+% the full captions always appear in the list of figures/tables - even if
+% the user used the short optional argument of \caption[]{}.
+% IEEE papers do not typically make use of \caption[]'s optional argument,
+% so this should not be an issue. A similar trick can be used to disable
+% captions of packages such as subfig.sty that lack options to turn off
+% the subcaptions:
+% For subfig.sty:
+% \let\MYorigsubfloat\subfloat
+% \renewcommand{\subfloat}[2][\relax]{\MYorigsubfloat[]{#2}}
+% However, the above trick will not work if both optional arguments of
+% the \subfloat command are used. Furthermore, there needs to be a
+% description of each subfigure *somewhere* and endfloat does not add
+% subfigure captions to its list of figures. Thus, the best approach is to
+% avoid the use of subfigure captions (many IEEE journals avoid them anyway)
+% and instead reference/explain all the subfigures within the main caption.
+% The latest version of endfloat.sty and its documentation can obtained at:
+% http://www.ctan.org/pkg/endfloat
+%
+% The IEEEtran \ifCLASSOPTIONcaptionsoff conditional can also be used
+% later in the document, say, to conditionally put the References on a 
+% page by themselves.
+
+
+
+
+% *** PDF, URL AND HYPERLINK PACKAGES ***
+%
+%\usepackage{url}
+% url.sty was written by Donald Arseneau. It provides better support for
+% handling and breaking URLs. url.sty is already installed on most LaTeX
+% systems. The latest version and documentation can be obtained at:
+% http://www.ctan.org/pkg/url
+% Basically, \url{my_url_here}.
+
+
+
+
+% *** Do not adjust lengths that control margins, column widths, etc. ***
+% *** Do not use packages that alter fonts (such as pslatex).         ***
+% There should be no need to do such things with IEEEtran.cls V1.6 and later.
+% (Unless specifically asked to do so by the journal or conference you plan
+% to submit to, of course. )
+
+
+% correct bad hyphenation here
+\hyphenation{op-tical net-works semi-conduc-tor}
+
+
+\begin{document}
+%
+% paper title
+% Titles are generally capitalized except for words such as a, an, and, as,
+% at, but, by, for, in, nor, of, on, or, the, to and up, which are usually
+% not capitalized unless they are the first or last word of the title.
+% Linebreaks \\ can be used within to get better formatting as desired.
+% Do not put math or special symbols in the title.
+\title{GrassVIO: A Vegetation-Aware Visual Front End
+for Robust Visual--Inertial Odometry}
+%
+%
+% author names and IEEE memberships
+% note positions of commas and nonbreaking spaces ( ~ ) LaTeX will not break
+% a structure at a ~ so this keeps an author's name from being broken across
+% two lines.
+% use \thanks{} to gain access to the first footnote area
+% a separate \thanks must be used for each paragraph as LaTeX2e's \thanks
+% was not built to handle multiple paragraphs
+%
+
+\author{Jinming Xu$^\dag$ ({\color{blue}\it jxu585}), Don Lee$^\ddag$ ({\color{blue}\it ylee965}), Julius Wu$^\ddag$ ({\color{blue}\it zwu528}), Harsh Rathore$^\ddag$ ({\color{blue}\it hvardhan2})% <-this % stops a space
+\thanks{$\dag$ Department
+of Electrical and Computer Engineering}% <-this % stops a space
+\thanks{$\ddag$ Department
+of Computer Science}
+}
+
+% note the % following the last \IEEEmembership and also \thanks - 
+% these prevent an unwanted space from occurring between the last author name
+% and the end of the author line. i.e., if you had this:
+% 
+% \author{....lastname \thanks{...} \thanks{...} }
+%                     ^------------^------------^----Do not want these spaces!
+%
+% a space would be appended to the last name and could cause every name on that
+% line to be shifted left slightly. This is one of those "LaTeX things". For
+% instance, "\textbf{A} \textbf{B}" will typeset as "A B" not "AB". To get
+% "AB" then you have to do: "\textbf{A}\textbf{B}"
+% \thanks is no different in this regard, so shield the last } of each \thanks
+% that ends a line with a % and do not let a space in before the next \thanks.
+% Spaces after \IEEEmembership other than the last one are OK (and needed) as
+% you are supposed to have spaces between the names. For what it is worth,
+% this is a minor point as most people would not even notice if the said evil
+% space somehow managed to creep in.
+
+
+
+% The paper headers
+\markboth{Mid-term Report for Course (CS 566) Project, FALL~2026}%
+{Shell \MakeLowercase{\textit{et al.}}: Bare Demo of IEEEtran.cls for IEEE Journals}
+% The only time the second header will appear is for the odd numbered pages
+% after the title page when using the twoside option.
+% 
+% *** Note that you probably will NOT want to include the author's ***
+% *** name in the headers of peer review papers.                   ***
+% You can use \ifCLASSOPTIONpeerreview for conditional compilation here if
+% you desire.
+
+
+
+
+% If you want to put a publisher's ID mark on the page you can do it like
+% this:
+%\IEEEpubid{0000--0000/00\$00.00~\copyright~2015 IEEE}
+% Remember, if you use this you must call \IEEEpubidadjcol in the second
+% column for its text to clear the IEEEpubid mark.
+
+
+
+% use for special paper notices
+%\IEEEspecialpapernotice{(Invited Paper)}
+
+
+
+
+% make the title area
+\maketitle
+
+% As a general rule, do not put math, special symbols or citations
+% in the abstract or keywords.
+\begin{abstract}
+Visual Simultaneous Localization and Mapping (VSLAM) is proposed as the course project for CS 566 Computer Vision.
+The proposed scope of work is designed to largely match the syllabus and schedule of the course.
+The proposal is tentative and open for adjustment and extension depending on team members' interest.
+\end{abstract}
+
+% Note that keywords are not normally used for peerreview papers.
+%\begin{IEEEkeywords}
+%IEEE, IEEEtran, journal, \LaTeX, paper, template.
+%\end{IEEEkeywords}
+
+
+
+
+
+
+% For peer review papers, you can put extra information on the cover
+% page as needed:
+% \ifCLASSOPTIONpeerreview
+% \begin{center} \bfseries EDICS Category: 3-BBND \end{center}
+% \fi
+%
+% For peerreview papers, this IEEEtran command inserts a page break and
+% creates the second title. It will be ignored for other modes.
+\IEEEpeerreviewmaketitle
+
+
+
+\section{Introduction}
+% The very first letter is a 2 line initial drop letter followed
+% by the rest of the first word in caps.
+% 
+% form to use if the first word consists of a single letter:
+% \IEEEPARstart{A}{demo} file is ....
+% 
+% form to use if you need the single drop letter followed by
+% normal text (unknown if ever used by the IEEE):
+% \IEEEPARstart{A}{}demo file is ....
+% 
+% Some journals put the first two words in caps:
+% \IEEEPARstart{T}{his demo} file is ....
+% 
+% Here we have the typical use of a "T" for an initial drop letter
+% and "HIS" in caps to complete the first word.
+\IEEEPARstart{v}{O/VIO} and SLAM are central to autonomous mobile robotics, but their geometric back ends depend on trustworthy visual measurements. Vegetation is especially difficult because environmental motion is distributed over many small non-rigid structures rather than confined to a few rigid moving objects. Agricultural localization studies report repeated plant structure, illumination variation, and wind-driven leaf motion as recurring difficulties.
+
+A lawn is an accessible experimental instance of this broader problem and is directly relevant to ground robots such as autonomous mowers. More generally, the same problem appears in crop rows, forest understory, and other natural environments. Our interest is therefore not simply to recognize grass, but to determine when a visual observation from a deformable environment can safely contribute to motion estimation.
+
+Vegetation-dominated environments present a special challenge for visual odometry (VO) and visual--inertial odometry (VIO). A lawn, crop canopy, or forest understory is nominally part of the static background, yet individual blades, leaves, and branches deform under wind. A feature can therefore be \emph{correctly matched} from one frame to the next and still be a poor VIO landmark because the physical point itself moved. In simplified form,
+\begin{equation}
+\mathbf{u}_i^{obs}=\mathbf{u}_i^{cam}+\mathbf{u}_i^{env}+\mathbf{n}_i,
+\end{equation}
+where conventional static-world VIO assumes $\mathbf{u}_i^{env}\approx0$. Repetitive texture, thin 3-D geometry, shadows, and viewpoint variation further reduce feature persistence.
+
+We propose \emph{GrassVIO}, a vegetation-aware visual front end that estimates which observations currently behave as reliable static-world landmarks, rather than treating all grass as either useful or unusable.
+ 
+
+\section{Prior Art}
+
+Modern systems such as VINS-Mono~\cite{qin2018vins} and ORB-SLAM3~\cite{campos2021orbslam3} tightly combine visual measurements with inertial sensing. Dynamic-scene methods go further: DynaVINS~\cite{song2022dynavins} uses IMU-preintegration pose priors and robust optimization; D-VINS~\cite{sun2023dvins} forms per-feature dynamic factors from visual--inertial geometric inconsistency and adaptively weights observations; and Dynam-SLAM~\cite{yin2023dynam} uses stereo scene flow and IMU information to estimate landmark motion likelihood.
+
+Most relevant to our application, Schofield \emph{et al.}~\cite{schofield2023flow} studied VO in windblown vegetation and proposed outlier detection based on differences between camera-induced and vegetation-induced optical flow, including local flow consistency. Therefore, dynamic-feature rejection, IMU-based residuals, adaptive weighting, and local spatial flow consistency are established ideas and are not claimed here as new.
+
+Appearance descriptors remain useful inputs to that decision. The baselines are native SIFT, ORB, HOG, and Bessel--Fourier moments (BFM). Native SIFT~\cite{lowe2004sift} is particularly important because its dominant-orientation normalization already provides substantial in-plane rotation robustness. BFM was introduced for rotation-invariant image analysis by Xiao \emph{et al.}~\cite{xiao2010bfm}. The study below measures these four on the same lawn frames. BFM is a complementary appearance cue in that comparison, not a replacement that is presumed superior before the measurement.
+
+\section{Our Proposal}
+
+%\subsection{Novelty}
+
+We will implement established baselines, but propose a new \emph{spatiotemporal landmark-reliability} front end. After predicting camera-induced image motion from IMU/stereo information, GrassVIO forms the residual
+\begin{equation}
+\mathbf{r}_i(t)=\mathbf{u}_i^{obs}(t)-\widehat{\mathbf{u}}_i^{cam}(t).
+\end{equation}
+Instead of deciding reliability from $\|\mathbf{r}_i\|$ alone, we ask how the residual relates to neighboring tracks and how that local structure evolves over time. A compact reliability model is
+\begin{equation}
+R_i(t)=f\!\left(\|\mathbf r_i\|,C_i^{sp},D_i^{loc},D_i^{temp},L_i,q_i^D,d_i^{app}\right),
+\end{equation}
+where $C_i^{sp}$ measures spatial motion consistency, $D_i^{loc}$ local non-rigid deformation, $D_i^{temp}$ temporal deformation, $L_i$ track persistence, $q_i^D$ depth quality, and $d_i^{app}$ appearance consistency. $R_i(t)\in[0,1]$ estimates whether feature $i$ is \emph{currently} a reliable static-world landmark.
+
+The research hypothesis is specific and falsifiable: \emph{local spatiotemporal deformation provides useful landmark-reliability information beyond per-feature geometric residuals and spatial flow consistency alone.}
+
+No existing datasets, either on agriculture or lawn, have wind, depth and IMU all combined,
+our collected data will help fill the gap.
+
+%\subsection{Why New?}
+
+A large motion residual is ambiguous. It may result from an isolated bad correspondence, a rigid moving object, windblown vegetation, or imperfect ego-motion compensation. Spatial coherence helps, but both a rigid moving object and an ego-motion error can also generate coherent residual fields. Vegetation is distinctive because nearby motion can be correlated while the local geometry \emph{deforms} and changes with time.
+
+GrassVIO therefore seeks to distinguish motion \emph{structure}, not merely motion magnitude. An isolated mismatch should be spatially incoherent and intermittent; a rigid object should move coherently while approximately preserving internal geometry; windblown vegetation can be locally correlated yet non-rigid and time-varying; a static landmark should remain consistent with predicted camera motion. This also avoids semantic over-rejection: the same grass patch may be a useful landmark when still and unreliable when windblown.
+
+The reliability model above cannot be tested until its inputs are measurable. One of those inputs is appearance consistency, $d_i^{app}$. The next section reports the measurement of that input by itself. The motion residual, the neighborhood terms, and the fused score $R_i$ are left to the evaluation plan that follows.
+
+\raggedbottom
+\section{Feature and Two-Frame VO Study}
+
+The preceding proposal asks whether a lawn point is a safe landmark. Answering that requires knowing, first, whether a descriptor can still name the same point after the camera moves. This section measures that prior question for the four baselines named above: ORB, SIFT, HOG, and BFM. A match that fails here is an appearance failure. A match that succeeds here is only a candidate for the later reliability score, because the grass in this experiment is not allowed to bend.
+
+In the Introduction, the observed image motion is split into camera motion, vegetation motion, and noise. To isolate the descriptor, this experiment sets vegetation motion to zero: each real RGB frame is warped as a rigid plane by a known camera motion. The homography of that warp is the ground truth, so the descriptor under test does not define the correct answer. The section then asks two narrower questions. The one-axis trials ask which camera motion breaks each descriptor. The combined-motion trials keep that simulated motion fixed and ask whether the same ranking holds from one real recording to another. Neither question computes the IMU residual in the proposal, and neither estimates $R_i$.
+
+\subsection{Controlled Evaluation}
+
+We used 15 Intel RealSense D455f lawn recordings and selected 30 evenly spaced RGB
+source frames from each recording. For every source frame, the same planar warp
+generated a second view with a known homography, relative rotation, translation, and
+depth. Thus, ground truth was independent of the descriptor under test. A
+correspondence was counted as correct when its destination was within 3 pixels of the
+location predicted by the ground-truth homography. Match precision below is that
+correct fraction among mutual nearest-neighbor pairs, before the ratio test and the
+planar-motion check. A selected match is one kept by both of those checks. A selected
+correct match is a selected match that still falls within 3 pixels of the ground-truth
+location.
+
+Two complementary experiments were performed. The camera looks straight down at the
+lawn. Roll and pitch rotate about the camera's two horizontal axes, and yaw rotates
+about the optical axis, so yaw turns the image in its own plane. Translation in $x$
+and $y$ slides the camera parallel to the ground, and translation in $z$ changes its
+height. The \emph{axis study} applied these six motions one at a time, at
+$5/10/20^\circ$ or $0.05/0.1/0.2$~m. Each setting contained $15\times30=450$ frame
+trials. The \emph{combined study} applied one fixed camera motion to every recording,
+with translation and rotation changing together: translation $(0.05,0.03,0.10)$~m
+along $x$, $y$, and $z$, and rotation $(5,10,20)^\circ$ in roll, pitch, and yaw.
+
+\subsection{Detectors, Descriptors, and Fixed Parameters}
+
+A detector chooses where to look; a descriptor turns the neighborhood of that point
+into a vector that can be compared across the two views. ORB and SIFT each supply both
+stages. HOG and BFM supply only the descriptor, so they share one detector. This split
+matters on grass: a later difference can come from which corners were found, not only
+from how those corners were described. Table~\ref{tab:descriptors} lists the operating
+point. None of these values was searched on the reported recordings.
+
+\begin{table*}[!t]
+\centering
+\caption{Detector, Descriptor, and the Parameters Held Fixed}
+\label{tab:descriptors}
+\footnotesize
+\begin{tabularx}{\textwidth}{lllX}
+\toprule
+Method & Detector & Descriptor & Fixed parameters \\
+\midrule
+ORB & Oriented FAST, Harris ranking & Steered binary pattern &
+500 points, 8 levels, scale 1.2,\newline patch $31\times31$, FAST threshold 20 \\
+SIFT & Difference of Gaussians & 128-D gradient histogram &
+No point cap, 3 layers/octave, $\sigma=1.6$,\newline contrast 0.04, edge threshold 10 \\
+HOG & Shi--Tomasi & Oriented-gradient histogram &
+500 corners, spacing 10 px, quality 0.01,\newline window $32\times32$, cell $8\times8$, 9 bins \\
+BFM & Shi--Tomasi, shared with HOG & Bessel--Fourier magnitudes &
+Same corners and window; order 5; phase discarded \\
+\bottomrule
+\end{tabularx}
+\vspace{1mm}
+
+\raggedright\scriptsize Shared after description: mutual nearest neighbor;
+Lowe ratio 0.8; homography RANSAC at 3 px. ORB uses Hamming distance; SIFT, HOG,
+and BFM use Euclidean distance.
+\end{table*}
+
+ORB uses the OpenCV default, \texttt{ORB\_create()}. Its detector is oriented FAST,
+ranked by the Harris corner score, with at most 500 points, a FAST threshold of 20,
+and an eight-level image pyramid whose scale step is 1.2. Its descriptor is a steered
+binary pattern on a $31\times31$ patch. Two ORB vectors are compared by Hamming
+distance, the number of differing bits.
+
+SIFT also uses the OpenCV default, \texttt{SIFT\_create()}. Its detector finds extrema
+in a difference-of-Gaussian pyramid: three layers per octave, a base Gaussian of
+$\sigma=1.6$, a contrast threshold of 0.04, and an edge threshold of 10. The point
+count is not capped. Its descriptor is the usual 128-dimensional gradient histogram,
+normalized so that a dominant orientation absorbs in-plane rotation~\cite{lowe2004sift}.
+SIFT vectors are compared by Euclidean distance.
+
+HOG does not detect points. Corners come from Shi--Tomasi
+(\texttt{goodFeaturesToTrack}): at most 500 corners, quality level 0.01, and at least
+10 pixels apart. A corner is kept only when a full $32\times32$ window fits inside the
+image, so points near the border are dropped. The descriptor is the histogram of
+oriented gradients of that window: $16\times16$ blocks, an $8\times8$ block stride,
+$8\times8$ cells, and 9 orientation bins. It records which way edges point. An in-plane
+rotation moves those directions into other bins, which is why large yaw is its expected
+stress case. HOG vectors are compared by Euclidean distance.
+
+BFM uses that same Shi--Tomasi detector and the same $32\times32$ window, so a
+HOG--BFM difference is a descriptor difference rather than a change of corners. The
+descriptor is the vector of Bessel--Fourier moment magnitudes through order
+5~\cite{xiao2010bfm}. Magnitude is unchanged by an ideal in-plane rotation of the
+patch; the phase, which would say how far the patch turned, is discarded before
+matching. Order is the truncation: a lower order ignores fine structure inside the
+patch, and a higher order keeps it. Only order 5 is reported here. A flat, all-zero
+magnitude is discarded. BFM vectors are compared by Euclidean distance.
+
+After description, every method uses the same pairing and selection. A correspondence
+is kept only when each point is the other's nearest neighbor. Lowe's ratio test then
+requires the best distance to be at most 0.8 times the second-best
+distance~\cite{lowe2004sift}. Homography RANSAC at 3 pixels decides which of those
+pairs agree with one planar motion. The 3-pixel correctness test against the simulator
+is separate: it grades a match, and it is not one of the detector or descriptor
+parameters.
+
+For the two-frame pose check, ratio-test matches with valid source depth were lifted
+from pixels to 3-D. A perspective-$n$-point solver then estimated the camera motion
+that places those points onto their matches in the second view. It discards a match
+that misses by more than 2 pixels, and it refits the pose on the matches that remain.
+A trial succeeded when that pose was returned with at least six agreeing matches.
+Pose errors below are medians over successful trials only; a failed pose is reported
+separately rather than hidden in the error statistic.
+
+\subsection{Single-Axis Results}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig/precision_by_axis.png}
+\caption{Correct-match fraction for one-axis camera motions. Each point pools 450
+frame trials. BFM remains competitive for in-plane yaw but degrades sharply under
+large $z$ translation; HOG shows the opposite stress case at yaw $20^\circ$.}
+\label{fig:axis_precision}
+\end{figure}
+
+Fig.~\ref{fig:axis_precision} shows that planar $x/y$ translation was generally the
+easiest condition, while the failure mode depended on the descriptor. Table
+\ref{tab:axis_precision} gives the largest tested motion on each axis. ORB was weakest
+under roll, SIFT under pitch, HOG under yaw, and BFM under $z$ translation. These are
+not simply consequences of pixel displacement: yaw at $20^\circ$ moved the image by
+about 85 pixels, similar to $x/y=0.2$~m at 77 pixels, yet its descriptor ranking was
+different.
+
+\begin{table}[!ht]
+\centering
+\caption{Correct-Match Fraction at the Largest Tested Motion, before the Ratio Test and RANSAC}
+\label{tab:axis_precision}
+\resizebox{\columnwidth}{!}{\footnotesize
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & Roll $20^\circ$ & Pitch $20^\circ$ & Yaw $20^\circ$ &
+$x$ 0.2 m & $y$ 0.2 m & $z$ 0.2 m \\
+\midrule
+ORB  & 0.671 & 0.673 & 0.870 & 0.950 & 0.844 & 0.778 \\
+SIFT & 0.765 & 0.755 & \textbf{0.909} & 0.985 & \textbf{0.968} & 0.866 \\
+HOG  & \textbf{0.831} & \textbf{0.873} & 0.606 & 0.979 & 0.960 & \textbf{0.887} \\
+BFM  & 0.577 & 0.565 & 0.881 & \textbf{0.989} & 0.960 & 0.306 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig/vo_success_by_axis.png}\\[4pt]
+\includegraphics[width=\columnwidth]{fig/vo_rotation_error_by_axis.png}
+\caption{Two-frame pose check on the same single-axis motions. Top: fraction of
+trials that returned a pose. ORB and SIFT succeed at every axis and size. HOG
+returns a pose on 1 of 450 trials at yaw $20^\circ$, and BFM succeeds on 80\% of
+trials at $z=0.2$~m. Bottom: median rotation error on the trials that returned a
+pose. The HOG marker at yaw $20^\circ$ is that single trial, at $1.38^\circ$, not
+a median over a working condition.}
+\label{fig:axis_vo}
+\end{figure}
+
+Match precision and pose availability were not interchangeable, and the bold
+entries in Table~\ref{tab:axis_precision} are not the matches sent to the pose
+solver. Those matches are the ones that pass Lowe's ratio test and homography
+RANSAC. Table~\ref{tab:axis_selected} counts how many of them were still within
+3 pixels of the ground truth.
+
+\begin{table}[!ht]
+\centering
+\caption{Selected Correct Matches per Frame at the Largest Tested Motion}
+\label{tab:axis_selected}
+\resizebox{\columnwidth}{!}{\footnotesize
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & Roll $20^\circ$ & Pitch $20^\circ$ & Yaw $20^\circ$ &
+$x$ 0.2 m & $y$ 0.2 m & $z$ 0.2 m \\
+\midrule
+ORB  & 104.6 & 113.5 & 229.3 & 322.3 & 228.2 & 173.6 \\
+SIFT & 1111.6 & 1198.0 & 1980.0 & 2590.2 & 2228.7 & 1269.7 \\
+HOG  & 151.5 & 163.4 & 0.02 & 375.3 & 319.2 & 218.6 \\
+BFM  & 78.3 & 79.0 & 190.1 & 367.3 & 309.3 & 16.0 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+As shown in Fig.~\ref{fig:axis_vo}, ORB returned a pose on every trial even when
+its roll precision fell to 0.671. Its median rotation error at roll $20^\circ$
+was $0.397^\circ$, compared with $0.012^\circ$ for SIFT. Conversely, HOG at yaw
+$20^\circ$ kept 0.02 selected correct matches per frame. The precision of that
+kept set was 0.005, against a raw precision of 0.606, and 1 of 450 trials
+returned a pose. BFM at $z=0.2$~m kept 16 selected correct matches per frame.
+Only 27\% of its geometrically correct matches survived selection, raw precision
+fell to 0.306, and pose success to 0.80. The matches that did survive were
+mostly correct: their precision was 0.901. SIFT was the most stable baseline.
+It did not always have the highest raw precision, but it returned a pose at
+every axis and size and its rotation error was typically near $0.01^\circ$.
+HOG led raw precision at large roll and pitch, including 0.873 at pitch
+$20^\circ$, and there it kept more than 150 correct matches per frame. Its
+orientation histogram did not survive large in-plane rotation under the shared
+matching rule. BFM behaved as a conditional cue rather than a universal
+replacement: at yaw $20^\circ$ it achieved precision 0.881, pose success 1.00,
+and median rotation error $0.038^\circ$, but the change in camera height from
+$z$ translation was its dominant failure. Only order 5 was tested, so trying
+other orders remains future work.
+
+\subsection{One Simulated Motion across Recordings}
+
+Every recording received that same simulated camera motion, so the warp cannot
+explain a difference between clips. Figure~\ref{fig:recording_precision} shows the
+correct-match fraction on each of the 15 recordings. SIFT stays between 0.808 and
+0.862 and returns a pose on every frame, with median rotation error from
+$0.007^\circ$ to $0.013^\circ$. ORB also returns a pose on every frame, but its
+precision runs from 0.606 to 0.892 and its median rotation error from $0.152^\circ$
+to $1.076^\circ$. BFM precision runs from 0.529 to 0.670, and it too returns a pose
+on every frame, with rotation error from $0.098^\circ$ to $0.199^\circ$. HOG keeps
+fewer than one selected correct match per pair on every recording, so its precision
+under this motion is not a usable correspondence set.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig/precision_by_recording.png}
+\caption{Correct-match fraction for one shared simulated motion, one group of bars
+per recording. The fraction is counted before the ratio test and the planar-motion
+check, on that recording alone. The interval resamples the 30 frames inside that
+recording. HOG keeps fewer than one selected correct match per pair, so its bar is
+not a usable correspondence set.}
+\label{fig:recording_precision}
+\end{figure*}
+
+The interval on each bar resamples those 30 frames (2000 resamples, seed 566). It is
+frame-to-frame variability inside one clip, not the uncertainty of filming a different
+lawn. Each bar is the raw correct-match fraction for this shared motion on that
+recording, before the ratio test and the planar-motion check.
+Table~\ref{tab:axis_precision} pools the largest one-axis motion across all fifteen
+recordings, so the two displays answer different questions. Under the shared motion
+the raw-precision order changes with the recording: ORB is above SIFT on four of the
+fifteen, and on recording 153825 the two fractions are 0.892 and 0.850. The pose
+order is the same on every recording. SIFT has the smallest rotation error on every
+recording. BFM is smaller than ORB on fourteen of the fifteen. ORB is the method
+whose error moves with the recording.
+
+\subsection{Findings and Limitations}
+
+Read against the proposal, the appearance study fixes the operating region of $d_i^{app}$ rather than choosing a single winner. SIFT is the stable pose-estimation baseline. HOG is competitive under out-of-plane roll and pitch but fails at large in-plane yaw, so a yaw match from HOG is a weak appearance cue. BFM is useful near in-plane rotation but fails under scale change, so a large change in camera height is where its magnitude descriptor stops being evidence. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
+
+\balance
+These limits are the boundary with the next section. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The following section is that remaining plan.
+
+\section{Evaluation and Beyond}
+
+The preceding section used 15 extracted D455f lawn recordings and a rigid simulated warp. What remains is the rest of the controlled collection: synchronized RGB, stereo depth, and IMU, with rigid static structure, stationary grass, windblown grass, and a rigid moving object, first from a stationary camera and then with camera motion. The important contrast is the \emph{same grass} with wind off and on. A semantic vegetation filter treats both alike, whereas GrassVIO should change reliability according to observed motion. That contrast is not in the measurements above, because every simulated blade there was rigid.
+
+We will compare (1) residual magnitude only, (2) residual plus spatial consistency, and (3) the proposed spatiotemporal reliability model. Feature-level metrics will include ROC/PR performance, calibration, track lifetime, and failure analysis on held-out sequences and conditions. We will then feed reliability scores into one common VIO back end through feature selection or weighting and compare trajectory error, tracking failures, retained tracks, and computational cost. ORB, SIFT, HOG, and BFM stay in that comparison as the appearance term already measured above. They are not rerun here as a search for a new winner, and they do not replace the residual or the reliability model.
+
+\subsection{Timeline}
+
+A tentative schedule is listed in Table~\ref{tab:schedule}.
+
+\clearpage
+\nobalance
+\begin{table*}[!t]
+\centering
+\caption{Schedule (\textcolor{blue}{Blue: Done}).}
+\label{tab:schedule}
+\scriptsize
+\setlength{\aboverulesep}{0.3ex}
+\setlength{\belowrulesep}{0.3ex}
+\renewcommand{\arraystretch}{0.9}
+\begin{tabular}{p{0.12\textwidth}p{0.82\textwidth}}
+\toprule
+Weeks & Activities and milestones \\
+\midrule
+1--2 ($\sim$10/10) & \textcolor{blue}{Freeze research question and metrics;} \\
+                   & \textcolor{blue}{Extract D455f calibration/synchronization;} \\
+                   & \textcolor{blue}{Compare ORB, SIFT, HOG, and BFM on one-axis and combined motion;} \\
+                   & baseline tracking tests on the VIO back end remain later. \\
+\midrule
+3 ($\sim$10/17)   & Collect controlled rigid/grass, wind-off/wind-on, illumination, and camera-motion sequences; \\
+                   & Define controlled landmark-reliability ground truth (static structure, still grass, moving grass, and rigid moving objects); \\
+                   & Characterize D455f depth validity and uncertainty for tracked features. \\
+\midrule
+4 ($\sim$10/24)   & Implement IMU/stereo-predicted motion residuals and residual-only baseline; \\
+                   & reproduce a local spatial-consistency baseline; \\
+                   & retain native SIFT/ORB/HOG/BFM as appearance ablations. \\
+\midrule
+5 ($\sim$10/31)   & Implement neighborhood deformation, temporal evolution, track persistence, and the initial reliability model; \\
+                   & test sensitivity to imperfect ego-motion compensation. \\
+\midrule
+6 ($\sim$11/7)    & Run residual-only vs. spatial vs. spatiotemporal ablations on held-out sequences; \\
+                   & analyze static/bad-match/rigid-object/vegetation failure modes. \\
+\midrule
+7 ($\sim$11/14)   & Set up a common baseline VIO back end and reproducible trajectory evaluation; \\
+                   & verify easy and vegetation-stress cases. \\
+\midrule
+8 ($\sim$11/21)   & Integrate reliability-aware feature selection/weighting; \\
+                   & compare the same VIO back end with and without GrassVIO. \\
+\midrule
+9 ($\sim$11/28)   & Full controlled and handheld evaluation; \\
+                   & repeat key trials; \\
+                   & quantify variability and computational cost on Jetson Orin Nano where practical. \\
+\midrule
+10 ($\sim$12/5)   & Final analysis, figures, report, presentation, website, and live/offline demonstration. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% An example of a floating figure using the graphicx package.
+% Note that \label must occur AFTER (or within) \caption.
+% For figures, \caption should occur after the \includegraphics.
+% Note that IEEEtran v1.7 and later has special internal code that
+% is designed to preserve the operation of \label within \caption
+% even when the captionsoff option is in effect. However, because
+% of issues like this, it may be the safest practice to put all your
+% \label just after \caption rather than within \caption{}.
+%
+% Reminder: the "draftcls" or "draftclsnofoot", not "draft", class
+% option should be used if it is desired that the figures are to be
+% displayed while in draft mode.
+%
+%\begin{figure}[!t]
+%\centering
+%\includegraphics[width=2.5in]{myfigure}
+% where an .eps filename suffix will be assumed under latex, 
+% and a .pdf suffix will be assumed for pdflatex; or what has been declared
+% via \DeclareGraphicsExtensions.
+%\caption{Simulation results for the network.}
+%\label{fig_sim}
+%\end{figure}
+
+% Note that the IEEE typically puts floats only at the top, even when this
+% results in a large percentage of a column being occupied by floats.
+
+
+% An example of a double column floating figure using two subfigures.
+% (The subfig.sty package must be loaded for this to work.)
+% The subfigure \label commands are set within each subfloat command,
+% and the \label for the overall figure must come after \caption.
+% \hfil is used as a separator to get equal spacing.
+% Watch out that the combined width of all the subfigures on a 
+% line do not exceed the text width or a line break will occur.
+%
+%\begin{figure*}[!t]
+%\centering
+%\subfloat[Case I]{\includegraphics[width=2.5in]{box}%
+%\label{fig_first_case}}
+%\hfil
+%\subfloat[Case II]{\includegraphics[width=2.5in]{box}%
+%\label{fig_second_case}}
+%\caption{Simulation results for the network.}
+%\label{fig_sim}
+%\end{figure*}
+%
+% Note that often IEEE papers with subfigures do not employ subfigure
+% captions (using the optional argument to \subfloat[]), but instead will
+% reference/describe all of them (a), (b), etc., within the main caption.
+% Be aware that for subfig.sty to generate the (a), (b), etc., subfigure
+% labels, the optional argument to \subfloat must be present. If a
+% subcaption is not desired, just leave its contents blank,
+% e.g., \subfloat[].
+
+
+% An example of a floating table. Note that, for IEEE style tables, the
+% \caption command should come BEFORE the table and, given that table
+% captions serve much like titles, are usually capitalized except for words
+% such as a, an, and, as, at, but, by, for, in, nor, of, on, or, the, to
+% and up, which are usually not capitalized unless they are the first or
+% last word of the caption. Table text will default to \footnotesize as
+% the IEEE normally uses this smaller font for tables.
+% The \label must come after \caption as always.
+%
+%\begin{table}[!t]
+%% increase table row spacing, adjust to taste
+%\renewcommand{\arraystretch}{1.3}
+% if using array.sty, it might be a good idea to tweak the value of
+% \extrarowheight as needed to properly center the text within the cells
+%\caption{An Example of a Table}
+%\label{table_example}
+%\centering
+%% Some packages, such as MDW tools, offer better commands for making tables
+%% than the plain LaTeX2e tabular which is used here.
+%\begin{tabular}{|c||c|}
+%\hline
+%One & Two\\
+%\hline
+%Three & Four\\
+%\hline
+%\end{tabular}
+%\end{table}
+
+
+% Note that the IEEE does not put floats in the very first column
+% - or typically anywhere on the first page for that matter. Also,
+% in-text middle ("here") positioning is typically not used, but it
+% is allowed and encouraged for Computer Society conferences (but
+% not Computer Society journals). Most IEEE journals/conferences use
+% top floats exclusively. 
+% Note that, LaTeX2e, unlike IEEE journals/conferences, places
+% footnotes above bottom floats. This can be corrected via the
+% \fnbelowfloat command of the stfloats package.
+
+
+
+% if have a single appendix:
+%\appendix[Proof of the Zonklar Equations]
+% or
+%\appendix  % for no appendix heading
+% do not use \section anymore after \appendix, only \section*
+% is possibly needed
+
+% use appendices with more than one appendix
+% then use \section to start each appendix
+% you must declare a \section before using any
+% \subsection or using \label (\appendices by itself
+% starts a section numbered zero.)
+%
+
+
+% Can use something like this to put references on a page
+% by themselves when using endfloat and the captionsoff option.
+\ifCLASSOPTIONcaptionsoff
+  \newpage
+\fi
+
+
+
+% trigger a \newpage just before the given reference
+% number - used to balance the columns on the last page
+% adjust value as needed - may need to be readjusted if
+% the document is modified later
+%\IEEEtriggeratref{8}
+% The "triggered" command can be changed if desired:
+%\IEEEtriggercmd{\enlargethispage{-5in}}
+
+% references section
+
+% can use a bibliography generated by BibTeX as a .bbl file
+% BibTeX documentation can be easily obtained at:
+% http://mirror.ctan.org/biblio/bibtex/contrib/doc/
+% The IEEEtran BibTeX style support page is at:
+% http://www.michaelshell.org/tex/ieeetran/bibtex/
+%\bibliographystyle{IEEEtran}
+% argument is your BibTeX string definitions and bibliography database(s)
+%\bibliography{IEEEabrv,../bib/paper}
+%
+% <OR> manually copy in the resultant .bbl file
+% set second argument of \begin to the number of references
+% (used to reserve space for the reference number labels box)
+%\begin{thebibliography}{1}
+
+%\bibitem{IEEEhowto:kopka}
+%H.~Kopka and P.~W. Daly, \emph{A Guide to \LaTeX}, 3rd~ed.\hskip 1em plus
+%  0.5em minus 0.4em\relax Harlow, England: Addison-Wesley, 1999.
+
+%\end{thebibliography}
+
+% The example BibTeX databases do not contain the papers cited below.
+% The reference list is the handwritten thebibliography at the end of this file.
+%\bibliographystyle{IEEEtran}
+%\bibliography{bibtex/bib/IEEEexample,bibtex/bib/IEEEabrv}
+
+% biography section
+% 
+% If you have an EPS/PDF photo (graphicx package needed) extra braces are
+% needed around the contents of the optional argument to biography to prevent
+% the LaTeX parser from getting confused when it sees the complicated
+% \includegraphics command within an optional argument. (You could create
+% your own custom macro containing the \includegraphics command to make things
+% simpler here.)
+%\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{mshell}}]{Michael Shell}
+% or if you just want to reserve a space for a photo:
+
+\clearpage
+\flushbottom
+\nobalance
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/Xu.png}}]{Jinming Xu}
+I am a working professional specializing on power electronics in the automotive industry. 
+More about me is available from \href{https://www.linkedin.com/in/jinmingxu/}{LinkedIn}.
+At my free time, I coach middle school and high school robotics teams.
+I have been enrolled in an online ECE MS program at University of Wisconsin
+in the past 4 years.
+I can be reached at my e-mail: jxu585@wisc.edu.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/don.png}}]{Don Lee}
+I am a computer science student at the University of Wisconsin--Madison.
+For this report I measured when ORB, SIFT, HOG, and BFM still match the same
+lawn point after a known camera motion, and when those matches still support
+a two-frame pose.
+I can be reached at ylee965@wisc.edu.
+\end{IEEEbiography}
+
+% if you will not have a photo at all:
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{fig/wu.png}}]{Julius Wu}
+I am a senior CS undergraduate student in UW Madison. My career goal is to get people understand and commercialized new generation of camera. At my free time, I like soccer, ski and watching movies.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}{Harsh Rathore}
+Biography text here.
+\end{IEEEbiography}
+
+
+% You can push biographies down or up by placing
+% a \vfill before or after them. The appropriate
+% use of \vfill depends on what kind of text is
+% on the last page and whether or not the columns
+% are being equalized.
+
+%\vfill
+
+% Can be used to pull up biographies so that the bottom of the last one
+% is flush with the other column.
+%\enlargethispage{-5in}
+
+\begin{thebibliography}{8}
+\bibitem{qin2018vins} T. Qin, P. Li, and S. Shen, ``VINS-Mono: A robust and versatile monocular visual-inertial state estimator,'' \emph{IEEE Trans. Robot.}, vol. 34, no. 4, pp. 1004--1020, 2018.
+\bibitem{campos2021orbslam3} C. Campos \emph{et al.}, ``ORB-SLAM3: An accurate open-source library for visual, visual-inertial, and multimap SLAM,'' \emph{IEEE Trans. Robot.}, vol. 37, no. 6, pp. 1874--1890, 2021.
+\bibitem{song2022dynavins} S. Song, H. Lim, A. J. Lee, and H. Myung, ``DynaVINS: A visual-inertial SLAM for dynamic environments,'' \emph{IEEE Robot. Autom. Lett.}, vol. 7, no. 4, pp. 11523--11530, 2022.
+\bibitem{sun2023dvins} Y. Sun \emph{et al.}, ``D-VINS: Dynamic adaptive visual-inertial SLAM with IMU prior and semantic constraints in dynamic scenes,'' \emph{Remote Sens.}, vol. 15, no. 15, Art. no. 3881, 2023.
+\bibitem{yin2023dynam} H. Yin, S. Li, Y. Tao, J. Guo, and B. Huang, ``Dynam-SLAM: An accurate, robust stereo visual-inertial SLAM method in dynamic environments,'' \emph{IEEE Trans. Robot.}, vol. 39, no. 1, pp. 289--308, 2023.
+\bibitem{schofield2023flow} S. D. Schofield, A. Bainbridge-Smith, and R. D. Green, ``Outlier detection for visual odometry in vegetated scenes using local flow consistency,'' in \emph{Image and Vision Computing}, LNCS, pp. 230--245, 2023.
+\bibitem{lowe2004sift} D. G. Lowe, ``Distinctive image features from scale-invariant keypoints,'' \emph{Int. J. Comput. Vis.}, vol. 60, no. 2, pp. 91--110, 2004.
+\bibitem{xiao2010bfm} B. Xiao, J.-F. Ma, and X. Wang, ``Image analysis by Bessel--Fourier moments,'' \emph{Pattern Recognit.}, vol. 43, no. 8, pp. 2620--2629, 2010.
+\end{thebibliography}
+
+% that's all folks
+\end{document}
+
+
