@@ -1,14 +1,8 @@
 """Compare feature methods across recordings warped with one shared motion.
 
-Every batch warps one real recording with the same commanded motion, so
-the commanded motion cannot separate one batch from another. What does differ is
-how the real camera moved while the source frames were recorded. That motion
-comes from the original rosbag gyro, aligned with ``global_timestamp_ns``.
-
-This module joins three things per source frame: the real camera rotation
-between that frame and the next, the sharpness of the source image, and every
-method's score from ``python -m features.simulator``. It then asks which real
-camera transport makes the descriptors and two-frame odometry worse.
+Every batch warps one real recording with the same commanded motion. The
+scores are the match and two-frame pose results of each method on that motion.
+The bag gyro is used only to bin frames inside one recording.
 """
 
 # OpenCV and SciPy stubs do not fully cover these calls.
@@ -35,10 +29,6 @@ from .errors import FeatureError
 from .registry import METHOD_COLORS, METHOD_NAMES
 from .score import csv_float
 
-# A recording whose 95th-percentile gyro rate stays below this is a still camera.
-# The recordings here split cleanly: about 4-5 deg/s versus 17-37 deg/s.
-MOVING_GYRO_P95_DEG_S = 10.0
-
 # Real inter-frame rotation bins, in degrees per frame (30 Hz).
 MOTION_BINS: tuple[tuple[str, float, float], ...] = (
     ("<0.1", 0.0, 0.1),
@@ -62,11 +52,17 @@ class FrameScore:
     retention: float
     selected_correct: int
     selected_precision: float
+    correct_retention: float
+    margin_correct: float | None
+    margin_wrong: float | None
     ransac_error_px: float | None
     vo_inliers: int
+    vo_reprojection_px: float | None
+    vo_depth_check_m: float | None
     vo_rotation_error_deg: float | None
     vo_direction_error_deg: float | None
     vo_translation_error_m: float | None
+    runtime_ms: float
 
 
 @dataclass(frozen=True)
@@ -74,11 +70,6 @@ class Recording:
     name: str
     sim_dir: Path
     extract_dir: Path
-    camera_motion: str
-    duration_s: float
-    gyro_median_deg_s: float
-    gyro_p95_deg_s: float
-    accel_std_ms2: float
     # Real camera rotation between source frame i and the next, per source frame.
     rotation_deg_per_frame: dict[int, float]
     sharpness: dict[int, float]
@@ -113,25 +104,13 @@ def load_recording(
         extract_dir / "gyro.csv",
         ("angular_velocity_x", "angular_velocity_y", "angular_velocity_z"),
     )
-    _, accel_a = _read_vectors(
-        extract_dir / "accel.csv",
-        ("linear_acceleration_x", "linear_acceleration_y", "linear_acceleration_z"),
-    )
-    rate = np.degrees(np.linalg.norm(gyro_w, axis=1))
-    accel_norm = np.linalg.norm(accel_a, axis=1)
     rotation = _rotation_between_frames([stamps[frame] for frame in frames], gyro_t, gyro_w)
     rotation_by_frame = dict(zip(frames, (float(value) for value in rotation), strict=True))
     sharpness = {frame: _sharpness(source_images[frame]) for frame in frames}
-    p95 = float(np.percentile(rate, 95))
     return Recording(
         name=sim_dir.name.removeprefix("sim_"),
         sim_dir=sim_dir,
         extract_dir=extract_dir,
-        camera_motion="moving" if p95 > MOVING_GYRO_P95_DEG_S else "still",
-        duration_s=float(stamps[-1] - stamps[0]) / 1e9,
-        gyro_median_deg_s=float(np.median(rate)),
-        gyro_p95_deg_s=p95,
-        accel_std_ms2=float(np.std(accel_norm)),
         rotation_deg_per_frame=rotation_by_frame,
         sharpness=sharpness,
         scores=tuple(scores),
@@ -155,11 +134,17 @@ def _read_results(path: Path) -> tuple[list[FrameScore], dict[int, Path]]:
                     retention=float(row["retention"]),
                     selected_correct=int(row["selected_correct"]),
                     selected_precision=float(row["selected_precision"]),
+                    correct_retention=float(row["correct_retention"]),
+                    margin_correct=_optional(row.get("median_margin_correct")),
+                    margin_wrong=_optional(row.get("median_margin_wrong")),
                     ransac_error_px=_optional(row.get("ransac_error_px")),
                     vo_inliers=int(row.get("vo_inliers") or 0),
+                    vo_reprojection_px=_optional(row.get("vo_reprojection_px")),
+                    vo_depth_check_m=_optional(row.get("vo_depth_check_m")),
                     vo_rotation_error_deg=_optional(row.get("vo_rotation_error_deg")),
                     vo_direction_error_deg=_optional(row.get("vo_direction_error_deg")),
                     vo_translation_error_m=_optional(row.get("vo_translation_error_m")),
+                    runtime_ms=float(row["runtime_ms"]),
                 )
             )
     return scores, images
@@ -271,27 +256,6 @@ def _values(recording: Recording, method: str, field: str) -> np.ndarray:
     return np.asarray([getattr(item, field) for item in recording.frames(method)], dtype=np.float64)
 
 
-def _group_difference(
-    moving: list[Recording],
-    still: list[Recording],
-    method: str,
-    field: str,
-    rng: np.random.Generator,
-    block: int = BLOCK_FRAMES,
-) -> tuple[float, float, float] | None:
-    if not moving or not still:
-        return None
-    draws_a = block_bootstrap_mean([_values(r, method, field) for r in moving], rng, block=block)
-    draws_b = block_bootstrap_mean([_values(r, method, field) for r in still], rng, block=block)
-    delta = draws_a - draws_b
-    low, high = interval(delta)
-    observed = float(
-        np.mean(np.concatenate([_values(r, method, field) for r in moving]))
-        - np.mean(np.concatenate([_values(r, method, field) for r in still]))
-    )
-    return observed, low, high
-
-
 # ---------------------------------------------------------------------------
 # Tables
 # ---------------------------------------------------------------------------
@@ -305,6 +269,18 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     if value is None or math.isnan(value):
         return "—"
     return f"{value:.{digits}f}"
+
+
+def _present_scores(frames: list[FrameScore], field: str) -> list[float]:
+    values: list[float] = []
+    for frame in frames:
+        raw = getattr(frame, field)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        value = float(raw)
+        if math.isfinite(value):
+            values.append(value)
+    return values
 
 
 def _recording_rows(
@@ -328,7 +304,6 @@ def _recording_rows(
             rows.append(
                 [
                     recording.name,
-                    recording.camera_motion,
                     method,
                     str(len(frames)),
                     csv_float(float(precision.mean())),
@@ -336,10 +311,47 @@ def _recording_rows(
                     csv_float(high),
                     csv_float(_mean([float(f.selected_correct) for f in frames])),
                     csv_float(_mean([f.selected_precision for f in frames])),
+                    csv_float(_mean([f.correct_retention for f in frames])),
+                    csv_float(median_or_none(_present_scores(frames, "margin_correct"))),
+                    csv_float(median_or_none(_present_scores(frames, "margin_wrong"))),
                     csv_float(median_or_none(ransac)),
                     csv_float(len(ok_rotation) / len(frames) if frames else 0.0),
+                    csv_float(
+                        median_or_none(
+                            [
+                                float(f.vo_inliers)
+                                for f in frames
+                                if f.vo_rotation_error_deg is not None
+                            ]
+                        )
+                    ),
+                    csv_float(
+                        median_or_none(
+                            _present_scores(
+                                [f for f in frames if f.vo_rotation_error_deg is not None],
+                                "vo_reprojection_px",
+                            )
+                        )
+                    ),
+                    csv_float(
+                        median_or_none(
+                            _present_scores(
+                                [f for f in frames if f.vo_rotation_error_deg is not None],
+                                "vo_depth_check_m",
+                            )
+                        )
+                    ),
                     csv_float(median_or_none(ok_rotation)),
+                    csv_float(
+                        median_or_none(
+                            _present_scores(
+                                [f for f in frames if f.vo_rotation_error_deg is not None],
+                                "vo_direction_error_deg",
+                            )
+                        )
+                    ),
                     csv_float(median_or_none(translation)),
+                    csv_float(float(np.median([f.runtime_ms for f in frames])) if frames else None),
                 ]
             )
     return rows
@@ -347,7 +359,6 @@ def _recording_rows(
 
 _RECORDING_HEADER = [
     "recording",
-    "camera_motion",
     "method",
     "source_frames",
     "mean_precision",
@@ -355,10 +366,18 @@ _RECORDING_HEADER = [
     "precision_ci95_high",
     "mean_selected_correct",
     "mean_selected_precision",
+    "mean_correct_retention",
+    "median_margin_correct",
+    "median_margin_wrong",
     "median_ransac_error_px",
     "vo_success_rate",
+    "median_vo_inliers",
+    "median_vo_reprojection_px",
+    "median_vo_depth_check_m",
     "median_vo_rotation_error_deg",
+    "median_vo_direction_error_deg",
     "median_vo_translation_error_m",
+    "median_runtime_ms",
 ]
 
 
@@ -422,7 +441,6 @@ def _frame_rows(recordings: list[Recording]) -> list[list[str]]:
         for frame, rotation in recording.rotation_deg_per_frame.items():
             row = [
                 recording.name,
-                recording.camera_motion,
                 str(frame),
                 f"{rotation:.6f}",
                 f"{recording.sharpness[frame]:.3f}",
@@ -443,7 +461,6 @@ def _frame_rows(recordings: list[Recording]) -> list[list[str]]:
 def _frame_header() -> list[str]:
     header = [
         "recording",
-        "camera_motion",
         "source_frame",
         "real_rotation_deg_per_frame",
         "sharpness_laplacian_var",
@@ -497,21 +514,44 @@ def _color(method: str) -> str:
     return METHOD_COLORS[method]
 
 
-def _group_captions(labels: list[str]) -> list[tuple[str, str]]:
-    """``20260926_102608b (still)`` becomes ``(102608b, still)``.
-
-    The full recording name is wider than one bar group, so the chart uses the
-    unique suffix. If two suffixes collide, the full name is kept.
-    """
-    parsed: list[tuple[str, str]] = []
-    for label in labels:
-        name, separator, rest = label.partition(" (")
-        motion = rest[:-1] if separator and rest.endswith(")") else ""
-        parsed.append((name, motion))
-    shorts = [name.rsplit("_", 1)[-1] for name, _motion in parsed]
+def _group_captions(labels: list[str]) -> list[str]:
+    """Shorten ``20260926_102608b`` to ``102608b`` when every suffix is unique."""
+    shorts = [label.rsplit("_", 1)[-1] for label in labels]
     if len(set(shorts)) < len(shorts):
-        shorts = [name for name, _motion in parsed]
-    return [(short, motion) for short, (_name, motion) in zip(shorts, parsed, strict=True)]
+        return list(labels)
+    return shorts
+
+
+def _bar_tick(value: float, y_max: float) -> str:
+    if y_max >= 100:
+        return f"{value:.0f}"
+    if y_max >= 1:
+        return f"{value:.2f}"
+    if y_max >= 0.01:
+        return f"{value:.3f}"
+    return f"{value:.4f}"
+
+
+def _chart_max(values: dict[str, list[float]]) -> float:
+    peak = 0.0
+    for series in values.values():
+        for value in series:
+            if math.isfinite(value):
+                peak = max(peak, value)
+    if peak <= 0:
+        return 1.0
+    return peak * 1.1
+
+
+def _pose_median(recording: Recording, method: str, field: str) -> float:
+    """Median of ``field`` on frames that returned a pose. ``nan`` when none did."""
+    values = _present_scores(
+        [frame for frame in recording.frames(method) if frame.vo_rotation_error_deg is not None],
+        field,
+    )
+    if not values:
+        return math.nan
+    return float(np.median(values))
 
 
 def _write_bar_chart(
@@ -540,14 +580,17 @@ def _write_bar_chart(
         )
         parts.append(
             f'<text x="{left - 10}" y="{y + 5:.1f}" text-anchor="end" font-family="sans-serif" '
-            f'font-size="13">{value:.2f}</text>'
+            f'font-size="13">{_bar_tick(value, y_max)}</text>'
         )
     group_w = plot_w / max(1, len(groups))
     bar_w = group_w * 0.8 / len(METHOD_NAMES)
     for gi, _label in enumerate(groups):
         base = left + gi * group_w + group_w * 0.1
         for mi, method in enumerate(METHOD_NAMES):
-            value = min(values[method][gi], y_max)
+            raw = values[method][gi]
+            if not math.isfinite(raw):
+                continue
+            value = min(raw, y_max)
             bar_h = plot_h * value / y_max if y_max else 0.0
             x = base + mi * bar_w
             parts.append(
@@ -563,18 +606,11 @@ def _write_bar_chart(
                     f'<line x1="{cx:.1f}" y1="{y_low:.1f}" x2="{cx:.1f}" y2="{y_high:.1f}" '
                     'stroke="#111827" stroke-width="1.5"/>'
                 )
-        short, motion = captions[gi]
         cx = left + (gi + 0.5) * group_w
         parts.append(
             f'<text x="{cx:.1f}" y="{top + plot_h + 20:.1f}" text-anchor="middle" '
-            f'font-family="sans-serif" font-size="12">{html.escape(short)}</text>'
+            f'font-family="sans-serif" font-size="12">{html.escape(captions[gi])}</text>'
         )
-        if motion:
-            parts.append(
-                f'<text x="{cx:.1f}" y="{top + plot_h + 36:.1f}" text-anchor="middle" '
-                f'font-family="sans-serif" font-size="11" fill="#57534e">'
-                f"{html.escape(motion)}</text>"
-            )
     parts.append(
         f'<line x1="{left}" y1="{top + plot_h}" x2="{left + plot_w}" y2="{top + plot_h}" '
         'stroke="#111827"/>'
@@ -690,7 +726,7 @@ def write_recordings_report(
     _write_csv(output_dir / "by_real_rotation.csv", _BIN_HEADER, _bin_rows(recordings))
     _write_csv(output_dir / "per_source_frame.csv", _frame_header(), _frame_rows(recordings))
 
-    names = [f"{r.name} ({r.camera_motion})" for r in recordings]
+    names = [r.name for r in recordings]
     precision_values = {
         method: [float(_values(r, method, "precision").mean()) for r in recordings]
         for method in METHOD_NAMES
@@ -727,93 +763,63 @@ def write_recordings_report(
         None,
         1.0,
     )
+    selected_values = {
+        method: [float(_values(r, method, "selected_precision").mean()) for r in recordings]
+        for method in METHOD_NAMES
+    }
+    _write_bar_chart(
+        output_dir / "selected_precision_by_recording.svg",
+        "Precision of matches kept for VO, per recording",
+        "Mean precision after Lowe 0.8 and RANSAC",
+        names,
+        selected_values,
+        None,
+        1.0,
+    )
+    rotation_values = {
+        method: [_pose_median(r, method, "vo_rotation_error_deg") for r in recordings]
+        for method in METHOD_NAMES
+    }
+    _write_bar_chart(
+        output_dir / "vo_rotation_error_by_recording.svg",
+        "Two-frame VO rotation error per recording",
+        "Median |R_est − R| (deg), successful poses",
+        names,
+        rotation_values,
+        None,
+        _chart_max(rotation_values),
+    )
+    translation_values = {
+        method: [_pose_median(r, method, "vo_translation_error_m") for r in recordings]
+        for method in METHOD_NAMES
+    }
+    _write_bar_chart(
+        output_dir / "vo_translation_error_by_recording.svg",
+        "Two-frame VO translation error per recording",
+        "Median ||t_est − t|| (m), successful poses",
+        names,
+        translation_values,
+        None,
+        _chart_max(translation_values),
+    )
     _write_scatter(
         output_dir / "precision_vs_real_rotation.svg",
         recordings,
         "Precision versus how far the real camera rotated between frames",
     )
 
-    moving = [r for r in recordings if r.camera_motion == "moving"]
-    still = [r for r in recordings if r.camera_motion == "still"]
-
-    transport_lines = [
-        "| recording | camera | frames | duration (s) | gyro median (deg/s) "
-        "| gyro p95 (deg/s) | accel std (m/s²) | real rot/frame median (deg) "
-        "| Laplacian variance median |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
-    for r in recordings:
-        transport_lines.append(
-            f"| `{r.name}` | {r.camera_motion} | {len(set(f.source_frame for f in r.scores))} "
-            f"| {r.duration_s:.1f} | {r.gyro_median_deg_s:.1f} | {r.gyro_p95_deg_s:.1f} "
-            f"| {r.accel_std_ms2:.2f} "
-            f"| {_fmt(float(np.median(list(r.rotation_deg_per_frame.values()))))} "
-            f"| {float(np.median(list(r.sharpness.values()))):.0f} |"
-        )
-
     table_lines = [
-        "| recording | camera | method | mean precision [95% CI] | selected correct "
+        "| recording | method | mean precision [95% CI] | selected correct "
         "| RANSAC err (px) | VO success | VO rot err (deg) | VO trans err (m) |",
-        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in recording_rows:
         table_lines.append(
-            f"| `{row[0]}` | {row[1]} | {row[2].upper()} "
-            f"| {_fmt(float(row[4]))} [{_fmt(float(row[5]))}, {_fmt(float(row[6]))}] "
-            f"| {_fmt(float(row[7]), 1)} | {_fmt(_optional(row[9]))} "
-            f"| {_fmt(float(row[10]))} | {_fmt(_optional(row[11]))} "
-            f"| {_fmt(_optional(row[12]), 4)} |"
-        )
-
-    contrast_lines = [
-        "| method | metric | moving | still | moving − still [95% CI] |",
-        "| --- | --- | ---: | ---: | ---: |",
-    ]
-    verdicts: list[str] = []
-    for method in METHOD_NAMES:
-        for field, label in (
-            ("precision", "precision"),
-            ("selected_correct", "selected correct / pair"),
-        ):
-            diff = _group_difference(moving, still, method, field, rng, block)
-            if diff is None:
-                continue
-            observed, low, high = diff
-            m_mean = float(np.mean(np.concatenate([_values(r, method, field) for r in moving])))
-            s_mean = float(np.mean(np.concatenate([_values(r, method, field) for r in still])))
-            digits = 3 if field == "precision" else 1
-            contrast_lines.append(
-                f"| {method.upper()} | {label} | {m_mean:.{digits}f} | {s_mean:.{digits}f} "
-                f"| {observed:+.{digits}f} [{low:+.{digits}f}, {high:+.{digits}f}] |"
-            )
-            if field == "precision":
-                if _unreadable(moving + still, method):
-                    verdicts.append(
-                        f"{method.upper()} cannot be read (under one selected match per pair)"
-                    )
-                elif high < 0:
-                    verdicts.append(f"{method.upper()} scores lower on the moving recordings")
-                elif low > 0:
-                    verdicts.append(f"{method.upper()} scores higher on the moving recordings")
-                else:
-                    verdicts.append(f"{method.upper()} shows no separable difference")
-        success_m = _mean(
-            [
-                1.0 if f.vo_rotation_error_deg is not None else 0.0
-                for r in moving
-                for f in r.frames(method)
-            ]
-        )
-        success_s = _mean(
-            [
-                1.0 if f.vo_rotation_error_deg is not None else 0.0
-                for r in still
-                for f in r.frames(method)
-            ]
-        )
-        contrast_lines.append(
-            f"| {method.upper()} | VO success | {success_m:.3f} | {success_s:.3f} "
-            f"| {success_m - success_s:+.3f} |"
+            f"| `{row[0]}` | {row[1].upper()} "
+            f"| {_fmt(float(row[3]))} [{_fmt(float(row[4]))}, {_fmt(float(row[5]))}] "
+            f"| {_fmt(float(row[6]), 1)} | {_fmt(_optional(row[11]))} "
+            f"| {_fmt(float(row[12]))} | {_fmt(_optional(row[16]))} "
+            f"| {_fmt(_optional(row[18]), 4)} |"
         )
 
     bin_lines = [
@@ -876,27 +882,17 @@ def write_recordings_report(
             )
 
     lines = [
-        "# Which real camera transport is harder for the descriptors?",
+        "# Descriptor scores under one shared camera motion",
         "",
         "Every batch warps its source frames with one commanded motion (`xyz` 0.05 0.03 0.1 m,",
         "`rpy` 5 10 20 deg). Ground truth for each pair is the simulator's plane homography,",
-        "never a descriptor. Because the commanded motion is identical, the four batches differ",
-        "only in what the real camera was doing when the source frames were recorded.",
+        "never a descriptor. The commanded motion is the same for every recording.",
         "",
         "Reproduce:",
         "",
         "```bash",
         command,
         "```",
-        "",
-        "## Real camera transport per recording",
-        "",
-        "Gyro comes from the original bag and is aligned on `global_timestamp_ns`. A recording is",
-        f"called `moving` when its gyro 95th percentile exceeds {MOVING_GYRO_P95_DEG_S:g} deg/s.",
-        "The gap in this data is large (4–5 versus 17–37 deg/s), so the label does not depend on",
-        "that exact cutoff.",
-        "",
-        *transport_lines,
         "",
         "## Per-recording scores",
         "",
@@ -907,74 +903,58 @@ def write_recordings_report(
         "",
         *table_lines,
         "",
-        "## Moving versus still camera",
+        "## Inside each recording: does faster real motion hurt?",
         "",
-        f"Moving: {', '.join(f'`{r.name}`' for r in moving) or 'none'}. "
-        f"Still: {', '.join(f'`{r.name}`' for r in still) or 'none'}.",
+        "Frames are binned by the real gyro rotation between that source frame and the next",
+        "(30 Hz). Bins with fewer than 10 frames are omitted. HOG is omitted where selection",
+        "keeps under one match per pair.",
         "",
-        *contrast_lines,
+        *bin_lines,
+        "",
+        "## Two-frame VO accuracy, frame by frame",
+        "",
+        "Both methods must return a pose on the same source frame. The last column is the",
+        "share of those frames where the first method has the smaller rotation error.",
+        "",
+        *paired_lines,
+        "",
+        "## Rank correlation inside each recording (Spearman)",
+        "",
+        "Laplacian variance of the source image measures texture contrast; blur lowers it.",
+        "Real rotation versus Laplacian variance per recording: "
+        + ", ".join(rotation_vs_texture)
+        + ".",
+        "Neighbouring frames are correlated, so treat these as descriptive.",
+        "",
+        *correlation_lines,
+        "",
+        "## Figures and tables",
+        "",
+        f"- `{output_dir / 'precision_by_recording.svg'}`",
+        f"- `{output_dir / 'selected_precision_by_recording.svg'}`",
+        f"- `{output_dir / 'vo_success_by_recording.svg'}`",
+        f"- `{output_dir / 'vo_rotation_error_by_recording.svg'}`",
+        f"- `{output_dir / 'vo_translation_error_by_recording.svg'}`",
+        f"- `{output_dir / 'precision_vs_real_rotation.svg'}`",
+        f"- `{output_dir / 'recordings_summary.csv'}`",
+        f"- `{output_dir / 'by_real_rotation.csv'}`",
+        f"- `{output_dir / 'per_source_frame.csv'}` (one row per source frame, for new plots)",
+        "",
+        "## Limits",
+        "",
+        "- The commanded warp is the same everywhere, so this study cannot rank roll,",
+        "  pitch, yaw, or translation. `python3 -m features.transport` does that with",
+        "  one-axis batches from `python3 -m simulate.sweep`.",
+        "- HOG keeps under one selected match per pair here, so its precision and VO rows are",
+        "  noise from unselected matches. They are listed for completeness only.",
+        "- Grass is a rigid plane. Wind-driven non-rigid motion is not simulated.",
+        "- Real camera motion reaches the pair only through the source frame (blur, content).",
+        "  The warp applied afterwards is identical, so real motion is not itself simulated.",
+        "- The Laplacian variance differs between recordings by scene and exposure, so it is a",
+        "  within-recording texture cue, not a cross-recording blur measure.",
+        "- VO is two-view PnP with the planar source depth, not a trajectory, and has no IMU.",
         "",
     ]
-    if verdicts:
-        lines.extend(["Reading the precision intervals: " + "; ".join(verdicts) + ".", ""])
-    lines.extend(
-        [
-            "## Inside each recording: does faster real motion hurt?",
-            "",
-            "The moving-versus-still gap above compares different takes, so scene and camera",
-            "motion are tangled. Inside one recording the scene is the same lawn, so this is the",
-            "cleaner test. Frames are binned by the real gyro rotation between that source frame",
-            "and the next (30 Hz). Bins with fewer than 10 frames are omitted. HOG is omitted",
-            "where selection keeps under one match per pair.",
-            "",
-            *bin_lines,
-            "",
-            "## Two-frame VO accuracy, frame by frame",
-            "",
-            "Both methods must return a pose on the same source frame. The last column is the",
-            "share of those frames where the first method has the smaller rotation error.",
-            "",
-            *paired_lines,
-            "",
-            "## Rank correlation inside each recording (Spearman)",
-            "",
-            "Laplacian variance of the source image measures texture contrast; blur lowers it.",
-            "Real rotation versus Laplacian variance per recording: "
-            + ", ".join(rotation_vs_texture)
-            + ".",
-            "Neighbouring frames are correlated, so treat these as descriptive.",
-            "",
-            *correlation_lines,
-            "",
-            "## Figures and tables",
-            "",
-            f"- `{output_dir / 'precision_by_recording.svg'}`",
-            f"- `{output_dir / 'vo_success_by_recording.svg'}`",
-            f"- `{output_dir / 'precision_vs_real_rotation.svg'}`",
-            f"- `{output_dir / 'recordings_summary.csv'}`",
-            f"- `{output_dir / 'by_real_rotation.csv'}`",
-            f"- `{output_dir / 'per_source_frame.csv'}` (one row per source frame, for new plots)",
-            "",
-            "## Limits",
-            "",
-            "- Only two recordings per camera class. The interval resamples frames inside a",
-            "  recording, so it does not capture recording-to-recording scene differences.",
-            "  Scene content is confounded with camera motion here: the moving recordings are",
-            "  different takes, not the same lawn filmed two ways.",
-            "- The commanded warp is the same everywhere, so this study cannot rank roll,",
-            "  pitch, yaw, or translation. `python3 -m features.transport` does that with",
-            "  one-axis batches from `python3 -m simulate.sweep`.",
-            "- HOG keeps under one selected match per pair here, so its precision and VO rows are",
-            "  noise from unselected matches. They are listed for completeness only.",
-            "- Grass is a rigid plane. Wind-driven non-rigid motion is not simulated.",
-            "- Real camera motion reaches the pair only through the source frame (blur, content).",
-            "  The warp applied afterwards is identical, so real motion is not itself simulated.",
-            "- The Laplacian variance differs between recordings by scene and exposure, so it is a",
-            "  within-recording texture cue, not a cross-recording blur measure.",
-            "- VO is two-view PnP with the planar source depth, not a trajectory, and has no IMU.",
-            "",
-        ]
-    )
     report = output_dir / "analysis.md"
     report.write_text("\n".join(lines))
     (output_dir / "run.json").write_text(
@@ -984,13 +964,11 @@ def write_recordings_report(
                 "recordings": [
                     {
                         "name": r.name,
-                        "camera_motion": r.camera_motion,
                         "sim_dir": str(r.sim_dir),
                         "extract_dir": str(r.extract_dir),
                     }
                     for r in recordings
                 ],
-                "moving_gyro_p95_deg_s": MOVING_GYRO_P95_DEG_S,
                 "bootstrap": {
                     "block_frames": block,
                     "iterations": BOOTSTRAP_ITERATIONS,

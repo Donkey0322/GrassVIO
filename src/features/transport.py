@@ -63,9 +63,18 @@ class Trial:
     precision: float
     selected_correct: int
     selected_precision: float
+    correct_retention: float
+    repeat_fraction: float
+    margin_correct: float | None
+    margin_wrong: float | None
     ransac_error_px: float | None
+    vo_inliers: int
+    vo_reprojection_px: float | None
+    vo_depth_check_m: float | None
     vo_rotation_error_deg: float | None
+    vo_direction_error_deg: float | None
     vo_translation_error_m: float | None
+    runtime_ms: float
     mean_shift_px: float
 
 
@@ -147,9 +156,18 @@ def load_trials(
                         precision=float(row["precision"]),
                         selected_correct=int(row["selected_correct"]),
                         selected_precision=float(row["selected_precision"]),
+                        correct_retention=float(row["correct_retention"]),
+                        repeat_fraction=float(row["retention"]),
+                        margin_correct=_opt(row["median_margin_correct"]),
+                        margin_wrong=_opt(row["median_margin_wrong"]),
                         ransac_error_px=_opt(row["ransac_error_px"]),
+                        vo_inliers=int(row["vo_inliers"] or 0),
+                        vo_reprojection_px=_opt(row["vo_reprojection_px"]),
+                        vo_depth_check_m=_opt(row["vo_depth_check_m"]),
                         vo_rotation_error_deg=_opt(row["vo_rotation_error_deg"]),
+                        vo_direction_error_deg=_opt(row["vo_direction_error_deg"]),
                         vo_translation_error_m=_opt(row["vo_translation_error_m"]),
+                        runtime_ms=float(row["runtime_ms"]),
                         mean_shift_px=shift,
                     )
                 )
@@ -198,10 +216,20 @@ class Cell:
     precision_low: float
     precision_high: float
     selected_correct: float
+    selected_precision: float
+    correct_retention: float
+    repeat_fraction: float
+    margin_correct: float | None
+    margin_wrong: float | None
     ransac_error_px: float | None
     vo_success: float
+    vo_inliers: float | None
+    vo_reprojection_px: float | None
+    vo_depth_check_m: float | None
     vo_rotation_error_deg: float | None
+    vo_direction_error_deg: float | None
     vo_translation_error_m: float | None
+    runtime_ms: float
 
 
 def _by_recording(trials: list[Trial]) -> list[np.ndarray]:
@@ -209,6 +237,18 @@ def _by_recording(trials: list[Trial]) -> list[np.ndarray]:
     for trial in trials:
         groups.setdefault(trial.recording, []).append(trial.precision)
     return [np.asarray(values, dtype=np.float64) for values in groups.values()]
+
+
+def _present(trials: list[Trial], field: str) -> list[float]:
+    values: list[float] = []
+    for trial in trials:
+        raw = getattr(trial, field)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        value = float(raw)
+        if math.isfinite(value):
+            values.append(value)
+    return values
 
 
 def build_cells(trials: list[Trial], rng: np.random.Generator) -> list[Cell]:
@@ -222,13 +262,7 @@ def build_cells(trials: list[Trial], rng: np.random.Generator) -> list[Cell]:
             if not group:
                 continue
             low, high = interval(block_bootstrap_mean(_by_recording(group), rng, block=1))
-            ransac = [t.ransac_error_px for t in group if t.ransac_error_px is not None]
-            rotation = [
-                t.vo_rotation_error_deg for t in group if t.vo_rotation_error_deg is not None
-            ]
-            translation = [
-                t.vo_translation_error_m for t in group if t.vo_translation_error_m is not None
-            ]
+            successes = [t for t in group if t.vo_rotation_error_deg is not None]
             cells.append(
                 Cell(
                     axis=axis,
@@ -240,10 +274,26 @@ def build_cells(trials: list[Trial], rng: np.random.Generator) -> list[Cell]:
                     precision_low=low,
                     precision_high=high,
                     selected_correct=float(np.mean([t.selected_correct for t in group])),
-                    ransac_error_px=median_or_none(ransac),
-                    vo_success=len(rotation) / len(group),
-                    vo_rotation_error_deg=median_or_none(rotation),
-                    vo_translation_error_m=median_or_none(translation),
+                    selected_precision=float(np.mean([t.selected_precision for t in group])),
+                    correct_retention=float(np.mean([t.correct_retention for t in group])),
+                    repeat_fraction=float(np.mean([t.repeat_fraction for t in group])),
+                    margin_correct=median_or_none(_present(group, "margin_correct")),
+                    margin_wrong=median_or_none(_present(group, "margin_wrong")),
+                    ransac_error_px=median_or_none(_present(group, "ransac_error_px")),
+                    vo_success=len(successes) / len(group),
+                    vo_inliers=median_or_none([float(t.vo_inliers) for t in successes]),
+                    vo_reprojection_px=median_or_none(_present(successes, "vo_reprojection_px")),
+                    vo_depth_check_m=median_or_none(_present(successes, "vo_depth_check_m")),
+                    vo_rotation_error_deg=median_or_none(
+                        _present(successes, "vo_rotation_error_deg")
+                    ),
+                    vo_direction_error_deg=median_or_none(
+                        _present(successes, "vo_direction_error_deg")
+                    ),
+                    vo_translation_error_m=median_or_none(
+                        _present(successes, "vo_translation_error_m")
+                    ),
+                    runtime_ms=float(np.median([t.runtime_ms for t in group])),
                 )
             )
     return cells
@@ -290,10 +340,20 @@ _CELL_HEADER = [
     "precision_ci95_low",
     "precision_ci95_high",
     "mean_selected_correct",
+    "mean_selected_precision",
+    "mean_correct_retention",
+    "mean_keypoint_retention",
+    "median_margin_correct",
+    "median_margin_wrong",
     "median_ransac_error_px",
     "vo_success_rate",
+    "median_vo_inliers",
+    "median_vo_reprojection_px",
+    "median_vo_depth_check_m",
     "median_vo_rotation_error_deg",
+    "median_vo_direction_error_deg",
     "median_vo_translation_error_m",
+    "median_runtime_ms",
 ]
 
 
@@ -305,7 +365,24 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     return "—" if value is None or math.isnan(value) else f"{value:.{digits}f}"
 
 
+def _axis_ceiling(cells: list[Cell], field: str) -> float:
+    """Top of a panel axis, just above the largest finite cell value."""
+    peak = 0.0
+    for cell in cells:
+        raw = getattr(cell, field)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        value = float(raw)
+        if math.isfinite(value):
+            peak = max(peak, value)
+    if peak <= 0:
+        return 1.0
+    return peak * 1.1
+
+
 def _panel_tick(value: float, y_max: float) -> str:
+    if y_max >= 100:
+        return f"{value:.0f}"
     if y_max >= 1:
         return f"{value:.2f}"
     if y_max >= 0.1:
@@ -359,10 +436,20 @@ def _write_cells(path: Path, cells: list[Cell]) -> None:
                     csv_float(c.precision_low),
                     csv_float(c.precision_high),
                     csv_float(c.selected_correct),
+                    csv_float(c.selected_precision),
+                    csv_float(c.correct_retention),
+                    csv_float(c.repeat_fraction),
+                    csv_float(c.margin_correct),
+                    csv_float(c.margin_wrong),
                     csv_float(c.ransac_error_px),
                     csv_float(c.vo_success),
+                    csv_float(c.vo_inliers),
+                    csv_float(c.vo_reprojection_px),
+                    csv_float(c.vo_depth_check_m),
                     csv_float(c.vo_rotation_error_deg),
+                    csv_float(c.vo_direction_error_deg),
                     csv_float(c.vo_translation_error_m),
+                    csv_float(c.runtime_ms),
                 ]
             )
 
@@ -381,9 +468,18 @@ def _write_trials(path: Path, trials: list[Trial]) -> None:
                 "precision",
                 "selected_correct",
                 "selected_precision",
+                "correct_retention",
+                "keypoint_retention",
+                "margin_correct",
+                "margin_wrong",
                 "ransac_error_px",
+                "vo_inliers",
+                "vo_reprojection_px",
+                "vo_depth_check_m",
                 "vo_rotation_error_deg",
+                "vo_direction_error_deg",
                 "vo_translation_error_m",
+                "runtime_ms",
             ]
         )
         for t in trials:
@@ -398,9 +494,18 @@ def _write_trials(path: Path, trials: list[Trial]) -> None:
                     f"{t.precision:.6f}",
                     t.selected_correct,
                     f"{t.selected_precision:.6f}",
+                    f"{t.correct_retention:.6f}",
+                    f"{t.repeat_fraction:.6f}",
+                    csv_float(t.margin_correct),
+                    csv_float(t.margin_wrong),
                     csv_float(t.ransac_error_px),
+                    t.vo_inliers,
+                    csv_float(t.vo_reprojection_px),
+                    csv_float(t.vo_depth_check_m),
                     csv_float(t.vo_rotation_error_deg),
+                    csv_float(t.vo_direction_error_deg),
                     csv_float(t.vo_translation_error_m),
+                    f"{t.runtime_ms:.3f}",
                 ]
             )
 
@@ -522,6 +627,30 @@ def write_transport_report(
         1.0,
     )
     _write_panels(
+        output_dir / "selected_precision_by_axis.svg",
+        "Precision of matches kept for VO, by motion axis and size",
+        cells,
+        "selected_precision",
+        "mean precision after Lowe 0.8 and RANSAC",
+        1.0,
+    )
+    _write_panels(
+        output_dir / "correct_retention_by_axis.svg",
+        "Share of correct matches that survive selection",
+        cells,
+        "correct_retention",
+        "selected correct / all correct matches",
+        1.0,
+    )
+    _write_panels(
+        output_dir / "keypoint_retention_by_axis.svg",
+        "Keypoints found again in the warped frame",
+        cells,
+        "repeat_fraction",
+        "repeated detections / visible keypoints",
+        1.0,
+    )
+    _write_panels(
         output_dir / "vo_success_by_axis.svg",
         "Two-frame VO success by motion axis and size",
         cells,
@@ -544,6 +673,38 @@ def write_transport_report(
         "vo_translation_error_m",
         "median ||t_est − t|| (m)",
         0.03,
+    )
+    _write_panels(
+        output_dir / "vo_direction_error_by_axis.svg",
+        "Two-frame VO translation-direction error by motion axis and size",
+        cells,
+        "vo_direction_error_deg",
+        "median direction error (deg), successful poses",
+        _axis_ceiling(cells, "vo_direction_error_deg"),
+    )
+    _write_panels(
+        output_dir / "vo_inliers_by_axis.svg",
+        "Inliers supporting the two-frame pose",
+        cells,
+        "vo_inliers",
+        "median inlier count, successful poses",
+        _axis_ceiling(cells, "vo_inliers"),
+    )
+    _write_panels(
+        output_dir / "vo_reprojection_by_axis.svg",
+        "Reprojection error of the two-frame pose",
+        cells,
+        "vo_reprojection_px",
+        "median reprojection (px), successful poses",
+        _axis_ceiling(cells, "vo_reprojection_px"),
+    )
+    _write_panels(
+        output_dir / "vo_depth_check_by_axis.svg",
+        "Second-view depth check of the two-frame pose",
+        cells,
+        "vo_depth_check_m",
+        "median depth residual (m), successful poses",
+        _axis_ceiling(cells, "vo_depth_check_m"),
     )
 
     recordings = sorted({t.recording for t in trials})
@@ -615,6 +776,17 @@ def write_transport_report(
     vo_table = _top_axis_table(cells, top_levels, "vo_success", 2)
     vo_rotation_table = _top_axis_table(cells, top_levels, "vo_rotation_error_deg", 3)
     vo_translation_table = _top_axis_table(cells, top_levels, "vo_translation_error_m", 4)
+    selected_precision_table = _top_axis_table(cells, top_levels, "selected_precision", 3)
+    selected_correct_table = _top_axis_table(cells, top_levels, "selected_correct", 1)
+    correct_retention_table = _top_axis_table(cells, top_levels, "correct_retention", 3)
+    repeat_table = _top_axis_table(cells, top_levels, "repeat_fraction", 3)
+    margin_correct_table = _top_axis_table(cells, top_levels, "margin_correct", 3)
+    margin_wrong_table = _top_axis_table(cells, top_levels, "margin_wrong", 3)
+    inlier_table = _top_axis_table(cells, top_levels, "vo_inliers", 1)
+    reprojection_table = _top_axis_table(cells, top_levels, "vo_reprojection_px", 3)
+    direction_table = _top_axis_table(cells, top_levels, "vo_direction_error_deg", 3)
+    depth_table = _top_axis_table(cells, top_levels, "vo_depth_check_m", 4)
+    runtime_table = _top_axis_table(cells, top_levels, "runtime_ms", 1)
 
     # Best descriptor per axis and how consistently across recordings.
     winner_lines = [
@@ -721,6 +893,67 @@ def write_transport_report(
         "",
         *vo_translation_table,
         "",
+        "## Largest size: matches actually sent onward",
+        "",
+        "Precision above counts every match. VO only sees matches that pass Lowe 0.8 and",
+        "RANSAC. Selected precision is that kept set. Correct retention is how many of the",
+        "geometrically correct matches survive that cut. Keypoint retention is whether the",
+        "same point was detected again, before matching.",
+        "",
+        "Selected precision:",
+        "",
+        *selected_precision_table,
+        "",
+        "Selected correct matches per frame:",
+        "",
+        *selected_correct_table,
+        "",
+        "Correct-match retention:",
+        "",
+        *correct_retention_table,
+        "",
+        "Keypoint retention:",
+        "",
+        *repeat_table,
+        "",
+        "Margin is second-best distance minus best distance. A larger correct margin than",
+        "wrong margin means the right match stands out. ORB's unit is Hamming bits; SIFT,",
+        "HOG, and BFM use their own distances, so compare the two columns of one method.",
+        "",
+        "Margin of correct matches:",
+        "",
+        *margin_correct_table,
+        "",
+        "Margin of wrong matches:",
+        "",
+        *margin_wrong_table,
+        "",
+        "## Largest size: how well a successful pose is supported",
+        "",
+        "These medians use frames that returned a pose. Inliers are the count behind the",
+        "success flag. Reprojection is pixels. Direction error is the angle between estimated",
+        "and true translation. Depth check compares the pose against the second view's depth.",
+        "",
+        "Inliers:",
+        "",
+        *inlier_table,
+        "",
+        "Reprojection error (px):",
+        "",
+        *reprojection_table,
+        "",
+        "Translation direction error (deg):",
+        "",
+        *direction_table,
+        "",
+        "Depth check (m):",
+        "",
+        *depth_table,
+        "",
+        "Median runtime per frame (ms):",
+        "",
+        *runtime_table,
+        "",
         "## Best method per axis and size",
         "",
         "Methods within 0.02 precision of the best are listed together: that is a tie, not a",
@@ -736,9 +969,16 @@ def write_transport_report(
         "## Figures and tables",
         "",
         f"- `{output_dir / 'precision_by_axis.svg'}`",
+        f"- `{output_dir / 'selected_precision_by_axis.svg'}`",
+        f"- `{output_dir / 'correct_retention_by_axis.svg'}`",
+        f"- `{output_dir / 'keypoint_retention_by_axis.svg'}`",
         f"- `{output_dir / 'vo_success_by_axis.svg'}`",
         f"- `{output_dir / 'vo_rotation_error_by_axis.svg'}`",
         f"- `{output_dir / 'vo_translation_error_by_axis.svg'}`",
+        f"- `{output_dir / 'vo_direction_error_by_axis.svg'}`",
+        f"- `{output_dir / 'vo_inliers_by_axis.svg'}`",
+        f"- `{output_dir / 'vo_reprojection_by_axis.svg'}`",
+        f"- `{output_dir / 'vo_depth_check_by_axis.svg'}`",
         f"- `{output_dir / 'axis_summary.csv'}`",
         f"- `{output_dir / 'trials.csv'}` (one row per frame, method, and motion)",
         "",

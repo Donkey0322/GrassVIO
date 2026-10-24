@@ -41,13 +41,11 @@ class ProgressTests(unittest.TestCase):
 
 class ChartLabelTests(unittest.TestCase):
     def test_recording_captions_use_the_unique_suffix(self) -> None:
-        captions = _group_captions(
-            ["20260926_102608b (still)", "20261007_080033 (moving)"],
-        )
-        self.assertEqual(captions, [("102608b", "still"), ("080033", "moving")])
+        captions = _group_captions(["20260926_102608b", "20261007_080033"])
+        self.assertEqual(captions, ["102608b", "080033"])
 
     def test_bar_labels_sit_a_group_apart(self) -> None:
-        groups = [f"20260926_{index:06d}b (still)" for index in range(15)]
+        groups = [f"20260926_{index:06d}b" for index in range(15)]
         values = {method: [0.5] * len(groups) for method in METHOD_NAMES}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "bars.svg"
