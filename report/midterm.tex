@@ -62,6 +62,87 @@
 \usepackage{cuted}
 \usepackage{capt-of}
 \usepackage{graphicx}
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18}
+\definecolor{orbblue}{HTML}{2563EB}
+\definecolor{siftred}{HTML}{DC2626}
+\definecolor{hoggreen}{HTML}{16A34A}
+\definecolor{bfmpurple}{HTML}{9333EA}
+\pgfplotscreateplotcyclelist{methods}{%
+  {orbblue, mark=*},
+  {siftred, mark=square*},
+  {hoggreen, mark=triangle*},
+  {bfmpurple, mark=diamond*},
+}
+\pgfplotsset{
+  methodaxis/.style={
+    width=0.42\textwidth,
+    height=3.15cm,
+    scale only axis,
+    axis lines=left,
+    tick pos=left,
+    ymajorgrids=true,
+    grid style={black!12},
+    tick style={black!55},
+    axis line style={black!75},
+    tick label style={font=\footnotesize},
+    label style={font=\footnotesize},
+    title style={font=\footnotesize\bfseries, yshift=-1pt},
+    ymin=0,
+    xtick=data,
+    enlarge x limits=0.16,
+    cycle list name=methods,
+    every axis plot/.append style={line width=1.05pt, mark size=1.7pt},
+    unbounded coords=jump,
+    legend columns=4,
+    legend cell align=left,
+    legend style={font=\footnotesize, draw=none, column sep=1.1em, inner sep=2pt},
+  },
+  anglex/.style={
+    xticklabel style={/pgf/number format/fixed, /pgf/number format/precision=0},
+  },
+  meterx/.style={
+    xticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2},
+  },
+}
+\newcommand{\methodlines}[2]{%
+  \addplot table[col sep=comma,x=level,y=orb] {data/#1_#2.csv};
+  \addplot table[col sep=comma,x=level,y=sift] {data/#1_#2.csv};
+  \addplot table[col sep=comma,x=level,y=hog] {data/#1_#2.csv};
+  \addplot table[col sep=comma,x=level,y=bfm] {data/#1_#2.csv};
+}
+\newcommand{\methodlinesfirst}[2]{%
+  \addplot table[col sep=comma,x=level,y=orb] {data/#1_#2.csv};\addlegendentry{ORB}%
+  \addplot table[col sep=comma,x=level,y=sift] {data/#1_#2.csv};\addlegendentry{SIFT}%
+  \addplot table[col sep=comma,x=level,y=hog] {data/#1_#2.csv};\addlegendentry{HOG}%
+  \addplot table[col sep=comma,x=level,y=bfm] {data/#1_#2.csv};\addlegendentry{BFM}%
+}
+% Six panels, two columns: rotations down the left, translations down the right.
+% The numbers live in report/data/<prefix>_<axis>.csv.
+\newcommand{\axispanels}[4]{%
+\begin{tikzpicture}
+\begin{groupplot}[
+  group style={group size=2 by 3, horizontal sep=1.55cm, vertical sep=1.45cm},
+  methodaxis, ymax=#3,
+]
+\nextgroupplot[xlabel={Roll (deg)}, anglex, ylabel={#2}, legend to name={#4}]
+\methodlinesfirst{#1}{roll}
+\nextgroupplot[xlabel={$x$ (m)}, meterx, ylabel={#2}]
+\methodlines{#1}{x}
+\nextgroupplot[xlabel={Pitch (deg)}, anglex, ylabel={#2}]
+\methodlines{#1}{pitch}
+\nextgroupplot[xlabel={$y$ (m)}, meterx, ylabel={#2}]
+\methodlines{#1}{y}
+\nextgroupplot[xlabel={Yaw (deg)}, anglex, ylabel={#2}]
+\methodlines{#1}{yaw}
+\nextgroupplot[xlabel={$z$ (m)}, meterx, ylabel={#2}]
+\methodlines{#1}{z}
+\end{groupplot}
+\end{tikzpicture}%
+\par\vspace{0.15em}%
+\ref{#4}%
+}
 
 \usepackage{booktabs}
 \usepackage{tabularx}
@@ -653,14 +734,14 @@ separately rather than hidden in the error statistic.
 
 \subsection{Single-Axis Results}
 
-\begin{figure}[H]
+\begin{figure*}[!t]
 \centering
-\includegraphics[width=\columnwidth]{fig/precision_by_axis.png}
+\axispanels{precision}{Match fraction}{1.05}{preclegend}
 \caption{Correct-match fraction for one-axis camera motions. Each point pools 450
 frame trials. BFM remains competitive for in-plane yaw but degrades sharply under
 large $z$ translation; HOG shows the opposite stress case at yaw $20^\circ$.}
 \label{fig:axis_precision}
-\end{figure}
+\end{figure*}
 
 Fig.~\ref{fig:axis_precision} shows two separate patterns. Planar $x/y$ translation
 was generally the easiest condition. The weak axis differed by method: ORB was
@@ -687,18 +768,23 @@ BFM  & 0.577 & 0.565 & 0.881 & \textbf{0.989} & 0.960 & 0.306 \\
 \end{tabular}}
 \end{table}
 
-\begin{figure}[H]
+\begin{figure*}[!t]
 \centering
-\includegraphics[width=\columnwidth]{fig/vo_success_by_axis.png}\\[4pt]
-\includegraphics[width=\columnwidth]{fig/vo_rotation_error_by_axis.png}
-\caption{Two-frame pose check on the same single-axis motions. Top: fraction of
-trials that returned a pose. ORB and SIFT succeed at every axis and size. HOG
-returns a pose on 1 of 450 trials at yaw $20^\circ$, and BFM succeeds on 80\% of
-trials at $z=0.2$~m. Bottom: median rotation error on the trials that returned a
-pose. The HOG marker at yaw $20^\circ$ is that single trial, at $1.38^\circ$, not
-a median over a working condition.}
-\label{fig:axis_vo}
-\end{figure}
+\axispanels{vo_success}{Pose success}{1.08}{successlegend}
+\caption{Fraction of one-axis trials that returned a pose. ORB and SIFT succeed
+at every axis and size. HOG returns a pose on 1 of 450 trials at yaw $20^\circ$,
+and BFM succeeds on 80\% of trials at $z=0.2$~m.}
+\label{fig:vo_success}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\axispanels{vo_rotation}{Error (deg)}{1.55}{rotlegend}
+\caption{Median rotation error on the one-axis trials that returned a pose. The
+HOG marker at yaw $20^\circ$ is that single trial, at $1.38^\circ$, not a median
+over a working condition.}
+\label{fig:vo_rotation}
+\end{figure*}
 
 The bold entries in Table~\ref{tab:axis_precision} are raw precision. The pose
 solver receives a different set: the matches that pass Lowe's ratio test and
@@ -724,7 +810,7 @@ BFM  & 78.3 & 79.0 & 190.1 & 367.3 & 309.3 & 16.0 \\
 \end{tabular}}
 \end{table}
 
-As shown in Fig.~\ref{fig:axis_vo}, ORB returned a pose on every trial even when
+As shown in Fig.~\ref{fig:vo_success} and Fig.~\ref{fig:vo_rotation}, ORB returned a pose on every trial even when
 its roll precision fell to 0.671. Its median rotation error at roll $20^\circ$
 was $0.397^\circ$, compared with $0.012^\circ$ for SIFT. HOG at yaw $20^\circ$
 failed the other way. Raw precision was still 0.606, but the kept set held 0.02
@@ -757,8 +843,51 @@ matches remain to form a usable correspondence set.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=\textwidth]{fig/precision_by_recording.png}
-\caption{Correct-match fraction for one shared simulated motion, one group of bars
+\begin{tikzpicture}
+\begin{axis}[
+  ybar=0pt,
+  bar width=7pt,
+  width=0.96\textwidth,
+  height=5.6cm,
+  scale only axis,
+  axis lines=left,
+  tick pos=left,
+  ymajorgrids=true,
+  grid style={black!12},
+  tick style={black!55},
+  axis line style={black!75},
+  ymin=0, ymax=1,
+  ytick={0,0.2,0.4,0.6,0.8,1},
+  ylabel={Match fraction},
+  xlabel={Recording},
+  symbolic x coords={102608b,102631c,102706d,102737a,153136,153610,153825,155411,155419,155430,155507,155555,155614,075947,080033},
+  xtick=data,
+  x tick label style={rotate=55, anchor=east, font=\scriptsize, inner sep=1pt},
+  tick label style={font=\footnotesize},
+  label style={font=\footnotesize},
+  xlabel style={at={(ticklabel* cs:0.5)}, anchor=north, yshift=-15mm},
+  enlarge x limits=0.025,
+  cycle list name=methods,
+  legend columns=4,
+  legend cell align=left,
+  legend style={font=\footnotesize, at={(0.5,1.06)}, anchor=south, draw=none, column sep=1.2em},
+  error bars/y dir=both,
+  error bars/y explicit,
+  error bars/error mark=none,
+  error bars/error bar style={black, line width=0.45pt},
+  clip=false,
+]
+\addplot+[fill=orbblue, draw=orbblue, area legend] table[col sep=comma, x=recording, y=orb, y error plus=orb_plus, y error minus=orb_minus] {data/precision_by_recording.csv};
+\addlegendentry{ORB}
+\addplot+[fill=siftred, draw=siftred, area legend] table[col sep=comma, x=recording, y=sift, y error plus=sift_plus, y error minus=sift_minus] {data/precision_by_recording.csv};
+\addlegendentry{SIFT}
+\addplot+[fill=hoggreen, draw=hoggreen, area legend] table[col sep=comma, x=recording, y=hog, y error plus=hog_plus, y error minus=hog_minus] {data/precision_by_recording.csv};
+\addlegendentry{HOG}
+\addplot+[fill=bfmpurple, draw=bfmpurple, area legend] table[col sep=comma, x=recording, y=bfm, y error plus=bfm_plus, y error minus=bfm_minus] {data/precision_by_recording.csv};
+\addlegendentry{BFM}
+\end{axis}
+\end{tikzpicture}
+\caption{\sloppy Correct-match fraction for one shared simulated motion, one group of bars
 per recording. The fraction is counted before the ratio test and the planar-motion
 check, on that recording alone. The interval resamples the 30 frames inside that
 recording. HOG keeps fewer than one selected correct match per pair, so its bar
