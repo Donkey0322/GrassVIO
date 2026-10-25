@@ -1,0 +1,59 @@
+\begin{tikzpicture}[
+    % Global node styling
+    every node/.style={align=center, font=\sffamily},
+    % Box style for the descriptor matching step
+    matchbox/.style={
+        draw=gray!25, 
+        fill=gray!2!white, 
+        rounded corners=6pt, 
+        inner sep=12pt, 
+        minimum width=10cm
+    },
+    % Styling for flow arrows
+    flowarrow/.style={-{Stealth[scale=1.2]}, draw=gray!60, thick}
+]
+
+    % --- Row 1: SIFT Feature Detection ---
+    \node (I0) at (-2.5, 0) {
+        \textbf{Image $I_0$}\\[3pt] 
+        \textcolor{gray}{\small Detect features \& descriptors}
+    };
+    \node (I1) at (2.5, 0) {
+        \textbf{Image $I_1$}\\[3pt] 
+        \textcolor{gray}{\small Detect features \& descriptors}
+    };
+
+    % Central anchor point between the two image nodes to ground the vertical chain
+    \coordinate (CenterAnchor) at (0, -0.2);
+    
+    % --- Row 2: Descriptor Matching (Enclosed Box) ---
+    \node (Step1) [below=0.8cm of CenterAnchor] {
+        \textbf{Descriptor matching + Lowe's ratio test}\\[6pt]
+        \normalfont$p_{i,0} \longleftrightarrow p_{i,1}$
+    };
+
+    % --- Row 3: Depth Sampling and Backprojection ---
+    \node (Step2) [below=0.8cm of Step1] {
+        \textbf{Depth sampling and backprojection}\\[6pt]
+        \normalfont$P_{i,0} = Z_{i,0} K^{-1} \tilde{p}_{i,0}$
+    };
+
+    % --- Row 4: PnP + RANSAC ---
+    \node (Step3) [below=0.8cm of Step2] {
+        \textbf{PnP + RANSAC}\\[6pt]
+        \normalfont$P_{i,1} = R_{10} P_{i,0} + t_{10}$
+    };
+
+    % --- Row 5: Physical Camera Motion ---
+    \node (Step4) [below=0.8cm of Step3] {
+        \textbf{Physical camera motion}\\[6pt]
+        \normalfont$\Delta C_0 = -R_{10}^T t_{10}, \quad R_{01} = R_{10}^T$
+    };
+
+    % --- Connecting Arrows ---
+    \draw [flowarrow] (CenterAnchor) -- (Step1.north);
+    \draw [flowarrow] (Step1.south) -- (Step2.north);
+    \draw [flowarrow] (Step2.south) -- (Step3.north);
+    \draw [flowarrow] (Step3.south) -- (Step4.north);
+
+\end{tikzpicture}

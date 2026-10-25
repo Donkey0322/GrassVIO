@@ -1,0 +1,57 @@
+\begin{tikzpicture}[
+    node distance = 1.5cm,
+    stepnum/.style = {text=blue!80!black, font=\sffamily\bfseries\Large, minimum width=0.8cm, align=center},
+    block/.style = {draw=gray!20, fill=gray!3, rounded corners=6pt, inner sep=12pt, text width=9.5cm, align=center, font=\sffamily},
+    plain/.style = {text width=9.5cm, align=center, font=\sffamily},
+    arrow/.style = {-{Stealth[scale=1.2]}, draw=gray!60, thick}
+]
+
+    % --- LEVEL 1 ---
+    \node[stepnum] (num1) {1};
+    \node[plain, right=-1.0cm of num1] (b1) {
+        Camera poses and world grass plane \\[0.4em]
+        $(C_0, R_{wc,0}), \quad (C_1, R_{wc,1}), \quad (n_w, d_w)$
+    };
+
+    % --- LEVEL 2 ---
+    \node[stepnum, below=1.6cm of num1] (num2) {2};
+    
+    % Left Column component
+    \node[right=0.1cm of num2, align=center, font=\sffamily] (b2l) {
+        \texttt{plane\_in\_camera()} \\[0.4em]
+        $n_0 = R_{wc,0}^T n_w$ \\[0.4em]
+        $d_0 = d_w + n_w^T C_0$
+    };
+    
+    % Right Column component
+    \node[right=1.0cm of b2l, align=center, font=\sffamily] (b2r) {
+        Relative camera pose \\[0.4em]
+        $R_{10} = R_{wc,1}^T R_{wc,0}$ \\[0.4em]
+        $t_{10} = R_{wc,1}^T (C_0 - C_1)$
+    };
+
+    % --- LEVEL 3 ---
+    \node[stepnum, below=2.0cm of num2] (num3) {3};
+    \node[plain, right=-0.8cm of num3] (b3) {
+        \texttt{plane\_homography()} \\[0.6em]
+        $H_{10} = K_1 \left( R_{10} - \frac{t_{10} n_0^T}{d_0} \right) K_0^{-1}$
+    };
+
+    % --- LEVEL 4 ---
+    \node[stepnum, below=1.6cm of num3] (num4) {4};
+    \node[plain, right=-0.7cm of num4] (b4) {
+        \texttt{cv2.warpPerspective()} \\[0.6em]
+        $\tilde{p}_1 \sim H_{10}\tilde{p}_0$
+    };
+
+    % --- CONNECTOR ARROWS ---
+    % Arrow 1 -> 2
+    \draw[arrow] (b1.south) -- ($(b2l.north)!0.5!(b2r.north)$);
+    
+    % Arrow 2 -> 3
+    \draw[arrow] ($(b2l.south)!0.5!(b2r.south)$) -- (b3.north);
+    
+    % Arrow 3 -> 4
+    \draw[arrow] (b3.south) -- (b4.north);
+
+\end{tikzpicture}

@@ -214,6 +214,8 @@
 }
 \usepackage{hyperref}
 \hypersetup{hidelinks}
+\usepackage{amssymb}
+\usetikzlibrary{positioning, arrows.meta, calc, backgrounds}
 
 % Clean, compact list style with zero extra margins or spacing
 \newlist{tablelist}{enumerate}{1}
@@ -700,21 +702,69 @@ The reliability model above cannot be tested until its inputs are measurable. On
 
 \section{Overall VO \& VIO Pipeline and Validation}
 
-The ultimate goal of any VO and VIO system is to generate odometry, which is also the case here. Reaching odometry from a camera input takes a sequence of steps. Feature detection and matching are one of those steps, and they are the focus of the study below. Odometry is also the check on those descriptors: each of them should produce a reasonable camera motion.
+The ultimate goal of any VO and VIO system is to generate odometry, which is also the case here. 
 
-Every method is validated with a two-frame test. Given a start frame and a finish frame, the visual front end estimates the camera translation and rotation between them.
+\subsection{VO/VIO Pipeline}
 
-Two checks are used. The first is VO on simulated frames. The second is VIO on physical recordings.
+Reaching odometry from a camera input takes a sequence of steps,
+as illustrated in Fig.~\ref{fig:feature2motion}.
 
-\subsection{VO with Simulated Frames}
+\begin{figure}[htbp]
+    \centering
+    \resizebox{\linewidth}{!}{% Scale to 80% of text width, maintain aspect ratio
+        \input{tikz/feature2motion}
+        }
+    \caption{Feature matching and camera motion estimation pipeline.}
+    \label{fig:feature2motion}
+\end{figure}
 
-The finish frame is synthesized from the start frame by a chosen camera motion. Because that motion is specified, it is the ground truth for the translation and rotation the front end returns.
+As seen in Fig.~\ref{fig:feature2motion}, feature detection and matching are the first steps, and they are the focus of the study below. 
+Odometry is the ultimate check on those descriptors: each of them should produce a reasonable camera motion.
 
-The warp is three-dimensional, but it does not reproduce photographic effects that depend on real depth variation. This check uses no IMU measurement, so it is VO rather than VIO.
 
-\subsection{VIO with Physical Recordings}
+\subsection{Validation}
+\label{sec:validation}
 
-Physical grass recordings are used when the photographic depth of the scene has to be kept. The camera motion is estimated from the IMU and compared with the motion estimated from the image features.
+Every method is validated with a two-frame test. Given a start frame pair and a finish frame pair, the visual front end estimates the camera translation and rotation between them.
+
+Two checks are used. The first is VO on simulated frames (Subsect. \ref{sec:vos}). 
+The second is VIO on physical recordings (subsect. \ref{sec:vio}).
+
+\subsubsection{VO with Simulated Frames}
+\label{sec:vos}
+
+The finish pair of frames (RGB $I_\mathrm{1}$ and depth $D_\mathrm{1}$) are synthesized from the start pair of frames (RGB $I_\mathrm{0}$ and depth $D_\mathrm{0}$) with a specified camera motion. 
+The pipeline to synthesize finish RGB frame from start RGB frame
+is illustrated in Fig.~\ref{fig:image_synthesis}.
+An example of frame synthesis is shown in 
+Fig.~\ref{fig:camera_motion}.
+
+\begin{figure}[htbp]
+    \centering
+    \resizebox{\linewidth}{!}{% Scale to 80% of text width, maintain aspect ratio
+        \input{tikz/image_synthesis}
+        }
+    \caption{Pipeline to synthesize finish RGB frame $I_\mathrm{1}$ from start frame $I_\mathrm{0}$ based on initial camera pose and specified odometry (specifically rotation $\mathbf{R}_\mathrm{10}$ and translation $\mathbf{t}_\mathrm{10}$)}
+    \label{fig:image_synthesis}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig/camera_motion.png}
+\caption{One real lawn frame and five simulated second views warped from it. Black regions fall outside the original picture. Each view has its own ground-truth rotation $R$ and translation $t$.}
+\label{fig:camera_motion}
+\end{figure*}
+
+Because that motion is specified, it is the ground truth for the translation and rotation that the front end aims to retrieve.
+
+The warping is three-dimensional, but it does not reproduce photographic effects that depend on real depth variation. This check uses no IMU measurement, so it is VO rather than VIO.
+
+\subsubsection{VIO with Physical Recordings}
+\label{sec:vio}
+
+Physical grass recordings are used when the photographic depth of the scene has to be accounted. 
+In this case, the camera motion is estimated from the IMU,
+and later compared with the motion retrieved from the image feature matching.
 
 \raggedbottom
 \section{Feature and Two-Frame VO Study}
@@ -733,12 +783,6 @@ A match is judged against the pixel the known motion predicts on the flat lawn. 
 
 The pose is judged against the rotation $R$ and the translation $t$ that produced the second view. Rotation error is the angle between the estimated rotation and $R$. Translation error is the distance between the estimated translation and $t$. How that estimate is made is described in the two-frame pose check below.
 
-\begin{figure*}[!t]
-\centering
-\includegraphics[width=0.86\textwidth]{fig/camera_motion.png}
-\caption{One real lawn frame and five simulated second views warped from it. Black regions fall outside the original picture. Each view has its own ground-truth rotation $R$ and translation $t$.}
-\label{fig:camera_motion}
-\end{figure*}
 
 \subsection{Detectors, Descriptors, and Fixed Parameters}
 
