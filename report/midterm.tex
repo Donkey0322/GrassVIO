@@ -751,7 +751,7 @@ Fig.~\ref{fig:camera_motion}.
 \begin{figure*}[!t]
 \centering
 \includegraphics[width=0.86\textwidth]{fig/camera_motion.png}
-\caption{One real lawn frame and five simulated second views warped from it. Black regions fall outside the original picture. Each view has its own ground-truth rotation $R$ and translation $t$.}
+\caption{One real lawn frame and five simulated second views warped from it. Under each color view is the planar depth of the same pixels. The scale is light at 1.0~m, warm where the lawn is nearer, and blue where it is farther. Black regions in the color view fall outside the original picture. Each view has its own ground-truth rotation $R$ and translation $t$. Yaw keeps a uniform depth of 1.0~m, and the 0.2~m height change shifts it to 1.2~m. Roll, pitch, and the combined motion make the depth vary across the frame.}
 \label{fig:camera_motion}
 \end{figure*}
 
@@ -891,9 +891,7 @@ BFM  & 78.3 & 79.0 & 190.1 & 367.3 & 309.3 & 16.0 \\
 \end{center}
 \vspace{2.2mm}
 
-Fig.~\ref{fig:axis_precision} shows two separate patterns. Planar $x/y$ translation
-was generally the easiest condition. The weak axis differed by method: ORB was
-weakest under roll, SIFT under pitch, HOG under yaw, and BFM under $z$ translation.
+Fig.~\ref{fig:axis_precision} shows two separate patterns. At the largest motion, $x$ translation has the highest raw precision for every method. $y$ is also high for SIFT, HOG, and BFM, but ORB's $y$ fraction is below its yaw. The weak case is not one shared axis: HOG falls at yaw $20^\circ$, and BFM falls at $z=0.2$~m. ORB and SIFT are lowest on roll and pitch, and for each method those two fractions are within $0.01$.
 These patterns are not simply consequences of pixel displacement: yaw at $20^\circ$
 moved the image by about 85 pixels, similar to $x/y=0.2$~m at 77 pixels, yet the
 descriptor ranking was different.
