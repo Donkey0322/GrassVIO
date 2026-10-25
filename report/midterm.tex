@@ -719,19 +719,19 @@ Physical grass recordings are used when the photographic depth of the scene has 
 \raggedbottom
 \section{Feature and Two-Frame VO Study}
 
-The preceding proposal asks whether a lawn point is a safe landmark. Answering that requires knowing, first, whether a descriptor can still name the same point after the camera moves. This section measures that prior question for the four baselines named above: ORB, SIFT, HOG, and BFM. A match that fails here is an appearance failure. A match that succeeds here is only a candidate for the later reliability score, because the grass in this experiment is not allowed to bend.
+The preceding proposal asks whether a lawn point is a safe landmark. Answering that first requires knowing whether a descriptor can still name the same point after the camera moves. This section answers that prior question for the four baselines named above: ORB, SIFT, HOG, and BFM. A match that fails here is an appearance failure. A match that succeeds here is only a candidate for the later reliability score, because the grass in this experiment is not allowed to bend.
 
-The introduction divides image motion into camera motion, grass motion, and noise. In this experiment the grass stays still. A known camera motion warps each real color frame into a second view, treating the lawn as a flat rigid plane, and a match is correct at the position that warp predicts.
+The introduction divides image motion into camera motion, grass motion, and noise. In this experiment the grass stays still. A known camera motion warps each real color frame into a second view, treating the lawn as a flat rigid plane, and a match is correct if it falls at the position that warp predicts.
 
-Two comparisons follow. The one-axis trials move the camera along a single direction and ask which direction breaks which descriptor. Each of those results pools all 15 recordings. The combined trials give every recording one common motion, a translation together with a rotation, and keep the recordings separate, so the remaining difference is the grass in the frame. Methods are compared by how often a pose is returned and by the rotation error of the returned poses. The fraction of matches within 3 pixels of the predicted position is reported alongside, and can rank the methods differently.
+Two comparisons follow. The one-axis trials move the camera along a single direction and ask which direction breaks which descriptor. Each of those results is pooled over all 15 recordings. The combined trials give every recording one common motion, a translation together with a rotation, and keep the recordings separate, so the remaining difference is the grass in the frame. Methods are compared by how often a pose is returned and by the rotation error of the returned poses. The fraction of matches within 3 pixels of the predicted position is reported alongside, and that ranking can differ from the pose ranking.
 
 \subsection{Controlled Evaluation}
 
-Fifteen Intel RealSense D455f recordings provide the images, 30 evenly spaced color frames from each. The second view of each pair is simulated: a chosen rotation $R$ and translation $t$ warp the real frame across the flat lawn. Figure~\ref{fig:camera_motion} shows one real frame under the motions used below. The camera looks straight down. Roll and pitch tilt it about its two horizontal axes, yaw spins the image in its plane, $x$ and $y$ slide it across the lawn, and $z$ changes its height. The axis study uses one of these at a time, at $5/10/20^\circ$ or $0.05/0.1/0.2$~m, with $15\times30=450$ trials in each cell. The combined study uses one motion on every recording: translation $(0.05,0.03,0.10)$~m and rotation $(5,10,20)^\circ$ in roll, pitch, and yaw.
+Fifteen Intel RealSense D455f recordings provide the images, with 30 evenly spaced color frames from each. The second view of each pair is simulated: a chosen rotation $R$ and translation $t$ warp the real frame across the flat lawn. Figure~\ref{fig:camera_motion} shows one real frame under the motions used below. The camera looks straight down. Roll and pitch tilt it about its two horizontal axes, yaw spins the image in its plane, $x$ and $y$ slide it across the lawn, and $z$ changes its height. The axis study uses one of these at a time, at $5/10/20^\circ$ or $0.05/0.1/0.2$~m, with $15\times30=450$ trials in each cell. The combined study uses one motion on every recording: translation $(0.05,0.03,0.10)$~m and rotation $(5,10,20)^\circ$ in roll, pitch, and yaw.
 
-A match is judged against the pixel the known motion predicts on the flat lawn. It is correct within 3 pixels of that position. Precision is that fraction among mutual nearest neighbors, before the ratio test and the planar-motion check. A selected match is kept by both checks, and a selected correct match is also inside the 3-pixel radius.
+A match is judged against the pixel the known motion predicts on the flat lawn. It is correct if it lies within 3 pixels of that position. Precision is that fraction among mutual nearest neighbors, before the ratio test and the planar-motion check. A selected match is one kept by both checks, and a selected correct match is also inside the 3-pixel radius.
 
-The pose is judged against the rotation $R$ and the translation $t$ that produced the second view. Rotation error is the angle between the estimated rotation and $R$. Translation error is the distance between the estimated translation and $t$. How that estimate is made is the two-frame pose check below.
+The pose is judged against the rotation $R$ and the translation $t$ that produced the second view. Rotation error is the angle between the estimated rotation and $R$. Translation error is the distance between the estimated translation and $t$. How that estimate is made is described in the two-frame pose check below.
 
 \begin{figure*}[!t]
 \centering
@@ -747,7 +747,7 @@ into a vector that can be compared across the two views. ORB and SIFT each suppl
 stages. HOG and BFM supply only the descriptor, so they share one detector. This split
 matters on grass: a later difference can come from which corners were found, not only
 from how those corners were described. Table~\ref{tab:descriptors} lists the operating
-point. None of these values was searched on the reported recordings.
+point. None of these values was tuned on the reported recordings.
 
 ORB uses the OpenCV default, \texttt{ORB\_create()}. Its detector is oriented FAST,
 ranked by the Harris corner score, with at most 500 points, a FAST threshold of 20,
@@ -776,7 +776,7 @@ HOG--BFM difference is a descriptor difference rather than a change of corners. 
 descriptor is the vector of Bessel--Fourier moment magnitudes through order
 5~\cite{xiao2010bfm}. Magnitude is unchanged by an ideal in-plane rotation of the
 patch; the phase, which would say how far the patch turned, is discarded before
-matching. Order is the truncation: a lower order ignores fine structure inside the
+matching. Order here is the truncation: a lower order ignores fine structure inside the
 patch, and a higher order keeps it. Only order 5 is reported here. A flat, all-zero
 magnitude is discarded. BFM vectors are compared by Euclidean distance.
 
@@ -855,7 +855,7 @@ These patterns are not simply consequences of pixel displacement: yaw at $20^\ci
 moved the image by about 85 pixels, similar to $x/y=0.2$~m at 77 pixels, yet the
 descriptor ranking was different.
 
-Fig.~\ref{fig:axis_precision} is raw precision, counted before the ratio test and
+Fig.~\ref{fig:axis_precision} reports raw precision, counted before the ratio test and
 RANSAC. The pose solver receives a different set: the matches that pass Lowe's
 ratio test and homography RANSAC. Table~\ref{tab:axis_selected} counts how many of
 those selected matches were still within 3 pixels of the ground truth. Raw
@@ -877,7 +877,7 @@ matches per frame. Its orientation histogram did not survive large in-plane
 rotation under the shared matching rule. At yaw $20^\circ$, BFM reached precision
 0.881, pose success 1.00, and median rotation error $0.038^\circ$. The change in
 camera height from $z$ translation was its dominant failure. Only order 5 was
-tested, so other orders remain future work.
+tested, so other orders are not compared here.
 
 \vspace{1.6mm}
 \begin{center}
@@ -963,7 +963,7 @@ selected correct match per pair.}
 
 \subsection{One Simulated Motion across Recordings}
 
-Every recording received that same simulated camera motion, so the warp cannot
+Every recording received the same simulated camera motion, so the warp cannot
 explain a difference between clips. Figure~\ref{fig:recording_precision} shows the
 correct-match fraction on each of the 15 recordings. SIFT stays between 0.808 and
 0.862 and returns a pose on every frame, with median rotation error from
@@ -988,9 +988,9 @@ ORB is the method whose error moves with the recording.
 
 \subsection{Findings and Limitations}
 
-For the proposal, this appearance study fixes the operating region of $d_i^{app}$ rather than choosing a single winner. SIFT is the stable pose-estimation baseline. HOG is competitive under out-of-plane roll and pitch but fails at large in-plane yaw, so a yaw match from HOG is a weak appearance cue. BFM is useful near in-plane rotation but fails under scale change, so a large change in camera height is where its magnitude descriptor stops being evidence. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
+This appearance study fixes the operating region of $d_i^{app}$ for the proposal rather than choosing a single winner. SIFT is the stable pose-estimation baseline. HOG is competitive under out-of-plane roll and pitch but fails at large in-plane yaw, so a yaw match from HOG is a weak appearance cue. BFM is useful near in-plane rotation but fails under scale change, so a large change in camera height is where its magnitude descriptor stops being evidence. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
 
-These limits are the boundary with the next section. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The following section is that remaining plan.
+These limits mark the boundary with the next section. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The next section is that remaining plan.
 
 \section{Evaluation and Beyond}
 
