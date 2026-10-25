@@ -78,7 +78,7 @@
 \pgfplotsset{
   methodaxis/.style={
     width=0.42\textwidth,
-    height=3.15cm,
+    height=2.15cm,
     scale only axis,
     axis lines=left,
     tick pos=left,
@@ -98,6 +98,27 @@
     legend columns=4,
     legend cell align=left,
     legend style={font=\footnotesize, draw=none, column sep=1.1em, inner sep=2pt},
+  },
+  panel hsep/.initial=1.4cm,
+  panel vsep/.initial=0.95cm,
+  methodcol/.style={
+    methodaxis,
+    width=0.34\columnwidth,
+    height=1.65cm,
+    panel hsep=0.48cm,
+    panel vsep=0.72cm,
+    legend columns=2,
+    tick label style={font=\scriptsize},
+    label style={font=\scriptsize},
+    every axis plot/.append style={line width=0.9pt, mark size=1.15pt},
+    legend style={font=\scriptsize, draw=none, column sep=0.55em, inner sep=1pt},
+  },
+  methodone/.style={
+    methodcol,
+    width=0.35\columnwidth,
+    height=1.35cm,
+    panel hsep=0.30cm,
+    panel vsep=0.46cm,
   },
   anglex/.style={
     xticklabel style={/pgf/number format/fixed, /pgf/number format/precision=0},
@@ -120,28 +141,61 @@
 }
 % Six panels, two columns: rotations down the left, translations down the right.
 % The numbers live in report/data/<prefix>_<axis>.csv.
-\newcommand{\axispanels}[4]{%
+\newcommand{\axispanels}[5][methodaxis]{%
 \begin{tikzpicture}
 \begin{groupplot}[
-  group style={group size=2 by 3, horizontal sep=1.55cm, vertical sep=1.45cm},
-  methodaxis, ymax=#3,
+  #1, ymax=#4,
+  group style={
+    group size=2 by 3,
+    horizontal sep=\pgfkeysvalueof{/pgfplots/panel hsep},
+    vertical sep=\pgfkeysvalueof{/pgfplots/panel vsep},
+  },
+]
+\nextgroupplot[xlabel={Roll (deg)}, anglex, ylabel={#3}, legend to name={#5}]
+\methodlinesfirst{#2}{roll}
+\nextgroupplot[xlabel={$x$ (m)}, meterx, ylabel={#3}]
+\methodlines{#2}{x}
+\nextgroupplot[xlabel={Pitch (deg)}, anglex, ylabel={#3}]
+\methodlines{#2}{pitch}
+\nextgroupplot[xlabel={$y$ (m)}, meterx, ylabel={#3}]
+\methodlines{#2}{y}
+\nextgroupplot[xlabel={Yaw (deg)}, anglex, ylabel={#3}]
+\methodlines{#2}{yaw}
+\nextgroupplot[xlabel={$z$ (m)}, meterx, ylabel={#3}]
+\methodlines{#2}{z}
+\end{groupplot}
+\end{tikzpicture}%
+\par\vspace{0.45em}%
+\makebox[\linewidth][c]{\ref{#5}}%
+}
+% Same six panels for one column: only the left-hand panels carry the y label,
+% so the right-hand axes do not run into the left-hand ones.
+\newcommand{\axispanelsone}[4]{%
+\begin{tikzpicture}
+\begin{groupplot}[
+  methodone, ymax=#3,
+  group style={
+    group size=2 by 3,
+    horizontal sep=\pgfkeysvalueof{/pgfplots/panel hsep},
+    vertical sep=\pgfkeysvalueof{/pgfplots/panel vsep},
+  },
 ]
 \nextgroupplot[xlabel={Roll (deg)}, anglex, ylabel={#2}, legend to name={#4}]
 \methodlinesfirst{#1}{roll}
-\nextgroupplot[xlabel={$x$ (m)}, meterx, ylabel={#2}]
+\nextgroupplot[xlabel={$x$ (m)}, meterx]
 \methodlines{#1}{x}
 \nextgroupplot[xlabel={Pitch (deg)}, anglex, ylabel={#2}]
 \methodlines{#1}{pitch}
-\nextgroupplot[xlabel={$y$ (m)}, meterx, ylabel={#2}]
+\nextgroupplot[xlabel={$y$ (m)}, meterx]
 \methodlines{#1}{y}
 \nextgroupplot[xlabel={Yaw (deg)}, anglex, ylabel={#2}]
 \methodlines{#1}{yaw}
-\nextgroupplot[xlabel={$z$ (m)}, meterx, ylabel={#2}]
+\nextgroupplot[xlabel={$z$ (m)}, meterx]
 \methodlines{#1}{z}
 \end{groupplot}
 \end{tikzpicture}%
-\par\vspace{0.15em}%
-\ref{#4}%
+\par\vspace{0.45em}%
+\makebox[\linewidth][c]{\ref{#4}}%
 }
 
 \usepackage{booktabs}
@@ -151,6 +205,13 @@
 
 % Added by J Xu
 \usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{threeparttable}
+\newcommand{\tablerowline}{%
+  \arrayrulecolor{black!25}%
+  \specialrule{0.3pt}{0.85ex}{0.85ex}%
+  \arrayrulecolor{black}%
+}
 \usepackage{hyperref}
 \hypersetup{hidelinks}
 
@@ -533,7 +594,16 @@ of Computer Science}
 
 
 % make the title area
+\setlength{\stripsep}{8pt plus 2pt minus 2pt}
 \maketitle
+\setcounter{dbltopnumber}{2}
+\setlength{\floatsep}{11pt plus 3pt minus 3pt}
+\setlength{\textfloatsep}{13pt plus 3pt minus 4pt}
+\setlength{\intextsep}{12pt plus 2pt minus 3pt}
+\setlength{\dblfloatsep}{12pt plus 3pt minus 3pt}
+\setlength{\dbltextfloatsep}{15pt plus 3pt minus 4pt}
+\setlength{\abovecaptionskip}{8pt}
+\setlength{\belowcaptionskip}{4pt}
 
 % As a general rule, do not put math, special symbols or citations
 % in the abstract or keywords.
@@ -626,7 +696,25 @@ GrassVIO therefore seeks to distinguish motion \emph{structure}, not merely moti
 
 No existing agricultural or lawn dataset combines wind, depth, and IMU. The sequences collected for this project are meant to supply that combination.
 
-The reliability model above cannot be tested until its inputs are measurable. One of those inputs is appearance consistency, $d_i^{app}$. The next section reports the measurement of that input by itself. The motion residual, the neighborhood terms, and the fused score $R_i$ are left to the evaluation plan that follows.
+The reliability model above cannot be tested until its inputs are measurable. One of those inputs is appearance consistency, $d_i^{app}$. The feature study reports the measurement of that input by itself. The motion residual, the neighborhood terms, and the fused score $R_i$ are left to the evaluation plan that follows.
+
+\section{Overall VO \& VIO Pipeline and Validation}
+
+The ultimate goal of any VO and VIO system is to generate odometry, which is also the case here. Reaching odometry from a camera input takes a sequence of steps. Feature detection and matching are one of those steps, and they are the focus of the study below. Odometry is also the check on those descriptors: each of them should produce a reasonable camera motion.
+
+Every method is validated with a two-frame test. Given a start frame and a finish frame, the visual front end estimates the camera translation and rotation between them.
+
+Two checks are used. The first is VO on simulated frames. The second is VIO on physical recordings.
+
+\subsection{VO with Simulated Frames}
+
+The finish frame is synthesized from the start frame by a chosen camera motion. Because that motion is specified, it is the ground truth for the translation and rotation the front end returns.
+
+The warp is three-dimensional, but it does not reproduce photographic effects that depend on real depth variation. This check uses no IMU measurement, so it is VO rather than VIO.
+
+\subsection{VIO with Physical Recordings}
+
+Physical grass recordings are used when the photographic depth of the scene has to be kept. The camera motion is estimated from the IMU and compared with the motion estimated from the image features.
 
 \raggedbottom
 \section{Feature and Two-Frame VO Study}
@@ -641,11 +729,13 @@ Two comparisons follow. The one-axis trials move the camera along a single direc
 
 Fifteen Intel RealSense D455f recordings provide the images, 30 evenly spaced color frames from each. The second view of each pair is simulated: a chosen rotation $R$ and translation $t$ warp the real frame across the flat lawn. Figure~\ref{fig:camera_motion} shows one real frame under the motions used below. The camera looks straight down. Roll and pitch tilt it about its two horizontal axes, yaw spins the image in its plane, $x$ and $y$ slide it across the lawn, and $z$ changes its height. The axis study uses one of these at a time, at $5/10/20^\circ$ or $0.05/0.1/0.2$~m, with $15\times30=450$ trials in each cell. The combined study uses one motion on every recording: translation $(0.05,0.03,0.10)$~m and rotation $(5,10,20)^\circ$ in roll, pitch, and yaw.
 
-$R$ and $t$ are the pose ground truth. Rotation error is the angle between the estimated rotation and $R$, and translation error is the distance between the estimated translation and $t$. Matches use the homography of the same motion and the ground plane. A correspondence is correct within 3 pixels of the predicted position. Precision is that fraction among mutual nearest neighbors, before the ratio test and the planar-motion check. A selected match is kept by both checks, and a selected correct match is also inside the 3-pixel radius.
+A match is judged against the pixel the known motion predicts on the flat lawn. It is correct within 3 pixels of that position. Precision is that fraction among mutual nearest neighbors, before the ratio test and the planar-motion check. A selected match is kept by both checks, and a selected correct match is also inside the 3-pixel radius.
+
+The pose is judged against the rotation $R$ and the translation $t$ that produced the second view. Rotation error is the angle between the estimated rotation and $R$. Translation error is the distance between the estimated translation and $t$. How that estimate is made is the two-frame pose check below.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=\textwidth]{fig/camera_motion.png}
+\includegraphics[width=0.86\textwidth]{fig/camera_motion.png}
 \caption{One real lawn frame and five simulated second views warped from it. Black regions fall outside the original picture. Each view has its own ground-truth rotation $R$ and translation $t$.}
 \label{fig:camera_motion}
 \end{figure*}
@@ -658,32 +748,6 @@ stages. HOG and BFM supply only the descriptor, so they share one detector. This
 matters on grass: a later difference can come from which corners were found, not only
 from how those corners were described. Table~\ref{tab:descriptors} lists the operating
 point. None of these values was searched on the reported recordings.
-
-\begin{table*}[!t]
-\centering
-\caption{Detector, Descriptor, and the Parameters Held Fixed}
-\label{tab:descriptors}
-\footnotesize
-\begin{tabularx}{\textwidth}{lllX}
-\toprule
-Method & Detector & Descriptor & Fixed parameters \\
-\midrule
-ORB & Oriented FAST, Harris ranking & Steered binary pattern &
-500 points, 8 levels, scale 1.2,\newline patch $31\times31$, FAST threshold 20 \\
-SIFT & Difference of Gaussians & 128-D gradient histogram &
-No point cap, 3 layers/octave, $\sigma=1.6$,\newline contrast 0.04, edge threshold 10 \\
-HOG & Shi--Tomasi & Oriented-gradient histogram &
-500 corners, spacing 10 px, quality 0.01,\newline window $32\times32$, cell $8\times8$, 9 bins \\
-BFM & Shi--Tomasi, shared with HOG & Bessel--Fourier magnitudes &
-Same corners and window; order 5; phase discarded \\
-\bottomrule
-\end{tabularx}
-\vspace{1mm}
-
-\raggedright\scriptsize Shared after description: mutual nearest neighbor;
-Lowe ratio 0.8; homography RANSAC at 3 px. ORB uses Hamming distance; SIFT, HOG,
-and BFM use Euclidean distance.
-\end{table*}
 
 ORB uses the OpenCV default, \texttt{ORB\_create()}. Its detector is oriented FAST,
 ranked by the Harris corner score, with at most 500 points, a FAST threshold of 20,
@@ -724,77 +788,50 @@ pairs agree with one planar motion. The 3-pixel correctness test against the sim
 is separate: it grades a match, and it is not one of the detector or descriptor
 parameters.
 
-For the two-frame pose check, ratio-test matches with valid source depth were lifted
-from pixels to 3-D. A perspective-$n$-point solver then estimated the camera motion
-that places those points onto their matches in the second view. It discards a match
-that misses by more than 2 pixels, and it refits the pose on the matches that remain.
-A trial succeeded when that pose was returned with at least six agreeing matches.
-Pose errors below are medians over successful trials only; a failed pose is reported
-separately rather than hidden in the error statistic.
+The two-frame pose check uses the matches that pass the ratio test and that have valid
+depth in the first view. Those points are lifted to 3-D and given to a
+perspective-$n$-point solver, which returns one rotation and one translation. A match
+that misses the second view by more than 2 pixels is dropped, and the pose is refit on
+the matches that remain. A trial succeeds only when a pose is returned and at least six
+matches agree. The pose errors below are medians over those successful trials. A trial
+with no pose is counted as a failure.
+
+\clearpage
+\begin{strip}
+\centering
+\captionof{table}{Detector, Descriptor, and the Parameters Held Fixed}
+\label{tab:descriptors}
+{\footnotesize
+\begin{tabularx}{\textwidth}{lllX}
+\toprule
+Method & Detector & Descriptor & Fixed parameters \\
+\midrule
+ORB & Oriented FAST, Harris ranking & Steered binary pattern &
+500 points, 8 levels, scale 1.2,\newline patch $31\times31$, FAST threshold 20 \\
+\tablerowline
+SIFT & Difference of Gaussians & 128-D gradient histogram &
+No point cap, 3 layers/octave, $\sigma=1.6$,\newline contrast 0.04, edge threshold 10 \\
+\tablerowline
+HOG & Shi--Tomasi & Oriented-gradient histogram &
+500 corners, spacing 10 px, quality 0.01,\newline window $32\times32$, cell $8\times8$, 9 bins \\
+\tablerowline
+BFM & Shi--Tomasi, shared with HOG & Bessel--Fourier magnitudes &
+Same corners and window; order 5; phase discarded \\
+\bottomrule
+\end{tabularx}}
+\vspace{1mm}
+
+{\raggedright\scriptsize Shared after description: mutual nearest neighbor;
+Lowe ratio 0.8; homography RANSAC at 3 px. ORB uses Hamming distance; SIFT, HOG,
+and BFM use Euclidean distance.\par}
+
+\end{strip}
 
 \subsection{Single-Axis Results}
 
-\begin{figure*}[!t]
-\centering
-\axispanels{precision}{Match fraction}{1.05}{preclegend}
-\caption{Correct-match fraction for one-axis camera motions. Each point pools 450
-frame trials. BFM remains competitive for in-plane yaw but degrades sharply under
-large $z$ translation; HOG shows the opposite stress case at yaw $20^\circ$.}
-\label{fig:axis_precision}
-\end{figure*}
-
-Fig.~\ref{fig:axis_precision} shows two separate patterns. Planar $x/y$ translation
-was generally the easiest condition. The weak axis differed by method: ORB was
-weakest under roll, SIFT under pitch, HOG under yaw, and BFM under $z$ translation. Table~\ref{tab:axis_precision} gives the largest tested motion
-on each axis. These patterns are not simply consequences of pixel displacement: yaw
-at $20^\circ$ moved the image by about 85 pixels, similar to $x/y=0.2$~m at 77
-pixels, yet the descriptor ranking was different.
-
-\begin{table}[!ht]
-\centering
-\caption{Correct-Match Fraction at the Largest Tested Motion, before the Ratio Test and RANSAC}
-\label{tab:axis_precision}
-\resizebox{\columnwidth}{!}{\footnotesize
-\begin{tabular}{lrrrrrr}
-\toprule
-Method & Roll $20^\circ$ & Pitch $20^\circ$ & Yaw $20^\circ$ &
-$x$ 0.2 m & $y$ 0.2 m & $z$ 0.2 m \\
-\midrule
-ORB  & 0.671 & 0.673 & 0.870 & 0.950 & 0.844 & 0.778 \\
-SIFT & 0.765 & 0.755 & \textbf{0.909} & 0.985 & \textbf{0.968} & 0.866 \\
-HOG  & \textbf{0.831} & \textbf{0.873} & 0.606 & 0.979 & 0.960 & \textbf{0.887} \\
-BFM  & 0.577 & 0.565 & 0.881 & \textbf{0.989} & 0.960 & 0.306 \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\begin{figure*}[!t]
-\centering
-\axispanels{vo_success}{Pose success}{1.08}{successlegend}
-\caption{Fraction of one-axis trials that returned a pose. ORB and SIFT succeed
-at every axis and size. HOG returns a pose on 1 of 450 trials at yaw $20^\circ$,
-and BFM succeeds on 80\% of trials at $z=0.2$~m.}
-\label{fig:vo_success}
-\end{figure*}
-
-\begin{figure*}[!t]
-\centering
-\axispanels{vo_rotation}{Error (deg)}{1.55}{rotlegend}
-\caption{Median rotation error on the one-axis trials that returned a pose. The
-HOG marker at yaw $20^\circ$ is that single trial, at $1.38^\circ$, not a median
-over a working condition.}
-\label{fig:vo_rotation}
-\end{figure*}
-
-The bold entries in Table~\ref{tab:axis_precision} are raw precision. The pose
-solver receives a different set: the matches that pass Lowe's ratio test and
-homography RANSAC. Table~\ref{tab:axis_selected} counts how many of those selected
-matches were still within 3 pixels of the ground truth. Raw precision and pose
-availability do not move together.
-
-\begin{table}[!ht]
-\centering
-\caption{Selected Correct Matches per Frame at the Largest Tested Motion}
+\vspace{2.4mm}
+\begin{center}
+\captionof{table}{Selected Correct Matches per Frame at the Largest Tested Motion}
 \label{tab:axis_selected}
 \resizebox{\columnwidth}{!}{\footnotesize
 \begin{tabular}{lrrrrrr}
@@ -808,7 +845,21 @@ HOG  & 151.5 & 163.4 & 0.02 & 375.3 & 319.2 & 218.6 \\
 BFM  & 78.3 & 79.0 & 190.1 & 367.3 & 309.3 & 16.0 \\
 \bottomrule
 \end{tabular}}
-\end{table}
+\end{center}
+\vspace{2.2mm}
+
+Fig.~\ref{fig:axis_precision} shows two separate patterns. Planar $x/y$ translation
+was generally the easiest condition. The weak axis differed by method: ORB was
+weakest under roll, SIFT under pitch, HOG under yaw, and BFM under $z$ translation.
+These patterns are not simply consequences of pixel displacement: yaw at $20^\circ$
+moved the image by about 85 pixels, similar to $x/y=0.2$~m at 77 pixels, yet the
+descriptor ranking was different.
+
+Fig.~\ref{fig:axis_precision} is raw precision, counted before the ratio test and
+RANSAC. The pose solver receives a different set: the matches that pass Lowe's
+ratio test and homography RANSAC. Table~\ref{tab:axis_selected} counts how many of
+those selected matches were still within 3 pixels of the ground truth. Raw
+precision and pose availability do not move together.
 
 As shown in Fig.~\ref{fig:vo_success} and Fig.~\ref{fig:vo_rotation}, ORB returned a pose on every trial even when
 its roll precision fell to 0.671. Its median rotation error at roll $20^\circ$
@@ -828,18 +879,34 @@ rotation under the shared matching rule. At yaw $20^\circ$, BFM reached precisio
 camera height from $z$ translation was its dominant failure. Only order 5 was
 tested, so other orders remain future work.
 
-\subsection{One Simulated Motion across Recordings}
+\vspace{1.6mm}
+\begin{center}
+\axispanelsone{precision}{Match fraction}{1.05}{preclegend}
+\captionof{figure}{Correct-match fraction for one-axis camera motions. Each point pools 450
+frame trials. BFM remains competitive for in-plane yaw but degrades sharply under
+large $z$ translation; HOG shows the opposite stress case at yaw $20^\circ$.}
+\label{fig:axis_precision}
+\end{center}
 
-Every recording received that same simulated camera motion, so the warp cannot
-explain a difference between clips. Figure~\ref{fig:recording_precision} shows the
-correct-match fraction on each of the 15 recordings. SIFT stays between 0.808 and
-0.862 and returns a pose on every frame, with median rotation error from
-$0.007^\circ$ to $0.013^\circ$. ORB also returns a pose on every frame, but its
-precision runs from 0.606 to 0.892 and its median rotation error from $0.152^\circ$
-to $1.076^\circ$. BFM precision runs from 0.529 to 0.670, and it too returns a pose
-on every frame, with rotation error from $0.098^\circ$ to $0.199^\circ$. HOG keeps
-fewer than one selected correct match per pair on every recording, so too few
-matches remain to form a usable correspondence set.
+\begin{figure*}[!t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\axispanels[methodcol]{vo_success}{Pose success}{1.08}{successlegend}
+\caption{Fraction of one-axis trials that returned a pose. ORB and SIFT succeed
+at every axis and size. HOG returns a pose on 1 of 450 trials at yaw $20^\circ$,
+and BFM succeeds on 80\% of trials at $z=0.2$~m.}
+\label{fig:vo_success}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\axispanels[methodcol]{vo_rotation}{Error (deg)}{1.55}{rotlegend}
+\caption{Median rotation error on the one-axis trials that returned a pose. The
+HOG marker at yaw $20^\circ$ is that single trial, at $1.38^\circ$, not a median
+over a working condition.}
+\label{fig:vo_rotation}
+\end{minipage}
+\end{figure*}
 
 \begin{figure*}[!t]
 \centering
@@ -847,8 +914,8 @@ matches remain to form a usable correspondence set.
 \begin{axis}[
   ybar=0pt,
   bar width=7pt,
-  width=0.96\textwidth,
-  height=5.6cm,
+  width=0.90\textwidth,
+  height=4.4cm,
   scale only axis,
   axis lines=left,
   tick pos=left,
@@ -865,7 +932,7 @@ matches remain to form a usable correspondence set.
   x tick label style={rotate=55, anchor=east, font=\scriptsize, inner sep=1pt},
   tick label style={font=\footnotesize},
   label style={font=\footnotesize},
-  xlabel style={at={(ticklabel* cs:0.5)}, anchor=north, yshift=-15mm},
+  xlabel style={at={(ticklabel* cs:0.5)}, anchor=north, yshift=-10mm},
   enlarge x limits=0.025,
   cycle list name=methods,
   legend columns=4,
@@ -887,19 +954,31 @@ matches remain to form a usable correspondence set.
 \addlegendentry{BFM}
 \end{axis}
 \end{tikzpicture}
-\caption{\sloppy Correct-match fraction for one shared simulated motion, one group of bars
-per recording. The fraction is counted before the ratio test and the planar-motion
-check, on that recording alone. The interval resamples the 30 frames inside that
-recording. HOG keeps fewer than one selected correct match per pair, so its bar
-does not represent a usable correspondence set.}
+\caption{Correct-match fraction for one shared simulated motion, one group of bars
+per recording. Counted before the ratio test and the planar-motion check.\\
+The interval resamples the 30 frames in that recording. HOG keeps fewer than one
+selected correct match per pair.}
 \label{fig:recording_precision}
 \end{figure*}
+
+\subsection{One Simulated Motion across Recordings}
+
+Every recording received that same simulated camera motion, so the warp cannot
+explain a difference between clips. Figure~\ref{fig:recording_precision} shows the
+correct-match fraction on each of the 15 recordings. SIFT stays between 0.808 and
+0.862 and returns a pose on every frame, with median rotation error from
+$0.007^\circ$ to $0.013^\circ$. ORB also returns a pose on every frame, but its
+precision runs from 0.606 to 0.892 and its median rotation error from $0.152^\circ$
+to $1.076^\circ$. BFM precision runs from 0.529 to 0.670, and it too returns a pose
+on every frame, with rotation error from $0.098^\circ$ to $0.199^\circ$. HOG keeps
+fewer than one selected correct match per pair on every recording, so too few
+matches remain to form a usable correspondence set.
 
 The interval on each bar resamples those 30 frames (2000 resamples, seed 566). It is
 frame-to-frame variability inside one clip, not the uncertainty of filming a different
 lawn. Each bar is the raw correct-match fraction for this shared motion on that
 recording, before the ratio test and the planar-motion check.
-Table~\ref{tab:axis_precision} pools the largest one-axis motion across all fifteen
+Fig.~\ref{fig:axis_precision} pools each one-axis motion across all fifteen
 recordings, so the two displays answer different questions. Under the shared motion
 the raw-precision order changes with the recording: ORB is above SIFT on four of the
 fifteen, and on recording 153825 the two fractions are 0.892 and 0.850. The pose
@@ -911,7 +990,6 @@ ORB is the method whose error moves with the recording.
 
 For the proposal, this appearance study fixes the operating region of $d_i^{app}$ rather than choosing a single winner. SIFT is the stable pose-estimation baseline. HOG is competitive under out-of-plane roll and pitch but fails at large in-plane yaw, so a yaw match from HOG is a weak appearance cue. BFM is useful near in-plane rotation but fails under scale change, so a large change in camera height is where its magnitude descriptor stops being evidence. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
 
-\balance
 These limits are the boundary with the next section. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The following section is that remaining plan.
 
 \section{Evaluation and Beyond}
@@ -922,34 +1000,34 @@ We will compare (1) residual magnitude only, (2) residual plus spatial consisten
 
 \subsection{Timeline}
 
-A tentative schedule is listed in Table~\ref{tab:schedule}.
+An updated schedule is listed in Table~\ref{tab:schedule}.
 
-\clearpage
 \nobalance
 \begin{table*}[!t]
 \centering
-\caption{Schedule (\textcolor{blue}{Blue: Done}).}
+\begin{threeparttable}
+\caption{Schedule\tnote{1}}
 \label{tab:schedule}
 \scriptsize
 \setlength{\aboverulesep}{0.3ex}
 \setlength{\belowrulesep}{0.3ex}
 \renewcommand{\arraystretch}{0.9}
-\begin{tabular}{p{0.12\textwidth}p{0.82\textwidth}}
+\begin{tabular}{p{0.14\textwidth}p{0.80\textwidth}}
 \toprule
 Weeks & Activities and milestones \\
 \midrule
 1--2 ($\sim$10/10) & \textcolor{blue}{Freeze research question and metrics;} \\
-                   & \textcolor{blue}{Extract D455f calibration/synchronization;} \\
-                   & \textcolor{blue}{Compare ORB, SIFT, HOG, and BFM on one-axis and combined motion;} \\
-                   & baseline tracking tests on the VIO back end remain later. \\
+        & \textcolor{blue}{Extract D455f calibration/synchronization;} \\
+        & \textcolor{blue}{Collect controlled rigid/grass, illumination, and camera-motion sequences;} \\
+        & \textcolor{blue}{Evaluate ORB, SIFT, HOG, and BFM with grass recordings at the pixel level.} \\
 \midrule
-3 ($\sim$10/17)   & Collect controlled rigid/grass, wind-off/wind-on, illumination, and camera-motion sequences; \\
-                   & Define controlled landmark-reliability ground truth (static structure, still grass, moving grass, and rigid moving objects); \\
-                   & Characterize D455f depth validity and uncertainty for tracked features. \\
+3 ($\sim$10/17) & \textcolor{blue}{Develop an image simulator to generate new scenes from RGB images with input camera movement ($\mathbf{R}$ and $\mathbf{t}$);} \\
+        & \textcolor{blue}{Update the simulator to generate a transformed depth image from an input depth image;} \\
+        & \textcolor{blue}{Generate RGB and depth scenes for detector and descriptor validation.} \\
 \midrule
-4 ($\sim$10/24)   & Implement IMU/stereo-predicted motion residuals and residual-only baseline; \\
-                   & reproduce a local spatial-consistency baseline; \\
-                   & retain native SIFT/ORB/HOG/BFM as appearance ablations. \\
+4 ($\sim$10/24) & \textcolor{blue}{Evaluate ORB, SIFT, HOG, and BFM with simulated data on VO (camera $\mathbf{R}$ and $\mathbf{t}$);} \\
+        & \textcolor{blue}{Extract and estimate IMU motion (acceleration, velocity, displacement) from camera recordings;} \\
+        & \textcolor{blue}{Create a scene panorama from grass recordings and images.} \\
 \midrule
 5 ($\sim$10/31)   & Implement neighborhood deformation, temporal evolution, track persistence, and the initial reliability model; \\
                    & test sensitivity to imperfect ego-motion compensation. \\
@@ -970,6 +1048,12 @@ Weeks & Activities and milestones \\
 10 ($\sim$12/5)   & Final analysis, figures, report, presentation, website, and live/offline demonstration. \\
 \bottomrule
 \end{tabular}
+\begin{tablenotes}[flushleft]
+  \scriptsize
+  \item[1] Updated.
+  \item[*] \textcolor{blue}{Blue means accomplished.}
+\end{tablenotes}
+\end{threeparttable}
 \end{table*}
 
 % An example of a floating figure using the graphicx package.
