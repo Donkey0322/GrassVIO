@@ -969,13 +969,14 @@ with a rotation error of $1.38^\circ$.}
   ymin=0, ymax=1,
   ytick={0,0.2,0.4,0.6,0.8,1},
   ylabel={Match fraction},
-  xlabel={Recording},
-  symbolic x coords={102608b,102631c,102706d,102737a,153136,153610,153825,155411,155419,155430,155507,155555,155614,075947,080033},
+  xlabel={Recording, ordered by median gyro rate (deg/s)},
+  symbolic x coords={102608b,153610,153136,155555,155507,102631c,102737a,155614,155411,153825,155430,102706d,075947,080033,155419},
   xtick=data,
-  x tick label style={rotate=55, anchor=east, font=\scriptsize, inner sep=1pt},
+  xticklabels={{102608b}\\{0.70},{153610}\\{0.87},{153136}\\{1.03},{155555}\\{1.33},{155507}\\{1.37},{102631c}\\{1.42},{102737a}\\{1.46},{155614}\\{1.51},{155411}\\{1.53},{153825}\\{1.63},{155430}\\{1.74},{102706d}\\{1.80},{075947}\\{3.82},{080033}\\{7.74},{155419}\\{11.75}},
+  x tick label style={rotate=55, anchor=east, align=center, font=\scriptsize, inner sep=1pt},
   tick label style={font=\footnotesize},
   label style={font=\footnotesize},
-  xlabel style={at={(ticklabel* cs:0.5)}, anchor=north, yshift=-10mm},
+  xlabel style={at={(ticklabel* cs:0.5)}, anchor=north, yshift=-16mm},
   enlarge x limits=0.025,
   cycle list name=methods,
   legend columns=4,
@@ -998,7 +999,9 @@ with a rotation error of $1.38^\circ$.}
 \end{axis}
 \end{tikzpicture}
 \caption{Correct-match fraction for one shared simulated motion, one group of bars
-per recording. Counted before the ratio test and the planar-motion check.\\
+per recording. Counted before the ratio test and the planar-motion check.
+Recordings run from the slowest median gyro rate to the fastest; the number under
+each name is that rate in degrees per second.\\
 Intervals are obtained by resampling the 30 frames in each recording. HOG retains
 fewer than one selected correct match per pair on average.}
 \label{fig:recording_precision}
@@ -1007,11 +1010,16 @@ fewer than one selected correct match per pair on average.}
 \subsection{One Simulated Motion across Recordings}
 
 The same simulated camera motion was applied to every recording. Figure~\ref{fig:recording_precision} shows the
-correct-match fraction on each of the 15 recordings. SIFT stays between 0.808 and
+correct-match fraction on each of the 15 recordings, ordered by the median gyro rate during capture.
+That rate, in degrees per second, is the gyro rotation between successive sampled frames divided by the time between them.
+It runs from $0.70^\circ/\mathrm{s}$ on recording 102608b to $11.75^\circ/\mathrm{s}$ on 155419.
+The simulated warp is the same in every column.
+SIFT stays between 0.808 and
 0.862 and returns a pose on every frame pair, with median rotation error from
 $0.007^\circ$ to $0.013^\circ$. ORB also returns a pose on every frame pair, but its
-precision runs from 0.606 to 0.892 and its median rotation error from $0.152^\circ$
-to $1.076^\circ$. BFM precision runs from 0.529 to 0.670, and it too returns a pose
+precision runs from 0.606 on 153610 ($0.87^\circ/\mathrm{s}$) to 0.892 on 153825 ($1.63^\circ/\mathrm{s}$), and its median rotation error from $0.152^\circ$
+to $1.076^\circ$. The fastest recording, 155419, falls between those two at 0.699, so the spread does not follow the gyro order.
+BFM precision runs from 0.529 to 0.670, and it too returns a pose
 on every frame pair, with median rotation error from $0.098^\circ$ to $0.199^\circ$. HOG keeps
 fewer than one selected correct match per pair on average in every recording,
 indicating that few correct correspondences survive selection.
@@ -1030,7 +1038,7 @@ ORB's median rotation error varies most across recordings.
 
 This study characterizes appearance matching relevant to $d_i^{app}$ in the proposed reliability model. SIFT provides a consistent pose-estimation baseline under the tested conditions. HOG is competitive under out-of-plane roll and pitch but retains few correct matches under large in-plane yaw. BFM performs well under in-plane rotation but degrades under the tested changes in camera height. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
 
-These findings are limited to the simulated conditions. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The next section outlines the remaining evaluation.
+These findings are limited to the simulated conditions. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. Ordering the recordings by median gyro rate does not remove that difference. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The next section outlines the remaining evaluation.
 
 \section{Evaluation and Beyond}
 
