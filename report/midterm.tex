@@ -719,11 +719,11 @@ Physical grass recordings are used when the photographic depth of the scene has 
 \raggedbottom
 \section{Feature and Two-Frame VO Study}
 
-The preceding proposal asks whether a lawn point is a safe landmark. Answering that first requires knowing whether a descriptor can still name the same point after the camera moves. This section answers that prior question for the four baselines named above: ORB, SIFT, HOG, and BFM. A match that fails here is an appearance failure. A match that succeeds here is only a candidate for the later reliability score, because the grass in this experiment is not allowed to bend.
+The preceding proposal asks whether a lawn point is a reliable landmark. Answering that first requires knowing whether a descriptor can still match the same scene point after the camera moves. This section examines that question for the four baselines named above: ORB, SIFT, HOG, and BFM. A failed match here indicates a limitation of the appearance-matching pipeline. A match that succeeds here is only a candidate for the later reliability score, because the simulation excludes grass deformation.
 
 The introduction divides image motion into camera motion, grass motion, and noise. In this experiment the grass stays still. A known camera motion warps each real color frame into a second view, treating the lawn as a flat rigid plane, and a match is correct if it falls at the position that warp predicts.
 
-Two comparisons follow. The one-axis trials move the camera along a single direction and ask which direction breaks which descriptor. Each of those results is pooled over all 15 recordings. The combined trials give every recording one common motion, a translation together with a rotation, and keep the recordings separate, so the remaining difference is the grass in the frame. Methods are compared by how often a pose is returned and by the rotation error of the returned poses. The fraction of matches within 3 pixels of the predicted position is reported alongside, and that ranking can differ from the pose ranking.
+Two comparisons follow. The single-axis trials evaluate each method's sensitivity to rotation about or translation along one axis. Each of those results is pooled over all 15 recordings. The combined trials give every recording one common motion, a translation together with a rotation, and keep the recordings separate, so performance differences reflect variation among source recordings under the same commanded motion. Methods are compared by how often a pose is returned and by the rotation error of the returned poses. The fraction of matches within 3 pixels of the predicted position is reported alongside, and that ranking can differ from the pose ranking.
 
 \subsection{Controlled Evaluation}
 
@@ -742,12 +742,12 @@ The pose is judged against the rotation $R$ and the translation $t$ that produce
 
 \subsection{Detectors, Descriptors, and Fixed Parameters}
 
-A detector chooses where to look; a descriptor turns the neighborhood of that point
+A detector identifies keypoint locations; a descriptor encodes each local neighborhood
 into a vector that can be compared across the two views. ORB and SIFT each supply both
 stages. HOG and BFM supply only the descriptor, so they share one detector. This split
 matters on grass: a later difference can come from which corners were found, not only
-from how those corners were described. Table~\ref{tab:descriptors} lists the operating
-point. None of these values was tuned on the reported recordings.
+from how those corners were described. Table~\ref{tab:descriptors} lists the fixed parameter
+settings. None of these values was tuned on the reported recordings.
 
 ORB uses the OpenCV default, \texttt{ORB\_create()}. Its detector is oriented FAST,
 ranked by the Harris corner score, with at most 500 points, a FAST threshold of 20,
@@ -758,8 +758,8 @@ distance, the number of differing bits.
 SIFT also uses the OpenCV default, \texttt{SIFT\_create()}. Its detector finds extrema
 in a difference-of-Gaussian pyramid: three layers per octave, a base Gaussian of
 $\sigma=1.6$, a contrast threshold of 0.04, and an edge threshold of 10. The point
-count is not capped. Its descriptor is the usual 128-dimensional gradient histogram,
-normalized so that a dominant orientation absorbs in-plane rotation~\cite{lowe2004sift}.
+count is not capped. Its descriptor is a 128-dimensional gradient histogram,
+computed relative to the assigned keypoint orientation~\cite{lowe2004sift}.
 SIFT vectors are compared by Euclidean distance.
 
 HOG does not detect points. Corners come from Shi--Tomasi
@@ -775,10 +775,10 @@ BFM uses that same Shi--Tomasi detector and the same $32\times32$ window, so a
 HOG--BFM difference is a descriptor difference rather than a change of corners. The
 descriptor is the vector of Bessel--Fourier moment magnitudes through order
 5~\cite{xiao2010bfm}. Magnitude is unchanged by an ideal in-plane rotation of the
-patch; the phase, which would say how far the patch turned, is discarded before
+patch; the phase, which encodes rotation information, is discarded before
 matching. Order here is the truncation: a lower order ignores fine structure inside the
-patch, and a higher order keeps it. Only order 5 is reported here. A flat, all-zero
-magnitude is discarded. BFM vectors are compared by Euclidean distance.
+patch, and a higher order keeps it. Only order 5 is reported here. An all-zero
+magnitude vector is discarded. BFM vectors are compared by Euclidean distance.
 
 After description, every method uses the same pairing and selection. A correspondence
 is kept only when each point is the other's nearest neighbor. Lowe's ratio test then
@@ -790,10 +790,9 @@ parameters.
 
 The two-frame pose check uses the matches that pass the ratio test and that have valid
 depth in the first view. Those points are lifted to 3-D and given to a
-perspective-$n$-point solver, which returns one rotation and one translation. A match
-that misses the second view by more than 2 pixels is dropped, and the pose is refit on
-the matches that remain. A trial succeeds only when a pose is returned and at least six
-matches agree. The pose errors below are medians over those successful trials. A trial
+perspective-$n$-point RANSAC solver with a 2-pixel reprojection-error threshold.
+The pose is then refined on the RANSAC inliers. A trial succeeds only when a pose is returned and at least six
+RANSAC inliers remain. The pose errors below are medians over those successful trials. A trial
 with no pose is counted as a failure.
 
 \clearpage
@@ -831,7 +830,7 @@ and BFM use Euclidean distance.\par}
 
 \vspace{2.4mm}
 \begin{center}
-\captionof{table}{Selected Correct Matches per Frame at the Largest Tested Motion}
+\captionof{table}{Mean Selected Correct Matches per Frame at the Largest Tested Motion}
 \label{tab:axis_selected}
 \resizebox{\columnwidth}{!}{\footnotesize
 \begin{tabular}{lrrrrrr}
@@ -856,27 +855,27 @@ moved the image by about 85 pixels, similar to $x/y=0.2$~m at 77 pixels, yet the
 descriptor ranking was different.
 
 Fig.~\ref{fig:axis_precision} reports raw precision, counted before the ratio test and
-RANSAC. The pose solver receives a different set: the matches that pass Lowe's
-ratio test and homography RANSAC. Table~\ref{tab:axis_selected} counts how many of
-those selected matches were still within 3 pixels of the ground truth. Raw
-precision and pose availability do not move together.
+RANSAC. The pose solver uses ratio-test matches with valid depth and applies
+PnP-RANSAC separately. Table~\ref{tab:axis_selected} reports the mean number of
+matches retained by the ratio test and homography RANSAC that lie within 3 pixels of the ground truth. Raw
+precision and pose availability do not necessarily follow the same pattern.
 
 As shown in Fig.~\ref{fig:vo_success} and Fig.~\ref{fig:vo_rotation}, ORB returned a pose on every trial even when
 its roll precision fell to 0.671. Its median rotation error at roll $20^\circ$
 was $0.397^\circ$, compared with $0.012^\circ$ for SIFT. HOG at yaw $20^\circ$
-failed the other way. Raw precision was still 0.606, but the kept set held 0.02
+showed a different failure pattern. Raw precision was still 0.606, but the selected set contained an average of 0.02
 selected correct matches per frame, the precision of that set was 0.005, and 1 of
 450 trials returned a pose. BFM at $z=0.2$~m kept 16 selected correct matches per
 frame. Only 27\% of its geometrically correct matches survived selection. Raw
 precision was 0.306, and pose success was 0.80. The matches that did survive were
 mostly correct: their precision was 0.901. SIFT returned a pose at every axis and
-size, and its rotation error was typically near $0.01^\circ$, even where another
+size, and its median rotation error was typically near $0.01^\circ$, even where another
 method had higher raw precision. HOG led raw precision at large roll and pitch,
 including 0.873 at pitch $20^\circ$, and there it kept more than 150 correct
-matches per frame. Its orientation histogram did not survive large in-plane
-rotation under the shared matching rule. At yaw $20^\circ$, BFM reached precision
+matches per frame. It retained few correct matches under large in-plane
+rotation with the shared matching rule. At yaw $20^\circ$, BFM reached precision
 0.881, pose success 1.00, and median rotation error $0.038^\circ$. The change in
-camera height from $z$ translation was its dominant failure. Only order 5 was
+camera height from $z$ translation caused its largest performance degradation. Only order 5 was
 tested, so other orders are not compared here.
 
 \vspace{1.6mm}
@@ -902,8 +901,8 @@ and BFM succeeds on 80\% of trials at $z=0.2$~m.}
 \centering
 \axispanels[methodcol]{vo_rotation}{Error (deg)}{1.55}{rotlegend}
 \caption{Median rotation error on the one-axis trials that returned a pose. The
-HOG marker at yaw $20^\circ$ is that single trial, at $1.38^\circ$, not a median
-over a working condition.}
+HOG marker at yaw $20^\circ$ is based on the single successful trial,
+with a rotation error of $1.38^\circ$.}
 \label{fig:vo_rotation}
 \end{minipage}
 \end{figure*}
@@ -956,41 +955,38 @@ over a working condition.}
 \end{tikzpicture}
 \caption{Correct-match fraction for one shared simulated motion, one group of bars
 per recording. Counted before the ratio test and the planar-motion check.\\
-The interval resamples the 30 frames in that recording. HOG keeps fewer than one
-selected correct match per pair.}
+Intervals are obtained by resampling the 30 frames in each recording. HOG retains
+fewer than one selected correct match per pair on average.}
 \label{fig:recording_precision}
 \end{figure*}
 
 \subsection{One Simulated Motion across Recordings}
 
-Every recording received the same simulated camera motion, so the warp cannot
-explain a difference between clips. Figure~\ref{fig:recording_precision} shows the
+The same simulated camera motion was applied to every recording. Figure~\ref{fig:recording_precision} shows the
 correct-match fraction on each of the 15 recordings. SIFT stays between 0.808 and
-0.862 and returns a pose on every frame, with median rotation error from
-$0.007^\circ$ to $0.013^\circ$. ORB also returns a pose on every frame, but its
+0.862 and returns a pose on every frame pair, with median rotation error from
+$0.007^\circ$ to $0.013^\circ$. ORB also returns a pose on every frame pair, but its
 precision runs from 0.606 to 0.892 and its median rotation error from $0.152^\circ$
 to $1.076^\circ$. BFM precision runs from 0.529 to 0.670, and it too returns a pose
-on every frame, with rotation error from $0.098^\circ$ to $0.199^\circ$. HOG keeps
-fewer than one selected correct match per pair on every recording, so too few
-matches remain to form a usable correspondence set.
+on every frame pair, with median rotation error from $0.098^\circ$ to $0.199^\circ$. HOG keeps
+fewer than one selected correct match per pair on average in every recording,
+indicating that few correct correspondences survive selection.
 
-The interval on each bar resamples those 30 frames (2000 resamples, seed 566). It is
-frame-to-frame variability inside one clip, not the uncertainty of filming a different
-lawn. Each bar is the raw correct-match fraction for this shared motion on that
+The intervals are obtained by resampling the 30 frames within each recording
+(2000 resamples, seed 566). They do not quantify uncertainty across lawns. Each bar is the raw correct-match fraction for this shared motion on that
 recording, before the ratio test and the planar-motion check.
 Fig.~\ref{fig:axis_precision} pools each one-axis motion across all fifteen
 recordings, so the two displays answer different questions. Under the shared motion
 the raw-precision order changes with the recording: ORB is above SIFT on four of the
-fifteen, and on recording 153825 the two fractions are 0.892 and 0.850. The pose
-order is the same on every recording. SIFT has the smallest rotation error on every
-recording. BFM's rotation error is smaller than ORB's on fourteen of the fifteen.
-ORB is the method whose error moves with the recording.
+fifteen, and on recording 153825 the two fractions are 0.892 and 0.850. SIFT has the lowest median rotation error on every
+recording. BFM's median rotation error is smaller than ORB's on fourteen of the fifteen.
+ORB's median rotation error varies most across recordings.
 
 \subsection{Findings and Limitations}
 
-This appearance study fixes the operating region of $d_i^{app}$ for the proposal rather than choosing a single winner. SIFT is the stable pose-estimation baseline. HOG is competitive under out-of-plane roll and pitch but fails at large in-plane yaw, so a yaw match from HOG is a weak appearance cue. BFM is useful near in-plane rotation but fails under scale change, so a large change in camera height is where its magnitude descriptor stops being evidence. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
+This study characterizes appearance matching relevant to $d_i^{app}$ in the proposed reliability model. SIFT provides a consistent pose-estimation baseline under the tested conditions. HOG is competitive under out-of-plane roll and pitch but retains few correct matches under large in-plane yaw. BFM performs well under in-plane rotation but degrades under the tested changes in camera height. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
 
-These limits mark the boundary with the next section. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The next section is that remaining plan.
+These findings are limited to the simulated conditions. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The next section outlines the remaining evaluation.
 
 \section{Evaluation and Beyond}
 
