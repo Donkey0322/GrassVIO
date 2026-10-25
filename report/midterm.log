@@ -72,126 +72,60 @@ LaTeX Font Warning: Font shape `TU/ptm/bx/it' undefined
 \IEEEPARstartletwidth=\dimen161
 \c@IEEEbiography=\count195
 \@IEEEtranrubishbin=\box51
-) (hyperref.sty
-Package: hyperref 2022-02-21 v7.00n Hypertext links for LaTeX
- (ltxcmds.sty
-Package: ltxcmds 2020-05-10 v1.25 LaTeX kernel commands for general use (HO)
-) (iftex.sty
-Package: iftex 2022/02/03 v1.0f TeX engine tests
-) (pdftexcmds.sty
-Package: pdftexcmds 2020-06-27 v0.33 Utility functions of pdfTeX for LuaTeX (HO
-)
- (infwarerr.sty
-Package: infwarerr 2019/12/03 v1.5 Providing info/warning/error messages (HO)
-)
-Package pdftexcmds Info: \pdf@primitive is available.
-Package pdftexcmds Info: \pdf@ifprimitive is available.
-Package pdftexcmds Info: \pdfdraftmode not found.
-)
-(keyval.sty
-Package: keyval 2014/10/28 v1.15 key=value parser (DPC)
-\KV@toks@=\toks17
-) (kvsetkeys.sty
-Package: kvsetkeys 2019/12/15 v1.18 Key value parser (HO)
-) (kvdefinekeys.sty
-Package: kvdefinekeys 2019-12-19 v1.6 Define keys (HO)
-) (pdfescape.sty
-Package: pdfescape 2019/12/09 v1.15 Implements pdfTeX's escape features (HO)
-) (hycolor.sty
-Package: hycolor 2020-01-27 v1.10 Color options for hyperref/bookmark (HO)
-)
-(letltxmacro.sty
-Package: letltxmacro 2019/12/03 v1.6 Let assignment for LaTeX macros (HO)
-) (auxhook.sty
-Package: auxhook 2019-12-17 v1.6 Hooks for auxiliary files (HO)
-) (kvoptions.sty
-Package: kvoptions 2020-10-07 v3.14 Key value format for package options (HO)
-)
-\@linkdim=\dimen162
-\Hy@linkcounter=\count196
-\Hy@pagecounter=\count197
- (pd1enc.def
-File: pd1enc.def 2022-02-21 v7.00n Hyperref: PDFDocEncoding definition (HO)
-) (intcalc.sty
-Package: intcalc 2019/12/15 v1.3 Expandable calculations with integers (HO)
-)
-(etexcmds.sty
-Package: etexcmds 2019/12/15 v1.7 Avoid name clashes with e-TeX commands (HO)
-)
-\Hy@SavedSpaceFactor=\count198
- (puenc.def
-File: puenc.def 2022-02-21 v7.00n Hyperref: PDF Unicode definition (HO)
-)
-Package hyperref Info: Hyper figures OFF on input line 4137.
-Package hyperref Info: Link nesting OFF on input line 4142.
-Package hyperref Info: Hyper index ON on input line 4145.
-Package hyperref Info: Plain pages OFF on input line 4152.
-Package hyperref Info: Backreferencing OFF on input line 4157.
-Package hyperref Info: Implicit mode ON; LaTeX internals redefined.
-Package hyperref Info: Bookmarks ON on input line 4390.
-\c@Hy@tempcnt=\count199
- (url.sty
-\Urlmuskip=\muskip16
-Package: url 2013/09/16  ver 3.4  Verb mode for urls, etc.
-)
-LaTeX Info: Redefining \url on input line 4749.
-\XeTeXLinkMargin=\dimen163
- (bitset.sty
-Package: bitset 2019/12/09 v1.3 Handle bit-vector datatype (HO)
- (bigintcalc.sty
-Package: bigintcalc 2019/12/15 v1.5 Expandable calculations on big integers (HO
-)
-))
-\Fld@menulength=\count266
-\Field@Width=\dimen164
-\Fld@charsize=\dimen165
-Package hyperref Info: Hyper figures OFF on input line 6027.
-Package hyperref Info: Link nesting OFF on input line 6032.
-Package hyperref Info: Hyper index ON on input line 6035.
-Package hyperref Info: backreferencing OFF on input line 6042.
-Package hyperref Info: Link coloring OFF on input line 6047.
-Package hyperref Info: Link coloring with OCG OFF on input line 6052.
-Package hyperref Info: PDF/A mode OFF on input line 6057.
-LaTeX Info: Redefining \ref on input line 6097.
-LaTeX Info: Redefining \pageref on input line 6101.
+) (dblfloatfix.sty
+Package: dblfloatfix 2012/12/31 v1.0a (JAW)
+ (fixltx2e.sty
+Package: fixltx2e 2016/12/29 v2.1a fixes to LaTeX (obsolete)
+Applying: [2015/01/01] Old fixltx2e package on input line 46.
 
-(atbegshi-ltx.sty
-Package: atbegshi-ltx 2021/01/10 v1.0c Emulation of the original atbegshi
-package with kernel methods
-)
-\Hy@abspage=\count267
-\c@Item=\count268
-\c@Hfootnote=\count269
-)
-Package hyperref Info: Driver (autodetected): hxetex.
- (hxetex.def
-File: hxetex.def 2022-02-21 v7.00n Hyperref driver for XeTeX
- (stringenc.sty
-Package: stringenc 2019/11/29 v1.12 Convert strings between diff. encodings (HO
-)
-)
-\pdfm@box=\box52
-\c@Hy@AnnotLevel=\count270
-\HyField@AnnotCount=\count271
-\Fld@listcount=\count272
-\c@bookmark@seq@number=\count273
- (rerunfilecheck.sty
-Package: rerunfilecheck 2019/12/05 v1.9 Rerun checks for auxiliary files (HO)
 
-(atveryend-ltx.sty
-Package: atveryend-ltx 2020/08/19 v1.0a Emulation of the original atveryend pac
-kage
-with kernel methods
-) (uniquecounter.sty
-Package: uniquecounter 2019/12/15 v1.4 Provide unlimited unique counter (HO)
+Package fixltx2e Warning: fixltx2e is not required with releases after 2015
+(fixltx2e)                All fixes are now in the LaTeX kernel.
+(fixltx2e)                See the latexrelease package for details.
+
+Already applied: [0000/00/00] Old fixltx2e package on input line 53.
 )
-Package uniquecounter Info: New unique counter `rerunfilecheck' on input line 2
-86.
-)
-\Hy@SectionHShift=\skip50
+\@dblbotnum=\count196
+\c@dblbotnumber=\count197
+) (float.sty
+Package: float 2001/11/08 v1.3d Float enhancements (AL)
+\c@float@type=\count198
+\float@exts=\toks17
+\float@box=\box52
+\@float@everytoks=\toks18
+\@floatcapt=\box53
+) (balance.sty
+Package: balance 1999/02/23 4.3 (PWD)
+\oldvsize=\dimen162
+) (cuted.sty
+Package: cuted 2021/10/04 v2.0 Mixing onecolumn and twocolumn modes
+\At@ViperColsBreak=\toks19
+\preCutedStrip=\toks20
+\postCutedStrip=\toks21
+\cuted@@tempbox@a=\box54
+\cuted@@tempbox@c=\box55
+\cuted@@tempbox@var=\box56
+\hold@viper=\box57
+\@viper=\box58
+\cuted@@varbox@a=\box59
+\cuted@@varbox@c=\box60
+\cuted@@tempdim@spread=\dimen163
+\cuted@@tempdim@a=\dimen164
+\cuted@@tempdim@b=\dimen165
+\ht@hold@viper=\dimen166
+\ht@viper=\dimen167
+\var@@pagediscards@ht=\dimen168
+\stripsep=\skip50
+\viper@penalty=\count199
+) (capt-of.sty
+Package: capt-of 2009/12/29 v0.2 standard captions outside of floats
 ) (graphicx.sty
 Package: graphicx 2021/09/16 v1.2d Enhanced LaTeX Graphics (DPC,SPQR)
- (graphics.sty
+
+(keyval.sty
+Package: keyval 2014/10/28 v1.15 key=value parser (DPC)
+\KV@toks@=\toks22
+) (graphics.sty
 Package: graphics 2021/03/04 v1.4d Standard LaTeX Graphics (DPC,SPQR)
  (trig.sty
 Package: trig 2021/08/11 v1.11 sin cos tan (DPC)
@@ -202,56 +136,72 @@ Package graphics Info: Driver file: xetex.def on input line 107.
  (xetex.def
 File: xetex.def 2021/03/18 v5.0k Graphics/color driver for xetex
 ))
-\Gin@req@height=\dimen166
-\Gin@req@width=\dimen167
-) (booktabs.sty
-Package: booktabs 2020/01/12 v1.61803398 Publication quality tables
-\heavyrulewidth=\dimen168
-\lightrulewidth=\dimen169
-\cmidrulewidth=\dimen170
-\belowrulesep=\dimen171
-\belowbottomsep=\dimen172
-\aboverulesep=\dimen173
-\abovetopsep=\dimen174
-\cmidrulesep=\dimen175
-\cmidrulekern=\dimen176
-\defaultaddspace=\dimen177
-\@cmidla=\count274
-\@cmidlb=\count275
-\@aboverulesep=\dimen178
-\@belowrulesep=\dimen179
-\@thisruleclass=\count276
-\@lastruleclass=\count277
-\@thisrulewidth=\dimen180
-) (tabularx.sty
-Package: tabularx 2020/01/15 v2.11c `tabularx' package (DPC)
- (array.sty
-Package: array 2021/10/04 v2.5f Tabular extension package (FMi)
-\col@sep=\dimen181
-\ar@mcellbox=\box53
-\extrarowheight=\dimen182
-\NC@list=\toks18
-\extratabsurround=\skip51
-\backup@length=\skip52
-\ar@cellbox=\box54
+\Gin@req@height=\dimen169
+\Gin@req@width=\dimen170
 )
-\TX@col@width=\dimen183
-\TX@old@table=\dimen184
-\TX@old@col=\dimen185
-\TX@target=\dimen186
-\TX@delta=\dimen187
-\TX@cols=\count278
-\TX@ftn=\toks19
+(pgfplots.sty (pgfplots.revision.tex)
+Package: pgfplots 2021/05/15 v1.18.1 Data Visualization (1.18.1)
+ (tikz.sty (pgf.sty (pgfrcs.sty
+(pgfutil-common.tex
+\pgfutil@everybye=\toks23
+\pgfutil@tempdima=\dimen171
+\pgfutil@tempdimb=\dimen172
+ (pgfutil-common-lists.tex)) (pgfutil-latex.def
+\pgfutil@abb=\box61
 )
-(enumitem.sty
-Package: enumitem 2019/06/20 v3.9 Customized lists
-\labelindent=\skip53
-\enit@outerparindent=\dimen188
-\enit@toks=\toks20
-\enit@inbox=\box55
-\enit@count@id=\count279
-\enitdp@description=\count280
-) (xcolor.sty
+(pgfrcs.code.tex (pgf.revision.tex)
+Package: pgfrcs 2021/05/15 v3.1.9a (3.1.9a)
+))
+Package: pgf 2021/05/15 v3.1.9a (3.1.9a)
+ (pgfcore.sty (pgfsys.sty (pgfsys.code.tex
+Package: pgfsys 2021/05/15 v3.1.9a (3.1.9a)
+(pgfkeys.code.tex
+\pgfkeys@pathtoks=\toks24
+\pgfkeys@temptoks=\toks25
+ (pgfkeysfiltered.code.tex
+\pgfkeys@tmptoks=\toks26
+))
+\pgf@x=\dimen173
+\pgf@y=\dimen174
+\pgf@xa=\dimen175
+\pgf@ya=\dimen176
+\pgf@xb=\dimen177
+\pgf@yb=\dimen178
+\pgf@xc=\dimen179
+\pgf@yc=\dimen180
+\pgf@xd=\dimen181
+\pgf@yd=\dimen182
+\w@pgf@writea=\write3
+\r@pgf@reada=\read2
+\c@pgf@counta=\count266
+\c@pgf@countb=\count267
+\c@pgf@countc=\count268
+\c@pgf@countd=\count269
+\t@pgf@toka=\toks27
+\t@pgf@tokb=\toks28
+\t@pgf@tokc=\toks29
+\pgf@sys@id@count=\count270
+ (pgf.cfg
+File: pgf.cfg 2021/05/15 v3.1.9a (3.1.9a)
+)
+Driver file for pgf: pgfsys-xetex.def
+ (pgfsys-xetex.def
+File: pgfsys-xetex.def 2021/05/15 v3.1.9a (3.1.9a)
+
+(pgfsys-dvipdfmx.def
+File: pgfsys-dvipdfmx.def 2021/05/15 v3.1.9a (3.1.9a)
+ (pgfsys-common-pdf.def
+File: pgfsys-common-pdf.def 2021/05/15 v3.1.9a (3.1.9a)
+)
+\pgfsys@objnum=\count271
+))) (pgfsyssoftpath.code.tex
+File: pgfsyssoftpath.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgfsyssoftpath@smallbuffer@items=\count272
+\pgfsyssoftpath@bigbuffer@items=\count273
+)
+(pgfsysprotocol.code.tex
+File: pgfsysprotocol.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+)) (xcolor.sty
 Package: xcolor 2021/10/31 v2.13 LaTeX color extensions (UK)
  (color.cfg
 File: color.cfg 2016/01/02 v1.6 sample color configuration
@@ -265,131 +215,537 @@ Package xcolor Info: Model `tHsb' substituted by `hsb' on input line 1372.
 Package xcolor Info: Model `HSB' substituted by `hsb' on input line 1373.
 Package xcolor Info: Model `Gray' substituted by `gray' on input line 1374.
 Package xcolor Info: Model `wave' substituted by `hsb' on input line 1375.
+) (pgfcore.code.tex
+Package: pgfcore 2021/05/15 v3.1.9a (3.1.9a)
+
+(pgfmath.code.tex (pgfmathcalc.code.tex (pgfmathutil.code.tex)
+(pgfmathparser.code.tex
+\pgfmath@dimen=\dimen183
+\pgfmath@count=\count274
+\pgfmath@box=\box62
+\pgfmath@toks=\toks30
+\pgfmath@stack@operand=\toks31
+\pgfmath@stack@operation=\toks32
+) (pgfmathfunctions.code.tex
+(pgfmathfunctions.basic.code.tex) (pgfmathfunctions.trigonometric.code.tex)
+(pgfmathfunctions.random.code.tex) (pgfmathfunctions.comparison.code.tex)
+(pgfmathfunctions.base.code.tex) (pgfmathfunctions.round.code.tex)
+(pgfmathfunctions.misc.code.tex) (pgfmathfunctions.integerarithmetics.code.tex)
+)) (pgfmathfloat.code.tex
+\c@pgfmathroundto@lastzeros=\count275
+)) (pgfint.code.tex) (pgfcorepoints.code.tex
+File: pgfcorepoints.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@picminx=\dimen184
+\pgf@picmaxx=\dimen185
+\pgf@picminy=\dimen186
+\pgf@picmaxy=\dimen187
+\pgf@pathminx=\dimen188
+\pgf@pathmaxx=\dimen189
+\pgf@pathminy=\dimen190
+\pgf@pathmaxy=\dimen191
+\pgf@xx=\dimen192
+\pgf@xy=\dimen193
+\pgf@yx=\dimen194
+\pgf@yy=\dimen195
+\pgf@zx=\dimen196
+\pgf@zy=\dimen197
 )
-\c@tablelisti=\count281
-\enitdp@tablelist=\count282
- (l3backend-xetex.def
+(pgfcorepathconstruct.code.tex
+File: pgfcorepathconstruct.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@path@lastx=\dimen198
+\pgf@path@lasty=\dimen199
+) (pgfcorepathusage.code.tex
+File: pgfcorepathusage.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@shorten@end@additional=\dimen256
+\pgf@shorten@start@additional=\dimen257
+)
+(pgfcorescopes.code.tex
+File: pgfcorescopes.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgfpic=\box63
+\pgf@hbox=\box64
+\pgf@layerbox@main=\box65
+\pgf@picture@serial@count=\count276
+) (pgfcoregraphicstate.code.tex
+File: pgfcoregraphicstate.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgflinewidth=\dimen258
+)
+(pgfcoretransformations.code.tex
+File: pgfcoretransformations.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@pt@x=\dimen259
+\pgf@pt@y=\dimen260
+\pgf@pt@temp=\dimen261
+) (pgfcorequick.code.tex
+File: pgfcorequick.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+)
+(pgfcoreobjects.code.tex
+File: pgfcoreobjects.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+) (pgfcorepathprocessing.code.tex
+File: pgfcorepathprocessing.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+)
+(pgfcorearrows.code.tex
+File: pgfcorearrows.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgfarrowsep=\dimen262
+) (pgfcoreshade.code.tex
+File: pgfcoreshade.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@max=\dimen263
+\pgf@sys@shading@range@num=\count277
+\pgf@shadingcount=\count278
+) (pgfcoreimage.code.tex
+File: pgfcoreimage.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+
+(pgfcoreexternal.code.tex
+File: pgfcoreexternal.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgfexternal@startupbox=\box66
+)) (pgfcorelayers.code.tex
+File: pgfcorelayers.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+)
+(pgfcoretransparency.code.tex
+File: pgfcoretransparency.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+) (pgfcorepatterns.code.tex
+File: pgfcorepatterns.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+) (pgfcorerdf.code.tex
+File: pgfcorerdf.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+))) (pgfmoduleshapes.code.tex
+File: pgfmoduleshapes.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgfnodeparttextbox=\box67
+) (pgfmoduleplot.code.tex
+File: pgfmoduleplot.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+)
+(pgfcomp-version-0-65.sty
+Package: pgfcomp-version-0-65 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@nodesepstart=\dimen264
+\pgf@nodesepend=\dimen265
+) (pgfcomp-version-1-18.sty
+Package: pgfcomp-version-1-18 2021/05/15 v3.1.9a (3.1.9a)
+)) (pgffor.sty (pgfkeys.sty (pgfkeys.code.tex)) (pgfmath.sty (pgfmath.code.tex)
+) (pgffor.code.tex
+Package: pgffor 2021/05/15 v3.1.9a (3.1.9a)
+
+(pgfmath.code.tex)
+\pgffor@iter=\dimen266
+\pgffor@skip=\dimen267
+\pgffor@stack=\toks33
+\pgffor@toks=\toks34
+)) (tikz.code.tex
+Package: tikz 2021/05/15 v3.1.9a (3.1.9a)
+ (pgflibraryplothandlers.code.tex
+File: pgflibraryplothandlers.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@plot@mark@count=\count279
+\pgfplotmarksize=\dimen268
+)
+\tikz@lastx=\dimen269
+\tikz@lasty=\dimen270
+\tikz@lastxsaved=\dimen271
+\tikz@lastysaved=\dimen272
+\tikz@lastmovetox=\dimen273
+\tikz@lastmovetoy=\dimen274
+\tikzleveldistance=\dimen275
+\tikzsiblingdistance=\dimen276
+\tikz@figbox=\box68
+\tikz@figbox@bg=\box69
+\tikz@tempbox=\box70
+\tikz@tempbox@bg=\box71
+\tikztreelevel=\count280
+\tikznumberofchildren=\count281
+\tikznumberofcurrentchild=\count282
+\tikz@fig@count=\count283
+
+(pgfmodulematrix.code.tex
+File: pgfmodulematrix.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgfmatrixcurrentrow=\count284
+\pgfmatrixcurrentcolumn=\count285
+\pgf@matrix@numberofcolumns=\count286
+)
+\tikz@expandcount=\count287
+ (tikzlibrarytopaths.code.tex
+File: tikzlibrarytopaths.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+))) (pgfplots.code.tex
+(pgfplotscore.code.tex
+\t@pgfplots@toka=\toks35
+\t@pgfplots@tokb=\toks36
+\t@pgfplots@tokc=\toks37
+\pgfplots@tmpa=\dimen277
+\c@pgfplots@coordindex=\count288
+\c@pgfplots@scanlineindex=\count289
+ (pgfplotssysgeneric.code.tex)) (pgfplotslibrary.code.tex) (pgfplotsoldpgfsupp_
+loader.code.tex (pgflibraryfpu.code.tex))
+(pgfplotsutil.code.tex (pgfplotsliststructure.code.tex)
+(pgfplotsliststructureext.code.tex) (pgfplotsarray.code.tex
+\c@pgfplotsarray@tmp=\count290
+)
+(pgfplotsmatrix.code.tex) (pgfplotstableshared.code.tex
+\c@pgfplotstable@counta=\count291
+\t@pgfplotstable@a=\toks38
+)
+(pgfplotsdeque.code.tex) (pgfplotsbinary.code.tex (pgfplotsbinary.data.code.tex
+)) (pgfplotsutil.verb.code.tex) (pgflibrarypgfplots.surfshading.code.tex
+\c@pgfplotslibrarysurf@no=\count292
+
+(pgflibrarypgfplots.surfshading.pgfsys-xetex.def
+(pgflibrarypgfplots.surfshading.pgfsys-dvipdfmx.def
+\c@pgfplotslibrarysurf@streamlen=\count293
+))))
+(pgfplotscolormap.code.tex (pgfplotscolor.code.tex))
+(pgfplotsstackedplots.code.tex) (pgfplotsplothandlers.code.tex
+(pgfplotsmeshplothandler.code.tex (pgfplotsmeshplotimage.code.tex)))
+(pgfplots.scaling.code.tex) (pgfplotscoordprocessing.code.tex)
+(pgfplots.errorbars.code.tex) (pgfplots.markers.code.tex)
+(pgfplotsticks.code.tex) (pgfplots.paths.code.tex)
+(tikzlibrarydecorations.code.tex (pgfmoduledecorations.code.tex
+\pgfdecoratedcompleteddistance=\dimen278
+\pgfdecoratedremainingdistance=\dimen279
+\pgfdecoratedinputsegmentcompleteddistance=\dimen280
+\pgfdecoratedinputsegmentremainingdistance=\dimen281
+\pgf@decorate@distancetomove=\dimen282
+\pgf@decorate@repeatstate=\count294
+\pgfdecorationsegmentamplitude=\dimen283
+\pgfdecorationsegmentlength=\dimen284
+)
+\tikz@lib@dec@box=\box72
+)
+(tikzlibrarydecorations.pathmorphing.code.tex
+(pgflibrarydecorations.pathmorphing.code.tex))
+(tikzlibrarydecorations.pathreplacing.code.tex
+(pgflibrarydecorations.pathreplacing.code.tex))
+(tikzlibrarypgfplots.contourlua.code.tex)
+\pgfplots@numplots=\count295
+\pgfplots@xmin@reg=\dimen285
+\pgfplots@xmax@reg=\dimen286
+\pgfplots@ymin@reg=\dimen287
+\pgfplots@ymax@reg=\dimen288
+\pgfplots@zmin@reg=\dimen289
+\pgfplots@zmax@reg=\dimen290
+) (tikzlibraryplotmarks.code.tex
+File: tikzlibraryplotmarks.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+
+(pgflibraryplotmarks.code.tex
+File: pgflibraryplotmarks.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+))) (tikzlibrarypgfplots.groupplots.code.tex
+\pgfplots@group@current@plot=\count296
+\pgfplots@group@current@row=\count297
+\pgfplots@group@current@column=\count298
+
+(tikzlibrarycalc.code.tex
+File: tikzlibrarycalc.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+)) (booktabs.sty
+Package: booktabs 2020/01/12 v1.61803398 Publication quality tables
+\heavyrulewidth=\dimen291
+\lightrulewidth=\dimen292
+\cmidrulewidth=\dimen293
+\belowrulesep=\dimen294
+\belowbottomsep=\dimen295
+\aboverulesep=\dimen296
+\abovetopsep=\dimen297
+\cmidrulesep=\dimen298
+\cmidrulekern=\dimen299
+\defaultaddspace=\dimen300
+\@cmidla=\count299
+\@cmidlb=\count300
+\@aboverulesep=\dimen301
+\@belowrulesep=\dimen302
+\@thisruleclass=\count301
+\@lastruleclass=\count302
+\@thisrulewidth=\dimen303
+) (tabularx.sty
+Package: tabularx 2020/01/15 v2.11c `tabularx' package (DPC)
+ (array.sty
+Package: array 2021/10/04 v2.5f Tabular extension package (FMi)
+\col@sep=\dimen304
+\ar@mcellbox=\box73
+\extrarowheight=\dimen305
+\NC@list=\toks39
+\extratabsurround=\skip51
+\backup@length=\skip52
+\ar@cellbox=\box74
+)
+\TX@col@width=\dimen306
+\TX@old@table=\dimen307
+\TX@old@col=\dimen308
+\TX@target=\dimen309
+\TX@delta=\dimen310
+\TX@cols=\count303
+\TX@ftn=\toks40
+)
+(enumitem.sty
+Package: enumitem 2019/06/20 v3.9 Customized lists
+\labelindent=\skip53
+\enit@outerparindent=\dimen311
+\enit@toks=\toks41
+\enit@inbox=\box75
+\enit@count@id=\count304
+\enitdp@description=\count305
+) (colortbl.sty
+Package: colortbl 2020/01/04 v1.0e Color table columns (DPC)
+\everycr=\toks42
+\minrowclearance=\skip54
+) (threeparttable.sty
+Package: threeparttable 2003/06/13  v 3.0
+\@tempboxb=\box76
+) (hyperref.sty
+Package: hyperref 2022-02-21 v7.00n Hypertext links for LaTeX
+ (ltxcmds.sty
+Package: ltxcmds 2020-05-10 v1.25 LaTeX kernel commands for general use (HO)
+)
+(iftex.sty
+Package: iftex 2022/02/03 v1.0f TeX engine tests
+) (pdftexcmds.sty
+Package: pdftexcmds 2020-06-27 v0.33 Utility functions of pdfTeX for LuaTeX (HO
+)
+ (infwarerr.sty
+Package: infwarerr 2019/12/03 v1.5 Providing info/warning/error messages (HO)
+)
+Package pdftexcmds Info: \pdf@primitive is available.
+Package pdftexcmds Info: \pdf@ifprimitive is available.
+Package pdftexcmds Info: \pdfdraftmode not found.
+) (kvsetkeys.sty
+Package: kvsetkeys 2019/12/15 v1.18 Key value parser (HO)
+) (kvdefinekeys.sty
+Package: kvdefinekeys 2019-12-19 v1.6 Define keys (HO)
+) (pdfescape.sty
+Package: pdfescape 2019/12/09 v1.15 Implements pdfTeX's escape features (HO)
+) (hycolor.sty
+Package: hycolor 2020-01-27 v1.10 Color options for hyperref/bookmark (HO)
+) (letltxmacro.sty
+Package: letltxmacro 2019/12/03 v1.6 Let assignment for LaTeX macros (HO)
+) (auxhook.sty
+Package: auxhook 2019-12-17 v1.6 Hooks for auxiliary files (HO)
+) (kvoptions.sty
+Package: kvoptions 2020-10-07 v3.14 Key value format for package options (HO)
+)
+\@linkdim=\dimen312
+\Hy@linkcounter=\count306
+\Hy@pagecounter=\count307
+
+(pd1enc.def
+File: pd1enc.def 2022-02-21 v7.00n Hyperref: PDFDocEncoding definition (HO)
+) (intcalc.sty
+Package: intcalc 2019/12/15 v1.3 Expandable calculations with integers (HO)
+) (etexcmds.sty
+Package: etexcmds 2019/12/15 v1.7 Avoid name clashes with e-TeX commands (HO)
+)
+\Hy@SavedSpaceFactor=\count308
+ (puenc.def
+File: puenc.def 2022-02-21 v7.00n Hyperref: PDF Unicode definition (HO)
+)
+Package hyperref Info: Hyper figures OFF on input line 4137.
+Package hyperref Info: Link nesting OFF on input line 4142.
+Package hyperref Info: Hyper index ON on input line 4145.
+Package hyperref Info: Plain pages OFF on input line 4152.
+Package hyperref Info: Backreferencing OFF on input line 4157.
+Package hyperref Info: Implicit mode ON; LaTeX internals redefined.
+Package hyperref Info: Bookmarks ON on input line 4390.
+\c@Hy@tempcnt=\count309
+ (url.sty
+\Urlmuskip=\muskip16
+Package: url 2013/09/16  ver 3.4  Verb mode for urls, etc.
+)
+LaTeX Info: Redefining \url on input line 4749.
+\XeTeXLinkMargin=\dimen313
+ (bitset.sty
+Package: bitset 2019/12/09 v1.3 Handle bit-vector datatype (HO)
+
+(bigintcalc.sty
+Package: bigintcalc 2019/12/15 v1.5 Expandable calculations on big integers (HO
+)
+))
+\Fld@menulength=\count310
+\Field@Width=\dimen314
+\Fld@charsize=\dimen315
+Package hyperref Info: Hyper figures OFF on input line 6027.
+Package hyperref Info: Link nesting OFF on input line 6032.
+Package hyperref Info: Hyper index ON on input line 6035.
+Package hyperref Info: backreferencing OFF on input line 6042.
+Package hyperref Info: Link coloring OFF on input line 6047.
+Package hyperref Info: Link coloring with OCG OFF on input line 6052.
+Package hyperref Info: PDF/A mode OFF on input line 6057.
+LaTeX Info: Redefining \ref on input line 6097.
+LaTeX Info: Redefining \pageref on input line 6101.
+ (atbegshi-ltx.sty
+Package: atbegshi-ltx 2021/01/10 v1.0c Emulation of the original atbegshi
+package with kernel methods
+)
+\Hy@abspage=\count311
+\c@Item=\count312
+\c@Hfootnote=\count313
+)
+Package hyperref Info: Driver (autodetected): hxetex.
+ (hxetex.def
+File: hxetex.def 2022-02-21 v7.00n Hyperref driver for XeTeX
+ (stringenc.sty
+Package: stringenc 2019/11/29 v1.12 Convert strings between diff. encodings (HO
+)
+)
+\pdfm@box=\box77
+\c@Hy@AnnotLevel=\count314
+\HyField@AnnotCount=\count315
+\Fld@listcount=\count316
+\c@bookmark@seq@number=\count317
+
+(rerunfilecheck.sty
+Package: rerunfilecheck 2019/12/05 v1.9 Rerun checks for auxiliary files (HO)
+ (atveryend-ltx.sty
+Package: atveryend-ltx 2020/08/19 v1.0a Emulation of the original atveryend pac
+kage
+with kernel methods
+) (uniquecounter.sty
+Package: uniquecounter 2019/12/15 v1.4 Provide unlimited unique counter (HO)
+)
+Package uniquecounter Info: New unique counter `rerunfilecheck' on input line 2
+86.
+)
+\Hy@SectionHShift=\skip55
+) (amssymb.sty
+Package: amssymb 2013/01/14 v3.01 AMS font symbols
+
+(amsfonts.sty
+Package: amsfonts 2013/01/14 v3.01 Basic AMSFonts support
+\@emptytoks=\toks43
+\symAMSa=\mathgroup4
+\symAMSb=\mathgroup5
+LaTeX Font Info:    Redeclaring math symbol \hbar on input line 98.
+LaTeX Font Info:    Overwriting math alphabet `\mathfrak' in version `bold'
+(Font)                  U/euf/m/n --> U/euf/b/n on input line 106.
+)) (tikzlibrarypositioning.code.tex
+File: tikzlibrarypositioning.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+)
+(pgflibraryarrows.meta.code.tex
+File: pgflibraryarrows.meta.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgfarrowinset=\dimen316
+\pgfarrowlength=\dimen317
+\pgfarrowwidth=\dimen318
+\pgfarrowlinewidth=\dimen319
+) (tikzlibrarybackgrounds.code.tex
+File: tikzlibrarybackgrounds.code.tex 2021/05/15 v3.1.9a (3.1.9a)
+\pgf@layerbox@background=\box78
+\pgf@layerboxsaved@background=\box79
+)
+\c@tablelisti=\count318
+\enitdp@tablelist=\count319
+
+(l3backend-xetex.def
 File: l3backend-xetex.def 2022-02-07 L3 backend support: XeTeX
-\c__kernel_sys_dvipdfmx_version_int=\count283
-\l__color_backend_stack_int=\count284
-\g__color_backend_stack_int=\count285
-\g__graphics_track_int=\count286
-\l__pdf_internal_box=\box56
-\g__pdf_backend_object_int=\count287
-\g__pdf_backend_annotation_int=\count288
-\g__pdf_backend_link_int=\count289
+\c__kernel_sys_dvipdfmx_version_int=\count320
+\l__color_backend_stack_int=\count321
+\g__color_backend_stack_int=\count322
+\g__graphics_track_int=\count323
+\l__pdf_internal_box=\box80
+\g__pdf_backend_object_int=\count324
+\g__pdf_backend_annotation_int=\count325
+\g__pdf_backend_link_int=\count326
 ) (midterm.aux)
 \openout1 = `midterm.aux'.
 
-LaTeX Font Info:    Checking defaults for OML/cmm/m/it on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for OMS/cmsy/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for OT1/cmr/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for T1/cmr/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for TS1/cmr/m/n on input line 372.
-LaTeX Font Info:    Trying to load font information for TS1+cmr on input line 3
-72.
-
-(ts1cmr.fd
+LaTeX Font Info:    Checking defaults for OML/cmm/m/it on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for OMS/cmsy/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for OT1/cmr/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for T1/cmr/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for TS1/cmr/m/n on input line 522.
+LaTeX Font Info:    Trying to load font information for TS1+cmr on input line 5
+22.
+ (ts1cmr.fd
 File: ts1cmr.fd 2019/12/16 v2.5j Standard LaTeX font definitions
 )
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for TU/lmr/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for OMX/cmex/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for U/cmr/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for PD1/pdf/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
-LaTeX Font Info:    Checking defaults for PU/pdf/m/n on input line 372.
-LaTeX Font Info:    ... okay on input line 372.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for TU/lmr/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for OMX/cmex/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for U/cmr/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for PD1/pdf/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
+LaTeX Font Info:    Checking defaults for PU/pdf/m/n on input line 522.
+LaTeX Font Info:    ... okay on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 372.
+(Font)              using `TU/ptm/bx/n' instead on input line 522.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/it' undefined
-(Font)              using `TU/ptm/bx/it' instead on input line 372.
+(Font)              using `TU/ptm/bx/it' instead on input line 522.
 
 -- Lines per column: 58 (exact).
-Package hyperref Info: Link coloring OFF on input line 372.
+Package pgfplots notification 'compat/show suggested version=true': document ha
+s been generated with the most recent feature set (\pgfplotsset{compat=1.18}).
+
+Package hyperref Info: Link coloring OFF on input line 522.
 (nameref.sty
 Package: nameref 2021-04-02 v2.47 Cross-referencing by name of section
  (refcount.sty
@@ -397,267 +753,207 @@ Package: refcount 2019/12/15 v3.6 Data extraction from label references (HO)
 ) (gettitlestring.sty
 Package: gettitlestring 2019/12/15 v1.6 Cleanup title references (HO)
 )
-\c@section@level=\count290
+\c@section@level=\count327
 )
-LaTeX Info: Redefining \ref on input line 372.
-LaTeX Info: Redefining \pageref on input line 372.
-LaTeX Info: Redefining \nameref on input line 372.
+LaTeX Info: Redefining \ref on input line 522.
+LaTeX Info: Redefining \pageref on input line 522.
+LaTeX Info: Redefining \nameref on input line 522.
  (midterm.out) (midterm.out)
-\@outlinefile=\write3
-\openout3 = `midterm.out'.
+\@outlinefile=\write4
+\openout4 = `midterm.out'.
 
-LaTeX Font Info:    Calculating math sizes for size <11> on input line 450.
-LaTeX Font Info:    External font `cmex10' loaded for size
-(Font)              <11> on input line 450.
-LaTeX Font Info:    External font `cmex10' loaded for size
-(Font)              <7.69997> on input line 450.
-LaTeX Font Info:    External font `cmex10' loaded for size
-(Font)              <5.5> on input line 450.
-LaTeX Font Info:    External font `cmex10' loaded for size
-(Font)              <8> on input line 450.
-LaTeX Font Info:    External font `cmex10' loaded for size
-(Font)              <6> on input line 450.
-LaTeX Font Info:    External font `cmex10' loaded for size
-(Font)              <5> on input line 450.
+LaTeX Font Info:    Calculating math sizes for size <11> on input line 601.
+LaTeX Font Info:    Trying to load font information for U+msa on input line 601
+.
 
+(umsa.fd
+File: umsa.fd 2013/01/14 v3.01 AMS symbols A
+)
+LaTeX Font Info:    Trying to load font information for U+msb on input line 601
+.
+ (umsb.fd
+File: umsb.fd 2013/01/14 v3.01 AMS symbols B
+)
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 453.
+(Font)              using `TU/ptm/bx/n' instead on input line 612.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/m/sc' undefined
-(Font)              using `TU/ptm/m/n' instead on input line 481.
+(Font)              using `TU/ptm/m/n' instead on input line 640.
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 497.
+(Font)              using `TU/ptm/bx/n' instead on input line 656.
 
-LaTeX Font Info:    External font `cmex10' loaded for size
-(Font)              <7> on input line 502.
 [1
 
 
-]
-File: fig/precision_by_axis.png Graphic file (type bmp)
-<fig/precision_by_axis.png>
+] (tikz/feature2motion
+LaTeX Font Info:    Trying to load font information for TU+phv on input line 17
+.
+LaTeX Font Info:    No file TUphv.fd. on input line 17.
 
 
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 611.
+LaTeX Font Warning: Font shape `TU/phv/m/n' undefined
+(Font)              using `TU/lmr/m/n' instead on input line 17.
 
 
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 611.
+LaTeX Font Warning: Font shape `TU/phv/b/n' undefined
+(Font)              using `TU/phv/m/n' instead on input line 18.
+
+) (tikz/image_synthesis
+LaTeX Font Info:    Trying to load font information for TU+pcr on input line 21
+.
+LaTeX Font Info:    No file TUpcr.fd. on input line 21.
 
 
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 612.
-
-
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 612.
-
-
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 612.
-
-
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 613.
-
-File: fig/vo_success_by_axis.png Graphic file (type bmp)
-<fig/vo_success_by_axis.png>
-File: fig/vo_rotation_error_by_axis.png Graphic file (type bmp)
-<fig/vo_rotation_error_by_axis.png>
-File: fig/precision_by_recording.png Graphic file (type bmp)
-<fig/precision_by_recording.png>
-[2]
-Underfull \vbox (badness 2790) has occurred while \output is active []
-
-
-Underfull \vbox (badness 1565) has occurred while \output is active []
-
- [3]
-(midterm.bbl
-
-! LaTeX Error: Something's wrong--perhaps a missing \item.
-
-See the LaTeX manual or LaTeX Companion for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.24 \end{thebibliography}
-                          
-Try typing  <return>  to proceed.
-If that doesn't work, type  X <return>  to quit.
+LaTeX Font Warning: Font shape `TU/pcr/m/n' undefined
+(Font)              using `TU/lmr/m/n' instead on input line 21.
 
 )
+File: fig/camera_motion.png Graphic file (type bmp)
+<fig/camera_motion.png>
 
-LaTeX Warning: File `fig/Xu.jpg' not found on input line 935.
+Underfull \hbox (badness 2096) in paragraph at lines 765--768
+ \TU/pcr/m/n/10 2) VIO with Physical Recordings: [][][] Physical grass
+ []
 
-! Unable to load picture or PDF file 'fig/Xu.jpg'.
-<to be read again> 
-                   }
-l.935 ...eepaspectratio]{fig/Xu.jpg}}]{Jinming Xu}
-                                                  
-The requested image couldn't be read because
-it was not a recognized image format.
+[2] [3] [4
 
+]
+CUTED [- LAST -]
+Extra skip:0.0pt
+Left:0.0pt/0.0pt
+Right:0.0pt/0.0pt
+Split: 0.0pt
+Output:0.0pt
+Pageshrink: 0.0pt
+Pagestretch: 0.0pt
+@colht:696.0pt
+CUTED [output]: 0.0pt
+CUTED [leftcolumn badness]: 0
+CUTED [rightcolumn badness]: 0
+PGFPlots: reading {data/precision_roll.csv}
+PGFPlots: reading {data/precision_roll.csv}
+PGFPlots: reading {data/precision_roll.csv}
+PGFPlots: reading {data/precision_roll.csv}
+PGFPlots: reading {data/precision_x.csv}
+PGFPlots: reading {data/precision_x.csv}
+PGFPlots: reading {data/precision_x.csv}
+PGFPlots: reading {data/precision_x.csv}
+PGFPlots: reading {data/precision_pitch.csv}
+PGFPlots: reading {data/precision_pitch.csv}
+PGFPlots: reading {data/precision_pitch.csv}
+PGFPlots: reading {data/precision_pitch.csv}
+PGFPlots: reading {data/precision_y.csv}
+PGFPlots: reading {data/precision_y.csv}
+PGFPlots: reading {data/precision_y.csv}
+PGFPlots: reading {data/precision_y.csv}
+PGFPlots: reading {data/precision_yaw.csv}
+PGFPlots: reading {data/precision_yaw.csv}
+PGFPlots: reading {data/precision_yaw.csv}
+PGFPlots: reading {data/precision_yaw.csv}
+PGFPlots: reading {data/precision_z.csv}
+PGFPlots: reading {data/precision_z.csv}
+PGFPlots: reading {data/precision_z.csv}
+PGFPlots: reading {data/precision_z.csv}
+PGFPlots: reading {data/vo_success_roll.csv}
+PGFPlots: reading {data/vo_success_roll.csv}
+PGFPlots: reading {data/vo_success_roll.csv}
+PGFPlots: reading {data/vo_success_roll.csv}
+PGFPlots: reading {data/vo_success_x.csv}
+PGFPlots: reading {data/vo_success_x.csv}
+PGFPlots: reading {data/vo_success_x.csv}
+PGFPlots: reading {data/vo_success_x.csv}
+PGFPlots: reading {data/vo_success_pitch.csv}
+PGFPlots: reading {data/vo_success_pitch.csv}
+PGFPlots: reading {data/vo_success_pitch.csv}
+PGFPlots: reading {data/vo_success_pitch.csv}
+PGFPlots: reading {data/vo_success_y.csv}
+PGFPlots: reading {data/vo_success_y.csv}
+PGFPlots: reading {data/vo_success_y.csv}
+PGFPlots: reading {data/vo_success_y.csv}
+PGFPlots: reading {data/vo_success_yaw.csv}
+PGFPlots: reading {data/vo_success_yaw.csv}
+PGFPlots: reading {data/vo_success_yaw.csv}
+PGFPlots: reading {data/vo_success_yaw.csv}
+PGFPlots: reading {data/vo_success_z.csv}
+PGFPlots: reading {data/vo_success_z.csv}
+PGFPlots: reading {data/vo_success_z.csv}
+PGFPlots: reading {data/vo_success_z.csv}
+PGFPlots: reading {data/vo_rotation_roll.csv}
+PGFPlots: reading {data/vo_rotation_roll.csv}
+PGFPlots: reading {data/vo_rotation_roll.csv}
+PGFPlots: reading {data/vo_rotation_roll.csv}
+PGFPlots: reading {data/vo_rotation_x.csv}
+PGFPlots: reading {data/vo_rotation_x.csv}
+PGFPlots: reading {data/vo_rotation_x.csv}
+PGFPlots: reading {data/vo_rotation_x.csv}
+PGFPlots: reading {data/vo_rotation_pitch.csv}
+PGFPlots: reading {data/vo_rotation_pitch.csv}
+PGFPlots: reading {data/vo_rotation_pitch.csv}
+PGFPlots: reading {data/vo_rotation_pitch.csv}
+PGFPlots: reading {data/vo_rotation_y.csv}
+PGFPlots: reading {data/vo_rotation_y.csv}
+PGFPlots: reading {data/vo_rotation_y.csv}
+PGFPlots: reading {data/vo_rotation_y.csv}
+PGFPlots: reading {data/vo_rotation_yaw.csv}
+PGFPlots: reading {data/vo_rotation_yaw.csv}
+PGFPlots: reading {data/vo_rotation_yaw.csv}
+PGFPlots: reading {data/vo_rotation_yaw.csv}
+PGFPlots: reading {data/vo_rotation_z.csv}
+PGFPlots: reading {data/vo_rotation_z.csv}
+PGFPlots: reading {data/vo_rotation_z.csv}
+PGFPlots: reading {data/vo_rotation_z.csv}
+Package pgfplots info on input line 989: Using 'lua backend=false' for axis: x 
+coord trafo unsupported.
+PGFPlots: reading {data/precision_by_recording.csv}
+PGFPlots: reading {data/precision_by_recording.csv}
+PGFPlots: reading {data/precision_by_recording.csv}
+PGFPlots: reading {data/precision_by_recording.csv}
+ [5
 
-! Package graphics Error: Division by 0.
+] [6] [7
 
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.935 ...eepaspectratio]{fig/Xu.jpg}}]{Jinming Xu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-
-! Package graphics Error: Division by 0.
-
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.935 ...eepaspectratio]{fig/Xu.jpg}}]{Jinming Xu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-File: fig/Xu.jpg Graphic file (type bmp)
-<fig/Xu.jpg>
-
-LaTeX Warning: File `fig/Xu.jpg' not found on input line 935.
-
-
-! Package graphics Error: Division by 0.
-
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.935 ...eepaspectratio]{fig/Xu.jpg}}]{Jinming Xu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-
-! Package graphics Error: Division by 0.
-
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.935 ...eepaspectratio]{fig/Xu.jpg}}]{Jinming Xu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-File: fig/Xu.jpg Graphic file (type bmp)
-<fig/Xu.jpg>
-
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 935.
-
-[4]
-
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 944.
-
-
-Underfull \vbox (badness 10000) has occurred while \output is active []
-
- [5]
-
-LaTeX Warning: File `fig/wu.jpg' not found on input line 949.
-
-! Unable to load picture or PDF file 'fig/wu.jpg'.
-<to be read again> 
-                   }
-l.949 ...keepaspectratio]{fig/wu.jpg}}]{Julius Wu}
-                                                  
-The requested image couldn't be read because
-it was not a recognized image format.
-
-
-! Package graphics Error: Division by 0.
-
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.949 ...keepaspectratio]{fig/wu.jpg}}]{Julius Wu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-
-! Package graphics Error: Division by 0.
-
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.949 ...keepaspectratio]{fig/wu.jpg}}]{Julius Wu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-File: fig/wu.jpg Graphic file (type bmp)
-<fig/wu.jpg>
-
-LaTeX Warning: File `fig/wu.jpg' not found on input line 949.
-
-
-! Package graphics Error: Division by 0.
-
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.949 ...keepaspectratio]{fig/wu.jpg}}]{Julius Wu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-
-! Package graphics Error: Division by 0.
-
-See the graphics package documentation for explanation.
-Type  H <return>  for immediate help.
- ...                                              
-                                                  
-l.949 ...keepaspectratio]{fig/wu.jpg}}]{Julius Wu}
-                                                  
-Your command was ignored.
-Type  I <command> <return>  to replace it with another command,
-or  <return>  to continue without it.
-
-File: fig/wu.jpg Graphic file (type bmp)
-<fig/wu.jpg>
-
-LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 949.
+] [8]
+File: fig/Xu.png Graphic file (type bmp)
+<fig/Xu.png>
+File: fig/Xu.png Graphic file (type bmp)
+<fig/Xu.png>
 
 
 LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
-(Font)              using `TU/ptm/bx/n' instead on input line 953.
+(Font)              using `TU/ptm/bx/n' instead on input line 1267.
 
-[6] (midterm.aux)
+File: fig/don.png Graphic file (type bmp)
+<fig/don.png>
+File: fig/don.png Graphic file (type bmp)
+<fig/don.png>
+
+LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
+(Font)              using `TU/ptm/bx/n' instead on input line 1276.
+
+File: fig/wu.png Graphic file (type bmp)
+<fig/wu.png>
+File: fig/wu.png Graphic file (type bmp)
+<fig/wu.png>
+
+LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
+(Font)              using `TU/ptm/bx/n' instead on input line 1285.
+
+
+LaTeX Font Warning: Font shape `TU/ptm/b/n' undefined
+(Font)              using `TU/ptm/bx/n' instead on input line 1289.
+
+[9
+
+
+] (midterm.aux)
 
 LaTeX Font Warning: Some font shapes were not available, defaults substituted.
 
 Package rerunfilecheck Info: File `midterm.out' has not changed.
-(rerunfilecheck)             Checksum: 35C7829BD96480681B218CF2FA0B1FD9;2385.
+(rerunfilecheck)             Checksum: 37823FB9F4B6D72A52740CB7F61890F7;3399.
  )
-Output written on midterm.xdv (6 pages, 189944 bytes).
+Output written on midterm.xdv (9 pages, 596672 bytes).
