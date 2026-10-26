@@ -85,7 +85,11 @@ def _simulated_pairs(cell: Path) -> list[dict[str, object]]:
     return pairs
 
 
-def simulated_figure(recording: str, output: Path) -> None:
+def simulated_figure(
+    recording: str,
+    output: Path,
+    methods: tuple[str, ...] = METHOD_NAMES,
+) -> None:
     cell = REPO / "out" / "simulation" / "combined" / recording
     pairs = _simulated_pairs(cell)
     if not pairs:
@@ -96,13 +100,13 @@ def simulated_figure(recording: str, output: Path) -> None:
 
     source_frames = [pair["source_frame"] for pair in pairs]
     estimates: dict[str, dict[str, list[float | None]]] = {
-        method: {"rvec": [], "t": []} for method in METHOD_NAMES
+        method: {"rvec": [], "t": []} for method in methods
     }
     for pair in pairs:
         image_a = read_gray(pair["image_a"])
         image_b = read_gray(pair["image_b"])
         depth_a = cv2.imread(str(pair["depth_a"]), cv2.IMREAD_UNCHANGED)
-        for method in METHOD_NAMES:
+        for method in methods:
             matched = match_method(method, image_a, image_b)
             kept = select_matches(matched["matches"]).ratio_kept
             estimate = estimate_pose(kept, depth_a, camera_matrix)
@@ -117,7 +121,7 @@ def simulated_figure(recording: str, output: Path) -> None:
     for axis, name in enumerate(AXIS_NAMES):
         axes[0, axis].axhline(truth_rvec[axis], color="0.3", ls="--", lw=1.2, label="truth")
         axes[1, axis].axhline(truth_t[axis], color="0.3", ls="--", lw=1.2, label="truth")
-        for method in METHOD_NAMES:
+        for method in methods:
             rvecs = estimates[method]["rvec"]
             ts = estimates[method]["t"]
             rotation = [None if v is None else v[axis] for v in rvecs]
@@ -148,7 +152,7 @@ def simulated_figure(recording: str, output: Path) -> None:
     fig.savefig(output, dpi=200, bbox_inches="tight")
     plt.close(fig)
     print(f"wrote {output}")
-    for method in METHOD_NAMES:
+    for method in methods:
         rvecs = [v for v in estimates[method]["rvec"] if v is not None]
         ts = [v for v in estimates[method]["t"] if v is not None]
         if not rvecs:
@@ -268,15 +272,25 @@ def sensitivity_figure(dataset: Path, output: Path) -> None:
             )
 
 
-def overlap_figure(dataset: Path, output: Path, ransac_px: float = 2.0) -> None:
+def overlap_figure(
+    dataset: Path,
+    output: Path,
+    ransac_px: float = 2.0,
+    methods: tuple[str, ...] = METHOD_NAMES,
+) -> None:
     """One row per descriptor: IMU and that descriptor on the same axes.
 
     Rotation is the angle of the rotation vector. Translation is its length.
-    The RANSAC threshold is the study default, 2 px.
+    The RANSAC threshold is the study default, 2 px. Columns share a y-axis
+    so the rows can be compared.
     """
     reference = _imu_reference(dataset)
-    fig, axes = plt.subplots(len(METHOD_NAMES), 2, figsize=(11, 9), sharex=True)
-    for row, method in enumerate(METHOD_NAMES):
+    fig, axes = plt.subplots(
+        len(methods), 2, figsize=(11, 2.4 * len(methods)), sharex=True, sharey="col"
+    )
+    if len(methods) == 1:
+        axes = np.asarray([axes])
+    for row, method in enumerate(methods):
         indices, rvecs, ts = _physical_series(dataset, method, ransac_px)
         index = np.asarray(indices)
         visual_angle = np.linalg.norm(np.asarray(rvecs), axis=1)
@@ -313,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=REPO / "docs")
     parser.add_argument(
         "--only",
-        choices=("simulated", "sensitivity", "overlap"),
+        choices=("simulated", "simulated-no-orb", "sensitivity", "overlap", "overlap-no-orb"),
         default=None,
         help="Draw one figure instead of both",
     )
@@ -322,10 +336,22 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     if args.only in (None, "simulated"):
         simulated_figure(args.recording, args.out / "motion_simulated_raw.png")
+    if args.only in (None, "simulated-no-orb"):
+        simulated_figure(
+            args.recording,
+            args.out / "motion_simulated_no_orb.png",
+            methods=tuple(method for method in METHOD_NAMES if method != "orb"),
+        )
     if args.only in (None, "sensitivity"):
         sensitivity_figure(dataset, args.out / "motion_sensitivity.png")
     if args.only in (None, "overlap"):
         overlap_figure(dataset, args.out / "motion_overlap.png")
+    if args.only in (None, "overlap-no-orb"):
+        overlap_figure(
+            dataset,
+            args.out / "motion_overlap_no_orb.png",
+            methods=tuple(method for method in METHOD_NAMES if method != "orb"),
+        )
     return 0
 
 

@@ -1032,9 +1032,39 @@ fifteen, and on recording 153825 the two fractions are 0.892 and 0.850. SIFT has
 recording. BFM's median rotation error is smaller than ORB's on fourteen of the fifteen.
 ORB's median rotation error varies most across recordings.
 
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig/motion_simulated_pairs.png}
+\caption{Per-pair pose under the shared simulated motion on recording 155419, with the commanded motion as the dashed line. Rotation is the rotation vector in degrees and translation is in meters, each split into its three components in the camera frame. Every point is one source frame, so the spread is the frame-to-frame variability that a median over 30 pairs hides. SIFT tracks the commanded motion, BFM scatters around it, ORB departs by more than a degree and by centimeters, and HOG returns no pose on this motion.}
+\label{fig:motion_simulated_pairs}
+\end{figure*}
+
+\subsection{Per-Pair Estimates under the Shared Motion}
+\label{sec:per_pair}
+
+The comparisons above collapse each recording's 30 pairs into one median, and a median hides the frame-to-frame behavior. ORB's median rotation error already runs from $0.152^\circ$ to $1.076^\circ$ across recordings, while SIFT's stays between $0.007^\circ$ and $0.013^\circ$, but neither number shows whether a method sits on the commanded motion or jumps from one pair to the next. Fig.~\ref{fig:motion_simulated_pairs} plots every pair of recording 155419, whose median falls in the middle of ORB's range, against that commanded motion.
+
+The three components separate the methods more sharply than the pooled rotation
+error does. SIFT stays on the commanded motion, with a median component error of
+$0.005^\circ$ in rotation and $0.0003$~m in translation. BFM oscillates about it,
+reaching $0.085^\circ$ and $0.0013$~m. ORB departs by up to $1^\circ$ and by a few
+centimeters, and does so from one source frame to the next rather than drifting,
+which matches its wide spread of median rotation error across recordings. HOG
+returns no pose on any pair of this motion, consistent with its selected-match
+count in Table~\ref{tab:axis_selected}.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig/motion_simulated_no_orb.png}
+\caption{The same pairs as Fig.~\ref{fig:motion_simulated_pairs}, with ORB omitted. ORB sets the scale of that figure, so SIFT and BFM sit on top of the dashed line and cannot be compared with each other. On this scale SIFT follows the commanded motion and BFM wanders around it by a fraction of a degree and about a millimeter. HOG still returns no pose.}
+\label{fig:motion_simulated_no_orb}
+\end{figure*}
+
+Fig.~\ref{fig:motion_simulated_pairs} puts all four methods on one scale, and ORB's departures set that scale, so SIFT and BFM cannot be told apart from the commanded motion. Fig.~\ref{fig:motion_simulated_no_orb} drops ORB. SIFT then lies on the commanded motion, and BFM's oscillation, at most $0.085^\circ$ and $0.0013$~m, is what remains.
+
 \subsection{Findings and Limitations}
 
-This study characterizes appearance matching relevant to $d_i^{app}$ in the proposed reliability model. SIFT provides a consistent pose-estimation baseline under the tested conditions. HOG is competitive under out-of-plane roll and pitch but retains few correct matches under large in-plane yaw. BFM performs well under in-plane rotation but degrades under the tested changes in camera height. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM.
+This study characterizes appearance matching relevant to $d_i^{app}$ in the proposed reliability model. SIFT provides a consistent pose-estimation baseline under the tested conditions. HOG is competitive under out-of-plane roll and pitch but retains few correct matches under large in-plane yaw. BFM performs well under in-plane rotation but degrades under the tested changes in camera height. ORB usually supplies enough matches that agree with one pose, but both its precision and its pose error vary more across recordings than SIFT or BFM. The per-pair view in Subsect.~\ref{sec:per_pair} shows that this variation is frame-to-frame rather than a drift.
 
 These findings are limited to the simulated conditions. Grass is rendered as a rigid plane, so the vegetation-motion term in the Introduction is absent and wind-driven deformation is not measured. Scores under the shared warp differ from one recording to another. Ordering the recordings by median gyro rate does not remove that difference. The source clips differ in scene, exposure, and blur, and the commanded warp does not separate those causes. Depth is the depth of the flat lawn model used to render the second view, not a separate depth estimate, and the pose is estimated from those two views rather than the VIO trajectory in the evaluation plan. The residual, spatial consistency, and the fused score $R_i$ are therefore still unmeasured. The next section outlines the remaining evaluation.
 
