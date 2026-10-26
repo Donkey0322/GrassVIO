@@ -1,13 +1,12 @@
-"""Two-frame RGB-D odometry, following Jinming's ``rgbd_odometry.py``.
+"""Two-frame RGB-D odometry.
 
 Matched pixels in view 0 are lifted to 3D with view-0 depth, then PnP-RANSAC
 finds the motion that puts them where they were matched in view 1. View-1 depth
 is used only afterwards, as an independent metric check. Poses use
 ``P1 = R10 @ P0 + t10`` in meters, the same as the simulator's ``r10`` and ``t10``.
 
-Differences from Jinming's script: the matches come from whichever feature
-method is under test instead of SIFT alone, and the Lowe ratio is applied by the
-caller so every method shares it.
+Matches come from whichever feature method is under test. The Lowe ratio is
+applied by the caller so every method shares it.
 """
 
 # OpenCV's stubs do not fully cover solvePnPRansac.
