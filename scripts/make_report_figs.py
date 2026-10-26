@@ -5,9 +5,8 @@ interpreter at ``C:\\Python314\\python.exe`` works)::
 
     python scripts\\make_report_figs.py
 
-This produces ``docs/fig4_imu_vs_vo.png``. See ``scripts/make_report_figs.md``
-for how the visual-motion side is computed and how to plug in a teammate's
-visual-motion output.
+This produces ``docs/fig4_imu_vs_vo.png``. The visual side is the feature
+front end's ORB two-frame pose. See ``scripts/make_report_figs.md``.
 """
 
 from __future__ import annotations
@@ -37,9 +36,6 @@ COLOR_K = np.array(
     ],
     dtype=float,
 )
-DEPTH_SCALE = 0.001
-
-
 def _load_matrix(row: dict[str, str], prefix: str) -> np.ndarray:
     return np.array(
         [[float(row[f"{prefix}{i}{j}"]) for j in range(3)] for i in range(3)]
@@ -73,24 +69,22 @@ def _frame_rows(dataset: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def _match_orb(gray_a: np.ndarray, gray_b: np.ndarray):
-    orb = cv2.ORB_create(nfeatures=1000)
-    keypoints_a, descriptors_a = orb.detectAndCompute(gray_a, None)
-    keypoints_b, descriptors_b = orb.detectAndCompute(gray_b, None)
-    if descriptors_a is None or descriptors_b is None:
-        return [], []
-    matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False)
-    raw = matcher.knnMatch(descriptors_a, descriptors_b, k=2)
-    matches = [pair[0] for pair in raw if len(pair) == 2 and pair[0].distance < 0.8 * pair[1].distance]
-    return keypoints_a, keypoints_b, matches
-
-
 def _visual_motion(
     dataset: Path,
     index_a: int,
     index_b: int,
 ) -> tuple[np.ndarray, np.ndarray] | None:
-    """Local PnP-RANSAC fallback for the visual side of the comparison."""
+    """Two-frame pose from the feature front end.
+
+    ORB, mutual nearest neighbor, Lowe ratio 0.8, then EPnP-RANSAC on the
+    ratio-test matches that have valid depth. Same convention as the IMU side:
+    ``P1 = R10 P0 + t10``, with ``t10`` in meters in the color frame.
+    """
+    sys.path.insert(0, str(SRC))
+    from features.registry import match_method
+    from features.selection import select_matches
+    from features.vo import estimate_pose
+
     frames = _frame_rows(dataset)
     image_a = cv2.imread(str(dataset / "rgb" / frames[index_a]["filename"]), cv2.IMREAD_GRAYSCALE)
     image_b = cv2.imread(str(dataset / "rgb" / frames[index_b]["filename"]), cv2.IMREAD_GRAYSCALE)
@@ -99,52 +93,18 @@ def _visual_motion(
     )
     if image_a is None or image_b is None or depth_a is None:
         return None
-    keypoints_a, keypoints_b, matches = _match_orb(image_a, image_b)
-    if len(matches) < 8:
+    matched = match_method("orb", image_a, image_b)
+    kept = select_matches(matched["matches"]).ratio_kept
+    estimate = estimate_pose(kept, depth_a, COLOR_K)
+    if not estimate.ok or estimate.rotation is None or estimate.translation is None:
         return None
-
-    points_3d: list[list[float]] = []
-    points_2d: list[list[float]] = []
-    kinv = np.linalg.inv(COLOR_K)
-    height, width = depth_a.shape[:2]
-    for match in matches:
-        u0, v0 = keypoints_a[match.queryIdx].pt
-        u1, v1 = keypoints_b[match.trainIdx].pt
-        row = int(round(v0))
-        col = int(round(u0))
-        if not (0 <= row < height and 0 <= col < width):
-            continue
-        z_m = float(depth_a[row, col]) * DEPTH_SCALE
-        if z_m <= 0.01 or z_m > 5.0:
-            continue
-        point = z_m * (kinv @ np.array([u0, v0, 1.0]))
-        points_3d.append(point.tolist())
-        points_2d.append([u1, v1])
-
-    if len(points_3d) < 8:
-        return None
-    success, rvec, tvec, inliers = cv2.solvePnPRansac(
-        np.asarray(points_3d, dtype=np.float32),
-        np.asarray(points_2d, dtype=np.float32),
-        COLOR_K,
-        None,
-        flags=cv2.SOLVEPNP_ITERATIVE,
-        reprojectionError=2.0,
-        confidence=0.99,
-    )
-    if not success or inliers is None or len(inliers) < 6:
-        return None
-    r10, _ = cv2.Rodrigues(rvec)
-    return r10, tvec.ravel()
+    return estimate.rotation, estimate.translation
 
 
 def fig4(
     dataset: Path | None = None,
     output: Path | None = None,
 ) -> None:
-    # To plug in a teammate's visual-motion output, replace ``_visual_motion``
-    # with a reader for a per-pair (R10, t10) CSV in the same convention
-    # ``P1 = R10 P0 + t10`` (t10 in frame 1, color frame).
     sys.path.insert(0, str(SRC))
     from imu.calibration import motion_imu_to_color
 
@@ -188,14 +148,14 @@ def fig4(
 
     fig, axes = plt.subplots(2, 2, figsize=(11, 6.5))
     axes[0, 0].plot(pair_indices, imu_angle, "o-", ms=3, label="IMU")
-    axes[0, 0].plot(pair_indices, vo_angle, "s-", ms=3, label="visual (PnP)")
+    axes[0, 0].plot(pair_indices, vo_angle, "s-", ms=3, label="visual (ORB)")
     axes[0, 0].set_xlabel("frame pair index")
     axes[0, 0].set_ylabel("rotation angle (deg)")
     axes[0, 0].set_title("Rotation magnitude")
     axes[0, 0].legend(fontsize=8)
 
     axes[0, 1].plot(pair_indices, imu_trans, "o-", ms=3, label="IMU")
-    axes[0, 1].plot(pair_indices, vo_trans, "s-", ms=3, label="visual (PnP)")
+    axes[0, 1].plot(pair_indices, vo_trans, "s-", ms=3, label="visual (ORB)")
     axes[0, 1].set_xlabel("frame pair index")
     axes[0, 1].set_ylabel("translation magnitude (m)")
     axes[0, 1].set_title("Translation magnitude")
