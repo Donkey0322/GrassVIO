@@ -295,8 +295,8 @@ def run_manifest(
             estimate = None
             vo_error = None
             if depth_a is not None and manifest.camera_matrix is not None:
-                # As in Jinming's script, PnP-RANSAC is the geometric check: it gets the
-                # ratio-test matches, not the ones the homography RANSAC already kept.
+                # PnP-RANSAC is the geometric check: it gets the ratio-test matches,
+                # not the ones the homography RANSAC already kept.
                 estimate = estimate_pose(
                     selection.ratio_kept, depth_a, manifest.camera_matrix, depth_b
                 )

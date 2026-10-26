@@ -897,7 +897,7 @@ def write_recordings_report(
         "## Per-recording scores",
         "",
         "A match is correct at ≤ 3 px against the homography. Selection is Lowe 0.8 followed by",
-        "RANSAC homography at 3 px. VO follows Jinming's rgbd_odometry: Lowe-ratio matches,",
+        "RANSAC homography at 3 px. VO uses Lowe-ratio matches,",
         "source depth, EPnP-RANSAC at 2 px, then an iterative refine.",
         _interval_sentence(block),
         "",

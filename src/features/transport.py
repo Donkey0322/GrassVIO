@@ -834,7 +834,7 @@ def write_transport_report(
         "The combined-motion batches move all axes at once, so they cannot rank axes. This study",
         "applies one axis at a time to real frames of all recordings with the same planar",
         "warp. Ground truth is the plane homography; a match is correct at ≤ 3 px. Selection is",
-        "Lowe 0.8 then RANSAC homography at 3 px. VO follows Jinming's rgbd_odometry: Lowe-ratio",
+        "Lowe 0.8 then RANSAC homography at 3 px. VO uses Lowe-ratio",
         "matches, source depth, EPnP-RANSAC at 2 px, then an iterative refine.",
         "",
         "Reproduce:",
