@@ -56,6 +56,7 @@ IMU side: `P1 = R10 P0 + t10`, with `t10` in meters in the color frame.
 ## Output
 
 - `docs/fig4_imu_vs_vo.png`
+- `docs/fig4_components.png` splits rotation and translation into x, y, and z
 - Terminal output: number of frame pairs with a pose, median rotation residual
   (deg), median translation residual (m).
 

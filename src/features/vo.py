@@ -83,6 +83,7 @@ def estimate_pose(
     depth0_mm: np.ndarray,
     camera_matrix: np.ndarray,
     depth1_mm: np.ndarray | None = None,
+    ransac_px: float = RANSAC_PX,
 ) -> PoseEstimate:
     """Camera motion from view 0 to view 1. Zero depth is missing, not a distance."""
     failed = PoseEstimate(len(matches), 0, 0, None, None, None, None)
@@ -102,7 +103,7 @@ def estimate_pose(
         camera_matrix,
         None,
         flags=cv2.SOLVEPNP_EPNP,
-        reprojectionError=RANSAC_PX,
+        reprojectionError=ransac_px,
         confidence=0.999,
         iterationsCount=RANSAC_ITERATIONS,
     )

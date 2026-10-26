@@ -149,50 +149,99 @@ def _visual_motion(
     return estimate.rotation, estimate.translation
 
 
-def fig4(
-    dataset: Path | None = None,
-    output: Path | None = None,
-) -> None:
+def _rotation_vector_deg(rotation: np.ndarray) -> np.ndarray:
+    rvec, _ = cv2.Rodrigues(rotation)
+    return np.degrees(np.asarray(rvec, dtype=np.float64).ravel())
+
+
+def _compare_pairs(recording: Path) -> dict[str, np.ndarray]:
     sys.path.insert(0, str(SRC))
     from imu.calibration import motion_imu_to_color
 
-    recording = dataset or (REPO / "dataset" / "20260926_155419")
     imu_rows = _imu_rows(recording)
-
-    pair_indices: list[int] = []
-    imu_angle: list[float] = []
-    vo_angle: list[float] = []
-    imu_trans: list[float] = []
-    vo_trans: list[float] = []
-    residual_angle: list[float] = []
-    residual_trans: list[float] = []
-
-    for pair_index in range(len(imu_rows)):
-        row = imu_rows[pair_index]
+    kept: dict[str, list[float] | list[list[float]]] = {
+        "index": [],
+        "imu_angle": [],
+        "vo_angle": [],
+        "imu_trans": [],
+        "vo_trans": [],
+        "residual_angle": [],
+        "residual_trans": [],
+        "imu_rvec": [],
+        "vo_rvec": [],
+        "imu_t": [],
+        "vo_t": [],
+    }
+    for pair_index, row in enumerate(imu_rows):
         if int(row["gyro_samples"]) == 0 or int(row["accel_samples"]) == 0:
             continue
-        r_imu = _load_matrix(row, "r10_")
-        t_imu = _load_vec(row, "t10_")
-        r_imu, t_imu = motion_imu_to_color(r_imu, t_imu)
-
+        r_imu, t_imu = motion_imu_to_color(
+            _load_matrix(row, "r10_"), _load_vec(row, "t10_")
+        )
         visual = _visual_motion(recording, pair_index, pair_index + 1)
         if visual is None:
             continue
         r_vo, t_vo = visual
+        kept["index"].append(pair_index)
+        kept["imu_angle"].append(rotation_angle_deg(r_imu))
+        kept["vo_angle"].append(rotation_angle_deg(r_vo))
+        kept["imu_trans"].append(float(np.linalg.norm(t_imu)))
+        kept["vo_trans"].append(float(np.linalg.norm(t_vo)))
+        kept["residual_angle"].append(rotation_error_deg(r_imu, r_vo))
+        kept["residual_trans"].append(float(np.linalg.norm(t_imu - t_vo)))
+        kept["imu_rvec"].append(_rotation_vector_deg(r_imu).tolist())
+        kept["vo_rvec"].append(_rotation_vector_deg(r_vo).tolist())
+        kept["imu_t"].append(np.asarray(t_imu, dtype=np.float64).ravel().tolist())
+        kept["vo_t"].append(np.asarray(t_vo, dtype=np.float64).ravel().tolist())
+    compared = {key: np.asarray(value, dtype=np.float64) for key, value in kept.items()}
+    compared["n_imu"] = np.asarray([len(imu_rows)])
+    return compared
 
-        pair_indices.append(pair_index)
-        imu_angle.append(rotation_angle_deg(r_imu))
-        vo_angle.append(rotation_angle_deg(r_vo))
-        imu_trans.append(float(np.linalg.norm(t_imu)))
-        vo_trans.append(float(np.linalg.norm(t_vo)))
-        residual_angle.append(rotation_error_deg(r_imu, r_vo))
-        residual_trans.append(float(np.linalg.norm(t_imu - t_vo)))
 
-    pair_indices = np.asarray(pair_indices)
-    imu_angle = np.asarray(imu_angle)
-    vo_angle = np.asarray(vo_angle)
-    imu_trans = np.asarray(imu_trans)
-    vo_trans = np.asarray(vo_trans)
+def _plot_components(compared: dict[str, np.ndarray], output: Path) -> None:
+    index = compared["index"]
+    names = ("x", "y", "z")
+    fig, axes = plt.subplots(2, 3, figsize=(12, 6.2), sharex=True)
+    for axis, name in enumerate(names):
+        axes[0, axis].plot(index, compared["imu_rvec"][:, axis], "o-", ms=3, label="IMU")
+        axes[0, axis].plot(index, compared["vo_rvec"][:, axis], "s-", ms=3, label="visual (ORB)")
+        axes[0, axis].set_title(f"Rotation {name}")
+        axes[0, axis].set_ylabel("deg")
+        axes[1, axis].plot(index, compared["imu_t"][:, axis], "o-", ms=3, label="IMU")
+        axes[1, axis].plot(index, compared["vo_t"][:, axis], "s-", ms=3, label="visual (ORB)")
+        axes[1, axis].set_title(f"Translation {name}")
+        axes[1, axis].set_ylabel("m")
+        axes[1, axis].set_xlabel("frame pair index")
+    axes[0, 0].legend(fontsize=8)
+    fig.suptitle(
+        "IMU vs visual components, color frame "
+        f"({len(index)} pairs with a pose)",
+        y=1.02,
+    )
+    fig.tight_layout()
+    fig.savefig(output, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    print(f"wrote {output}")
+    for axis, name in enumerate(names):
+        rotation_gap = np.median(np.abs(compared["imu_rvec"][:, axis] - compared["vo_rvec"][:, axis]))
+        translation_gap = np.median(np.abs(compared["imu_t"][:, axis] - compared["vo_t"][:, axis]))
+        print(f"{name}: median |rotation| {rotation_gap:.3f} deg; median |translation| {translation_gap:.4f} m")
+
+
+def fig4(
+    dataset: Path | None = None,
+    output: Path | None = None,
+) -> None:
+    recording = dataset or (REPO / "dataset" / "20260926_155419")
+    compared = _compare_pairs(recording)
+    pair_indices = compared["index"]
+    imu_angle = compared["imu_angle"]
+    vo_angle = compared["vo_angle"]
+    imu_trans = compared["imu_trans"]
+    vo_trans = compared["vo_trans"]
+    residual_angle = compared["residual_angle"]
+    residual_trans = compared["residual_trans"]
+    n_imu = int(compared["n_imu"][0])
 
     fig, axes = plt.subplots(2, 2, figsize=(11, 6.5))
     axes[0, 0].plot(pair_indices, imu_angle, "o-", ms=3, label="IMU")
@@ -231,10 +280,12 @@ def fig4(
     print(f"wrote {output_path}")
     if len(pair_indices):
         print(
-            f"pairs with a pose: {len(pair_indices)} / {len(imu_rows)}; "
+            f"pairs with a pose: {len(pair_indices)} / {n_imu}; "
             f"median angular residual {np.median(residual_angle):.3f} deg; "
             f"median translation residual {np.median(residual_trans):.4f} m"
         )
+    component_path = output_path.with_name("fig4_components.png")
+    _plot_components(compared, component_path)
 
 
 def main(argv: list[str] | None = None) -> int:
