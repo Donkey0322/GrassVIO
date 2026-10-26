@@ -49,8 +49,9 @@ unreliable.
 
 Each adjacent pair is posed with the feature front end: ORB, mutual nearest
 neighbor, Lowe ratio 0.8, then EPnP-RANSAC on the ratio-test matches that have
-valid depth in the first frame. The convention matches the IMU side:
-`P1 = R10 P0 + t10`, with `t10` in meters in the color frame.
+valid depth in the first frame. The depth image is the depth camera, so it is
+reprojected onto the color image before the pose. The convention matches the
+IMU side: `P1 = R10 P0 + t10`, with `t10` in meters in the color frame.
 
 ## Output
 
