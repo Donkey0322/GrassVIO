@@ -1265,7 +1265,7 @@ def _legacy_distance(recording: str) -> str | None:
     if not summary.is_file():
         return None
     for line in summary.read_text(encoding="utf-8").splitlines():
-        if line.startswith("回起點距離_m:"):
+        if line.startswith("return_distance_m:"):
             value = line.split(":", 1)[1].strip()
             return value or None
     return None
