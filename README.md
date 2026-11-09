@@ -17,11 +17,12 @@ from those products without rerunning the experiment. The current local report i
 
 | Command | Question | Open |
 |---|---|---|
+| `.venv/bin/python scripts/run_experiments.py --all` | Run the five experiments below, in order. Does not delete `out/`. | each report listed below |
 | `.venv/bin/python -m features.study` | Which descriptor still matches under controlled motion? | `out/feature/combined/analysis.md` |
-| `.venv/bin/python -m features.loop_drift` | How far does RGB-D VO drift on a loop, relative to the start and to the gyroscope? | `out/feature/loop_drift/report.md` |
+| `.venv/bin/python -m features.loop_drift --all` | How far does RGB-D VO drift on a loop, relative to the start and to the gyroscope? | `out/feature/loop_drift/report.md` |
 | `.venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic` | Does the same VO separate an exact return, a near return, and an open path? | `out/feature/loop_drift/synthetic/comparison.csv` |
 | `.venv/bin/python -m features.reliability_validation` | Does the landmark score separate wind-moved points from still points when the camera is fixed? | `out/feature/reliability_validation/report.md` |
-| `.venv/bin/python -m features.wind_trajectory` | On a walking take, how does feature selection change the difference from the IMU, with and without visible wind? | `out/feature/wind_trajectory/report.md` |
+| `.venv/bin/python -m features.wind_trajectory --all` | On a walking take, how does feature selection change the difference from the IMU, with and without visible wind? | `out/feature/wind_trajectory/report.md` |
 
 ## Quick start
 
@@ -145,12 +146,23 @@ from that one trajectory as a camera-center distance and relative rotation from 
 The frames are checked against `data/recording_labels/revisits.csv` on every run. Missing
 extracts are made with `extract_bag` into `out/source/<bag>/`.
 
+Eligible recordings come from `data/recording_labels/revisits.csv`: a reviewed return to the
+start, and every `assumed_loop`. A reviewed mid-route revisit is measured on its own and is not
+treated as a return to the start. An unlocated assumed loop keeps a last-frame comparison.
+Changing a frame number in that file changes the evaluation; the recording ids are not listed
+in Python.
+
 ```bash
-# Synthetic exact / near / open routes with ground truth (about 2 minutes)
+.venv/bin/python -m features.loop_drift --list
+.venv/bin/python -m features.loop_drift --bag 20261026_172644
+.venv/bin/python -m features.loop_drift --all
+# Synthetic exact / near / open routes. The texture frame is data/experiments/sources.csv.
 .venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic
-# Three real recordings, run in parallel (about 5 minutes), plus the report
-.venv/bin/python -m features.loop_drift
 ```
+
+`--bag` can be repeated. Its summary is written to `out/feature/loop_drift/selected/` and lists
+only those recordings. `--out` overrides that path. With no `--bag` or `--all`, an interactive
+terminal shows a numbered menu; any other terminal prints the flags and exits.
 
 Outputs in `out/feature/loop_drift/`:
 
@@ -162,10 +174,11 @@ Outputs in `out/feature/loop_drift/`:
   `trajectory.svg`), `trajectory_marked.svg` with the start, revisit, and last frame marked,
   and `orientation.svg` comparing RGB-D rotation with the gyroscope
 
-These recordings start already moving and have no reviewed stationary interval, so IMU position
-is unavailable and is not drawn. The marked plot is the RGB-D path. Rotation is compared in
-`orientation.svg`. A reviewed stationary start, when one exists, adds an IMU position line in
-the same camera frame.
+These recordings start already moving and have no reviewed stationary interval, so the report
+says `position_overlay_available = false` and does not write `trajectory_comparison.svg`.
+`trajectory_marked.svg` is the RGB-D path. `orientation.svg` is rotation versus time.
+A reviewed stationary interval before motion adds `trajectory_comparison.svg`: the IMU
+position and the RGB-D path in the same first camera frame, with no fitted alignment.
 
 A trajectory is reused when its `vo_settings.json` matches; `--force` reruns VO, and `--bag ID`
 limits the run to one recording. Real recordings have no exact ground truth: the report gives
@@ -184,15 +197,17 @@ term set to 1, and the full `reliability`.
 .venv/bin/python -m features.reliability_validation
 ```
 
-Inputs:
+Inputs, all tracked except the raw bags:
 
-- `out/source/20260926_102608b`, `20260926_155419`, `20261007_075947`: simulation sources
-  (frames 20, 20, 30, the same as `features.wind_bias`)
-- `out/feature/reliability/real_wind/084741/tracking_check/scores.csv` and
-  `.../084852/g01_check/scores.csv`: existing real per-point scores, reused as they are
-- `data/recording_labels/wind_point_review.csv`: human review of every real candidate (same part
-  or not, tracking status, exclusion reason), decided from images before reading scores
-- `out/source/20261106_084741`, `20261106_084852`: frames for the zoomed evidence crops
+- `data/experiments/sources.csv`: simulation source recordings and frame numbers
+- `data/<recording>.db3`: extracted into `out/source/` when the frames are missing
+- `data/recording_labels/wind_point_review.csv`: which points are scored, and the human review
+  (same part or not, tracking status, exclusion reason)
+
+If `out/feature/reliability/real_wind/<recording>/scores.csv` is missing, the command tracks
+those reviewed corners with `follow_corners`, scores them, and writes the table before the
+comparison. An older local table, when one is still present, is used only to check that L03
+and the static points still match.
 
 Outputs in `out/feature/reliability_validation/`:
 
@@ -220,24 +235,30 @@ same scorable matches by pixel residual and keeps the same count. `random` draws
 the same set. Each selection re-estimates the pose. The per-pair `basic` IMU prediction used for
 scoring is not the evaluation reference.
 
+Eligible segments come from `data/recording_labels/segments.csv`: reviewed
+`moving` / `handheld_walk` rows labeled `visible_wind` or `no_visible_wind`, in stable or
+uncertain light. Stable and uncertain light are separate. A continuous run that contains both
+wind labels is one combined chain; a run with only one label is still reported. Gaps that are
+not eligible stay out of the chain and are not colored. `--list` prints the current frame
+ranges. Adding a reviewed row changes that list without editing Python.
+
 ```bash
-# About a few minutes. Writes out/feature/wind_trajectory/
-.venv/bin/python -m features.wind_trajectory
+.venv/bin/python -m features.wind_trajectory --list
+.venv/bin/python -m features.wind_trajectory --bag 20261106_085224
+.venv/bin/python -m features.wind_trajectory --all
 ```
 
-Each row is one continuous chain. Inclusive frame indexes, checked against
-`data/recording_labels/segments.csv`:
-
-| Recording | No visible wind | Visible wind | Role |
-|---|---|---|---|
-| `20261106_085224` | 0–94 | 95–209 | main, stable light |
-| `20261106_085301` | 123–184 | 185–229 | main, stable light |
-| `20261106_085301` | — | 230–360 | supplementary, uncertain light |
+`--bag` can be repeated. Its report is written to `out/feature/wind_trajectory/selected/` and
+contains only the selected recordings. `--out` overrides that path. With no `--bag` or `--all`,
+an interactive terminal shows a numbered menu; any other terminal prints the flags and exits.
 
 The plotted RGB-D path uses `off`. The two colors are labeled portions of that one chain.
-These takes have no reviewed stationary start, so the three-way comparison is rotation versus
-time and the spatial plot has no IMU line. A reviewed stationary start adds the IMU position
-line and carries velocity in from rest. Handheld near-still is not treated as zero velocity.
+These takes have no reviewed stationary start, so the report says
+`position_overlay_available = false`. `trajectory_portions.svg` is the RGB-D path only, and
+`orientation.svg` is rotation versus time. A reviewed stationary interval before the take
+writes `trajectory_comparison.svg` with the IMU position and both RGB-D portions, carrying
+velocity in from rest and without resetting the origin at the wind boundary. Handheld
+near-still is not treated as zero velocity.
 
 A custom clip still takes an explicit stationary interval:
 
@@ -250,9 +271,25 @@ A custom clip still takes an explicit stationary interval:
 
 Outputs in `out/feature/wind_trajectory/`:
 
-- `report.md`: main takes and the supplementary interval reported separately
+- `report.md`: stable-light and uncertain-light takes reported separately
 - `<recording>_<start>_<end>/trajectory.csv`, `steps.csv`, `summary.csv`, `notes.txt`
-- `trajectory_portions.svg`, `orientation.svg`, `orientation.csv`
+- `trajectory_portions.svg`, `orientation.svg`, `orientation.csv`, `overlay.txt`
+- `trajectory_comparison.svg` only when `position_overlay_available = true`
+
+## Full run
+
+```bash
+.venv/bin/python scripts/run_experiments.py --all
+```
+
+Order: feature study, synthetic loop validation, real loop comparison, reliability validation,
+wind trajectory comparison. The command stops at the first failure and prints that experiment's
+name. It never deletes or renames `out/`. `.venv/bin/python scripts/run_experiments.py --dry-run`
+prints the five commands.
+
+Required inputs are the bags in `data/*.db3`, the label tables in `data/recording_labels/`, and
+`data/experiments/sources.csv`. Results are written under `out/`. A missing bag, a missing label
+file, or a label row with a non-integer frame stops that experiment with the path and the row.
 
 ## Experiment
 

@@ -23,6 +23,10 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from features.errors import FeatureError  # noqa: E402
+from features.experiment_inputs import source_rows  # noqa: E402
+from features.extracts import ensure_extract  # noqa: E402
+from features.match import list_frames  # noqa: E402
 from simulate.loop_accept import (  # noqa: E402
     DEFAULT_MAX_POSITION_ERROR_M,
     DEFAULT_MAX_ROTATION_ERROR_DEG,
@@ -67,6 +71,15 @@ _ROW_KEYS = (
 )
 
 
+def _default_texture(source_root: Path, data_root: Path) -> Path:
+    recording, frame = source_rows("synthetic_loop")[0]
+    dataset = ensure_extract(recording, source_root, data_root)
+    match = next((item for item in list_frames(dataset) if item.index == frame), None)
+    if match is None:
+        raise FeatureError(f"frame {frame} is not in {dataset / 'rgb_timestamps.csv'}")
+    return dataset / "rgb" / match.filename
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check RGB-D VO and frame-pair verification on known planar routes"
@@ -74,18 +87,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--texture",
         type=Path,
-        default=Path("out/source/20260926_102608b/rgb/000020.png"),
+        default=None,
+        help="Override the texture in data/experiments/sources.csv",
     )
+    parser.add_argument("--source-root", type=Path, default=ROOT / "out" / "source")
+    parser.add_argument("--data", type=Path, default=ROOT / "data")
     parser.add_argument("--out", type=Path, default=Path("out/feature/synthetic_loop"))
     parser.add_argument("--max-position-error-m", type=float, default=DEFAULT_MAX_POSITION_ERROR_M)
     parser.add_argument(
         "--max-rotation-error-deg", type=float, default=DEFAULT_MAX_ROTATION_ERROR_DEG
     )
     args = parser.parse_args(argv)
-    if not args.texture.is_file():
-        print(f"texture not found: {args.texture}", file=sys.stderr)
+    try:
+        texture_path = args.texture or _default_texture(args.source_root, args.data)
+    except FeatureError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
-    texture = load_texture(args.texture)
+    if not texture_path.is_file():
+        print(f"texture not found: {texture_path}", file=sys.stderr)
+        return 1
+    texture = load_texture(texture_path)
+    args.texture = texture_path
     source = str(args.texture)
     args.out.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, str]] = []

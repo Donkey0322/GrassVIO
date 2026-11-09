@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -81,6 +82,7 @@ from .match_reliability import (
     score_match_pairs,
 )
 from .registry import match_method
+from .run_select import choose_recordings, resolved_output, selection_help
 from .selection import select_matches
 from .vo import estimate_pose, format_float64, rotation_angle_deg
 
@@ -937,7 +939,7 @@ def carried_reference(
             "gyro bias "
             f"[{format_float64(float(bias.gyro_bias_rad_s[0]))}, "
             f"{format_float64(float(bias.gyro_bias_rad_s[1]))}, "
-            f"{format_float64(float(bias.gyro_bias_rad_s[2]))}] rad/s，"
+            f"{format_float64(float(bias.gyro_bias_rad_s[2]))}] rad/s, "
             f"{bias.gyro_samples} gyro samples, {bias.accel_samples} accel samples."
         ),
         _extrinsic_line(),
@@ -1108,29 +1110,8 @@ class ReferencePolicy:
     translation_reason: str
 
 
-TAKES = (
-    TakeSpec(
-        "20261106_085224",
-        (
-            ClipSpec("20261106_085224", 0, 94, "main", "stable", "no_visible_wind"),
-            ClipSpec("20261106_085224", 95, 209, "main", "stable", "visible_wind"),
-        ),
-    ),
-    TakeSpec(
-        "20261106_085301",
-        (
-            ClipSpec("20261106_085301", 123, 184, "main", "stable", "no_visible_wind"),
-            ClipSpec("20261106_085301", 185, 229, "main", "stable", "visible_wind"),
-        ),
-    ),
-)
-SUPPLEMENTARY = (
-    TakeSpec(
-        "20261106_085301",
-        (ClipSpec("20261106_085301", 230, 360, "supplementary", "uncertain", "visible_wind"),),
-    ),
-)
-CLIPS = tuple(clip for take in (*TAKES, *SUPPLEMENTARY) for clip in take.clips)
+_WIND_LABELS = {"visible_wind", "no_visible_wind"}
+_LIGHTING = {"stable", "uncertain"}
 PLOT_SELECTION = "off"
 _NO_WIND_COLOR = "#0f766e"
 _WIND_COLOR = "#c2410c"
@@ -1170,6 +1151,87 @@ def read_segments(path: Path) -> list[SegmentRow]:
                 )
             )
     return rows
+
+
+def discover_takes(rows: Sequence[SegmentRow]) -> list[TakeSpec]:
+    """Reviewed handheld walks with a wind label, grouped into continuous chains.
+
+    Stable light and uncertain light stay in separate chains. A chain with both
+    wind labels is a combined comparison. A chain with one label is reported
+    on its own. Frames between eligible segments are not pulled into the chain.
+    """
+    eligible = [
+        row
+        for row in rows
+        if row.review_state == "reviewed"
+        and row.camera_motion == "moving"
+        and row.camera_detail == "handheld_walk"
+        and row.wind in _WIND_LABELS
+        and row.lighting in _LIGHTING
+    ]
+    grouped: dict[tuple[str, str], list[SegmentRow]] = {}
+    order: list[tuple[str, str]] = []
+    for row in eligible:
+        key = (row.recording, row.lighting)
+        if key not in grouped:
+            order.append(key)
+        grouped.setdefault(key, []).append(row)
+    takes: list[TakeSpec] = []
+    for key in order:
+        runs = _contiguous(grouped[key])
+        for run in runs:
+            winds = {row.wind for row in run}
+            role = "combined" if len(winds) == 2 else "per_condition"
+            clips = tuple(
+                ClipSpec(
+                    row.recording,
+                    row.start_frame,
+                    row.end_frame,
+                    role,
+                    row.lighting,
+                    row.wind,
+                )
+                for row in run
+            )
+            takes.append(TakeSpec(run[0].recording, clips))
+    return takes
+
+
+def discover_clips(rows: Sequence[SegmentRow]) -> tuple[ClipSpec, ...]:
+    return tuple(clip for take in discover_takes(rows) for clip in take.clips)
+
+
+def format_take_list(takes: Sequence[TakeSpec]) -> str:
+    lines = ["Eligible walking takes:"]
+    for index, take in enumerate(takes, start=1):
+        portions = "; ".join(
+            f"{clip.wind} {clip.start_frame}-{clip.end_frame}" for clip in take.clips
+        )
+        lines.append(
+            f"{index}. {take.recording}  frames {take.start_frame}-{take.end_frame}  "
+            f"{take.clips[0].lighting} light  {take.role}  {portions}"
+        )
+    return "\n".join(lines)
+
+
+def _contiguous(rows: Sequence[SegmentRow]) -> list[list[SegmentRow]]:
+    ordered = sorted(rows, key=lambda row: row.start_frame)
+    runs: list[list[SegmentRow]] = []
+    for row in ordered:
+        if row.end_frame < row.start_frame:
+            raise FeatureError(
+                f"{row.recording} ends at frame {row.end_frame} before {row.start_frame}."
+            )
+        if runs and row.start_frame <= runs[-1][-1].end_frame:
+            raise FeatureError(
+                f"{row.recording} frames {row.start_frame}-{row.end_frame} overlap "
+                f"{runs[-1][-1].start_frame}-{runs[-1][-1].end_frame}."
+            )
+        if runs and row.start_frame == runs[-1][-1].end_frame + 1:
+            runs[-1].append(row)
+        else:
+            runs.append([row])
+    return runs
 
 
 def check_clip(rows: Sequence[SegmentRow], clip: ClipSpec) -> SegmentRow:
@@ -1253,18 +1315,87 @@ def reference_policy(
     return ReferencePolicy(False, None, None, False, gyro_reason, " ".join(parts))
 
 
+def position_initialization(
+    rows: Sequence[SegmentRow],
+    recording: str,
+    start_frame: int,
+    gyro: Sequence[ImuReading] | None,
+    first_rgb_ns: int | None,
+) -> tuple[bool, str]:
+    """Decide whether an IMU position path has a documented initial velocity.
+
+    A reviewed ``camera_motion=stationary`` interval before the clip is the only
+    source used here. Samples before the first RGB frame are reported, but a
+    low rate or a handheld nearly-still label is not treated as rest.
+    """
+    policy = reference_policy(rows, recording, start_frame)
+    if policy.translation:
+        return (
+            True,
+            "position_overlay_available = true. "
+            f"{policy.translation_reason} "
+            "The IMU position is integrated from that rest, carried through later frames, "
+            "and expressed in the first evaluated camera frame. "
+            "No transform or scale is fit to the RGB-D path.",
+        )
+    return (
+        False,
+        "position_overlay_available = false. "
+        f"{policy.translation_reason} {_imu_lead_text(gyro, first_rgb_ns)} "
+        f"{_opening_text(rows, recording, start_frame)} "
+        "A low gyroscope reading is not a zero-velocity start. "
+        "Velocity is not set to zero at an already-moving clip, "
+        "and the RGB-D VO path is not used to initialize an IMU position.",
+    )
+
+
+def _imu_lead_text(gyro: Sequence[ImuReading] | None, first_rgb_ns: int | None) -> str:
+    if gyro is None or first_rgb_ns is None or len(gyro) < 2:
+        return "Gyroscope timestamps were not available before the first RGB frame."
+    before = [row for row in gyro if row["timestamp_ns"] < first_rgb_ns]
+    if not before:
+        delta_ms = (gyro[0]["timestamp_ns"] - first_rgb_ns) / 1e6
+        return (
+            "No gyroscope sample exists before the first RGB frame. "
+            f"The first gyro sample is {delta_ms:.1f} ms after that frame."
+        )
+    span_ms = (first_rgb_ns - before[0]["timestamp_ns"]) / 1e6
+    return (
+        f"{len(before)} gyroscope samples span {span_ms:.1f} ms before the first RGB frame. "
+        "They are not a reviewed stationary interval, so they are not a zero-velocity start."
+    )
+
+
+def _opening_text(rows: Sequence[SegmentRow], recording: str, start_frame: int) -> str:
+    covering = [
+        row
+        for row in rows
+        if row.recording == recording and row.start_frame <= start_frame <= row.end_frame
+    ]
+    if not covering:
+        return f"No segment covers frame {start_frame}."
+    row = covering[0]
+    return (
+        f"The segment covering frame {start_frame} is camera_motion={row.camera_motion}, "
+        f"camera_detail={row.camera_detail}, review_state={row.review_state}."
+    )
+
+
 def run_comparisons(
     output: Path,
     extracts: Path,
     labels: Path,
     data: Path,
     seed: int = DEFAULT_SEED,
+    takes: Sequence[TakeSpec] | None = None,
+    selection: str = "",
 ) -> None:
     """Run each reviewed take as one chain and write the comparison report."""
     rows = read_segments(labels)
+    chosen = discover_takes(rows) if takes is None else list(takes)
     output.mkdir(parents=True, exist_ok=True)
     written: list[tuple[TakeSpec, Path]] = []
-    for take in (*TAKES, *SUPPLEMENTARY):
+    for take in chosen:
         for clip in take.clips:
             check_clip(rows, clip)
         policy = reference_policy(rows, take.recording, take.start_frame)
@@ -1298,22 +1429,76 @@ def run_comparisons(
                 policy.stationary_end,
                 readings,
             )
-        run(
-            dataset,
-            destination,
-            take.start_frame,
-            take.end_frame,
-            seed=seed,
-            prepared_reference=prepared,
-            gyro_reason=policy.gyro_reason,
-            translation_reason=policy.translation_reason,
-        )
+        if _reusable(destination, take, seed):
+            print(f"reusing {destination}", flush=True)
+        else:
+            run(
+                dataset,
+                destination,
+                take.start_frame,
+                take.end_frame,
+                seed=seed,
+                prepared_reference=prepared,
+                gyro_reason=policy.gyro_reason,
+                translation_reason=policy.translation_reason,
+            )
+            _write_settings(destination, take, seed)
         _check_shared_counts(destination / "steps.csv")
-        write_condition_plots(destination, take)
+        readings = load_recording_imu(dataset)
+        rgb = read_frames(dataset / "rgb_timestamps.csv")
+        available, reason = position_initialization(
+            rows,
+            take.recording,
+            take.start_frame,
+            None if readings is None else readings[0],
+            rgb[0].global_timestamp_ns,
+        )
+        drew = write_condition_plots(destination, take, overlay_available=available)
+        if available and not drew:
+            reason = (
+                "position_overlay_available = false. "
+                "The reviewed stationary interval did not produce numeric IMU positions. "
+                + reason.removeprefix("position_overlay_available = true. ")
+            )
+        (destination / "overlay.txt").write_text(reason + "\n", encoding="utf-8")
         written.append((take, destination))
-    report = _comparison_report(written, seed)
+    report = _comparison_report(written, seed, selection)
     (output / "report.md").write_text(report, encoding="utf-8")
     print(output / "report.md")
+
+
+def _write_settings(destination: Path, take: TakeSpec, seed: int) -> None:
+    payload = {
+        "recording": take.recording,
+        "start_frame": take.start_frame,
+        "end_frame": take.end_frame,
+        "seed": seed,
+        "clips": [
+            [clip.start_frame, clip.end_frame, clip.wind, clip.lighting] for clip in take.clips
+        ],
+    }
+    (destination / "comparison_settings.json").write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _reusable(destination: Path, take: TakeSpec, seed: int) -> bool:
+    """Reuse a chain whose frames and seed match. Do not recompute its poses."""
+    needed = ("trajectory.csv", "steps.csv", "summary.csv")
+    if not all((destination / name).is_file() for name in needed):
+        return False
+    settings = destination / "comparison_settings.json"
+    if settings.is_file():
+        loaded = json.loads(settings.read_text(encoding="utf-8"))
+        return (
+            loaded.get("recording") == take.recording
+            and loaded.get("start_frame") == take.start_frame
+            and loaded.get("end_frame") == take.end_frame
+            and loaded.get("seed") == seed
+        )
+    rows = _read_csv(destination / "trajectory.csv")
+    frames = [int(row["frame"]) for row in rows if row["mode"] == PLOT_SELECTION]
+    return bool(frames) and frames[0] == take.start_frame and frames[-1] == take.end_frame
 
 
 def _check_shared_counts(path: Path) -> None:
@@ -1335,39 +1520,53 @@ def _check_shared_counts(path: Path) -> None:
             )
 
 
-def write_condition_plots(folder: Path, take: TakeSpec) -> None:
-    """Spatial portions plus rotation-versus-time. IMU position is drawn only when estimated."""
+def write_condition_plots(folder: Path, take: TakeSpec, *, overlay_available: bool = False) -> bool:
+    """VO portions, and a position overlay only when an IMU position was estimated."""
     trajectory = _read_csv(folder / "trajectory.csv")
     by_mode: dict[str, list[dict[str, str]]] = {}
     for row in trajectory:
         by_mode.setdefault(row["mode"], []).append(row)
     visual = sorted(by_mode[PLOT_SELECTION], key=lambda row: int(row["frame"]))
     imu = sorted(by_mode["imu"], key=lambda row: int(row["frame"]))
-    series = labeled_series(visual, take.clips)
-    position = imu_position_series(imu)
-    if position is not None:
-        series = [position, *series]
+    portions = labeled_series(visual, take.clips, _vo_position_label)
+    position = imu_position_series(imu) if overlay_available else None
     origin = _center(visual[0])
     end = _center(visual[-1])
     spatial_title = (
-        f"{take.recording} frames {take.start_frame}-{take.end_frame}: RGB-D VO ({PLOT_SELECTION})"
+        f"{take.recording} frames {take.start_frame}-{take.end_frame}: "
+        f"RGB-D VO only ({PLOT_SELECTION})"
     )
     if position is None:
-        spatial_title += "; IMU position unavailable"
+        spatial_title += "; IMU position overlay unavailable"
     write_series_plot(
         folder / "trajectory_portions.svg",
-        series,
+        portions,
         spatial_title,
         origin=origin,
         end=end,
         end_label=f"frame {visual[-1]['frame']}",
     )
+    comparison = folder / "trajectory_comparison.svg"
+    if position is None:
+        comparison.unlink(missing_ok=True)
+    else:
+        write_series_plot(
+            comparison,
+            [position, *portions],
+            (
+                f"{take.recording} frames {take.start_frame}-{take.end_frame}: "
+                "IMU position estimate and RGB-D VO"
+            ),
+            origin=origin,
+            end=end,
+            end_label=f"frame {visual[-1]['frame']}",
+        )
     origin_visual, origin_imu = _shared_orientation_origin(visual, imu)
     covered_imu = [row for row in imu if _has_rotation(row)]
     t0 = int(visual[0]["timestamp_ns"])
     time_series = [
         _time_series(
-            "IMU reference",
+            "Gyroscope",
             _IMU_COLOR,
             covered_imu,
             origin_imu,
@@ -1390,16 +1589,21 @@ def write_condition_plots(folder: Path, take: TakeSpec) -> None:
         f"{take.recording} frames {take.start_frame}-{take.end_frame}: rotation from start",
     )
     _write_orientation_csv(folder / "orientation.csv", visual, imu, take)
+    return position is not None
 
 
 def imu_position_series(rows: Sequence[dict[str, str]]) -> PlotSeries | None:
     """Return the IMU polyline, or None when translation was not estimated."""
     if not rows or any(row["x_m"] == UNAVAILABLE for row in rows):
         return None
-    return _position_series("IMU reference", _IMU_COLOR, rows)
+    return _position_series("IMU position estimate", _IMU_COLOR, rows)
 
 
-def labeled_series(rows: Sequence[dict[str, str]], clips: Sequence[ClipSpec]) -> list[PlotSeries]:
+def labeled_series(
+    rows: Sequence[dict[str, str]],
+    clips: Sequence[ClipSpec],
+    label: Callable[[str], str] | None = None,
+) -> list[PlotSeries]:
     """Color each reviewed label. Consecutive labels share their boundary point."""
     ordered = sorted(rows, key=lambda row: int(row["frame"]))
     by_frame = {int(row["frame"]): row for row in ordered}
@@ -1411,7 +1615,8 @@ def labeled_series(rows: Sequence[dict[str, str]], clips: Sequence[ClipSpec]) ->
         nxt = by_frame.get(int(chosen[-1]["frame"]) + 1)
         if nxt is not None and int(nxt["frame"]) > clip.end_frame:
             chosen = [*chosen, nxt]
-        series.append(_position_series(_wind_label(clip.wind), _wind_color(clip.wind), chosen))
+        namer = label or _wind_label
+        series.append(_position_series(namer(clip.wind), _wind_color(clip.wind), chosen))
     return series
 
 
@@ -1524,15 +1729,19 @@ def _write_orientation_csv(
     )
 
 
-def _comparison_report(written: Sequence[tuple[TakeSpec, Path]], seed: int) -> str:
+def _comparison_report(
+    written: Sequence[tuple[TakeSpec, Path]], seed: int, selection: str = ""
+) -> str:
     lines = [
         "# Moving camera: VO compared with one IMU reference",
         "",
-        "Rerun: `.venv/bin/python -m features.wind_trajectory`",
+        "Rerun: `.venv/bin/python -m features.wind_trajectory --all`",
         "",
         "Each continuous take is one chain. The plotted RGB-D line uses selection `off`.",
         "Visible wind and no visible wind are labeled portions of that chain, "
         "not separate estimates.",
+        "`trajectory_comparison.svg` is written only when a reviewed stationary interval "
+        "supplies the IMU initial velocity. `orientation.svg` is rotation versus time.",
         f"Random seed {seed}. `spatial` is the two-frame neighborhood filter, "
         "not the full temporal model.",
         "",
@@ -1568,22 +1777,31 @@ def _comparison_report(written: Sequence[tuple[TakeSpec, Path]], seed: int) -> s
         "with rotation accumulated from that interval's first frame.",
         "",
     ]
-    main = [(take, path) for take, path in written if take.role == "main"]
-    extra = [(take, path) for take, path in written if take.role == "supplementary"]
-    lines.extend(["## Main comparisons", ""])
-    for take, path in main:
+    if selection:
+        lines.insert(4, selection)
+        lines.insert(5, "")
+    stable = [(take, path) for take, path in written if take.clips[0].lighting == "stable"]
+    uncertain = [(take, path) for take, path in written if take.clips[0].lighting == "uncertain"]
+    lines.extend(["## Stable light", ""])
+    if not stable:
+        lines.append("No stable-light take was selected.")
+        lines.append("")
+    for take, path in stable:
         lines.extend(_take_lines(take, path))
     lines.extend(
         [
-            "## Supplementary comparison",
+            "## Uncertain light",
             "",
-            "Lighting is uncertain, so this interval is not pooled with the two main takes.",
+            "Uncertain light is reported separately from stable light.",
             "",
         ]
     )
-    for take, path in extra:
+    if not uncertain:
+        lines.append("No uncertain-light take was selected.")
+        lines.append("")
+    for take, path in uncertain:
         lines.extend(_take_lines(take, path))
-    lines.extend(_answer_lines(main, extra))
+    lines.extend(_answer_lines(stable, uncertain))
     return "\n".join(lines) + "\n"
 
 
@@ -1601,20 +1819,34 @@ def _take_lines(take: TakeSpec, path: Path) -> list[str]:
             f"Whole-take coverage: {first['comparison_coverage']}."
         ),
         "",
-        f"![Spatial trajectory]({relative}/trajectory_portions.svg)",
+        f"![RGB-D VO only]({relative}/trajectory_portions.svg)",
         "",
-        f"![Rotation from start]({relative}/orientation.svg)",
+        f"![Rotation versus time]({relative}/orientation.svg)",
         "",
     ]
-    if first["translation_reference"] == UNAVAILABLE:
-        lines.append(
-            "IMU position is unavailable, so the spatial plot has no IMU line. "
-            "The orientation plot uses the uncalibrated gyroscope integral."
+    overlay_path = path / "overlay.txt"
+    if overlay_path.is_file():
+        lines.append(overlay_path.read_text(encoding="utf-8").strip())
+    elif first["translation_reference"] == UNAVAILABLE:
+        lines.append("position_overlay_available = false")
+    else:
+        lines.append("position_overlay_available = true")
+    comparison = path / "trajectory_comparison.svg"
+    if comparison.is_file():
+        lines.extend(
+            [
+                "",
+                f"![IMU and RGB-D position overlay]({relative}/trajectory_comparison.svg)",
+                "",
+                "`trajectory_comparison.svg` is the position overlay in meters. "
+                "`orientation.svg` is rotation versus time and is not that overlay.",
+            ]
         )
     else:
         lines.append(
-            "The spatial plot includes the IMU position reference. "
-            "It uses the documented stationary start and is not refit to the visual path."
+            "`trajectory_portions.svg` is the RGB-D path only. "
+            "`orientation.svg` is rotation versus time and is not a position overlay. "
+            "No `trajectory_comparison.svg` was written."
         )
     lines.append("")
     steps = _read_csv(path / "steps.csv")
@@ -1793,7 +2025,7 @@ def _answer_lines(
         "",
         "**(1) Is the neighborhood filter closer to the gyroscope than the other selections?**",
         "",
-        "Main takes, per labeled interval:",
+        "Stable light, per labeled interval:",
     ]
     main_tables: list[tuple[str, list[dict[str, str]]]] = []
     for take, path in main_blocks:
@@ -1807,7 +2039,7 @@ def _answer_lines(
             lines.append(f"- {main_tables[-1][0]}: {_change_line(table)}")
     lines.extend(["", _all_closer(main_tables), ""])
     if extra_blocks:
-        lines.append("Supplementary interval:")
+        lines.append("Uncertain light, kept separate from the stable-light answer:")
         for take, path in extra_blocks:
             steps = _read_csv(path / "steps.csv")
             trajectory = _read_csv(path / "trajectory.csv")
@@ -1897,6 +2129,14 @@ def _wind_label(wind: str) -> str:
     return wind
 
 
+def _vo_position_label(wind: str) -> str:
+    if wind == "no_visible_wind":
+        return "RGB-D VO — No visible wind"
+    if wind == "visible_wind":
+        return "RGB-D VO — Visible wind"
+    return wind
+
+
 def _wind_color(wind: str) -> str:
     if wind == "no_visible_wind":
         return _NO_WIND_COLOR
@@ -1915,14 +2155,30 @@ def _comparison_main(argv: list[str]) -> int:
         prog="python -m features.wind_trajectory",
         description=(
             "Compare off, two-frame spatial, residual, and random selections against one "
-            "IMU reference on the reviewed walking clips with and without visible wind."
+            "IMU reference on reviewed handheld walks with and without visible wind."
         ),
+        epilog=(
+            "selection: --list, repeatable --bag ID, or --all. With no selection, an "
+            "interactive terminal shows a menu; any other terminal prints the flags and exits.\n"
+            "A --bag run writes under <default>/selected unless --out is set.\n"
+            "A custom clip still uses --dataset, --start-frame, --end-frame, and the "
+            "stationary frame flags."
+        ),
+    )
+    default_out = _REPO / "out" / "feature" / "wind_trajectory"
+    parser.add_argument("--list", action="store_true", help="Show eligible takes and exit")
+    parser.add_argument("--all", action="store_true", help="Run every eligible take")
+    parser.add_argument(
+        "--bag",
+        action="append",
+        default=None,
+        help="Run this recording; repeat for several. The summary contains only these.",
     )
     parser.add_argument(
         "--out",
         type=Path,
-        default=_REPO / "out" / "feature" / "wind_trajectory",
-        help="Output directory (default: out/feature/wind_trajectory)",
+        default=None,
+        help="Output directory (default: out/feature/wind_trajectory, or .../selected with --bag)",
     )
     parser.add_argument("--extracts", type=Path, default=_REPO / "out" / "source")
     parser.add_argument("--data", type=Path, default=_REPO / "data")
@@ -1934,7 +2190,32 @@ def _comparison_main(argv: list[str]) -> int:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     args = parser.parse_args(argv)
     try:
-        run_comparisons(args.out, args.extracts, args.labels, args.data, args.seed)
+        takes = discover_takes(read_segments(args.labels))
+        if args.list:
+            print(format_take_list(takes))
+            print(f"Labels: {args.labels}")
+            return 0
+        chosen = choose_recordings(
+            tuple(dict.fromkeys(take.recording for take in takes)), args.bag, args.all
+        )
+        if chosen is None:
+            print(selection_help("python -m features.wind_trajectory"))
+            return 2
+        selected = [take for take in takes if take.recording in chosen]
+        output = resolved_output(default_out, args.out, partial=bool(args.bag) and not args.all)
+        selection = (
+            f"Labels: {args.labels}. Selected: {', '.join(dict.fromkeys(chosen))}."
+        )
+        print(selection)
+        run_comparisons(
+            output,
+            args.extracts,
+            args.labels,
+            args.data,
+            args.seed,
+            selected,
+            selection,
+        )
     except (FeatureError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

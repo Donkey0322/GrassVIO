@@ -11,14 +11,18 @@ import numpy as np
 
 from features.errors import FeatureError
 from features.loop_drift import (
-    LOOPS,
     Attempt,
     Label,
+    LoopSpec,
     Pose,
+    Recording,
+    discover_loops,
     measure,
     read_labels,
     read_trajectory,
     summary_row,
+    write_marked_plot,
+    write_position_overlay,
 )
 from features.match import Frame
 from simulate.transform import euler_rotation
@@ -80,7 +84,10 @@ class MeasureTests(unittest.TestCase):
         self.assertEqual(result.longest_bridge_frames, 2)
         self.assertEqual(result.bridge_exceeded, 1)
         row = summary_row(
-            LOOPS[0], Label("visible_revisit", "visual", "reviewed"), "video_end", result
+            LoopSpec("20261026_172644", "return_to_start", 654, "visual_revisit", "note"),
+            Label("visible_revisit", "visual", "reviewed"),
+            "video_end",
+            result,
         )
         self.assertEqual(row["status"], "unavailable")
         self.assertEqual(row["distance_m"], "")
@@ -89,7 +96,9 @@ class MeasureTests(unittest.TestCase):
 
 class InputTests(unittest.TestCase):
     def test_label_frames_must_match(self) -> None:
-        spec = LOOPS[0]
+        spec = LoopSpec(
+            "20261026_172644", "return_to_start", 654, "visual_revisit", "note"
+        )
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "revisits.csv"
             path.write_text(
@@ -105,7 +114,7 @@ class InputTests(unittest.TestCase):
                 read_labels(path, spec)
 
     def test_unlocated_label_has_no_frames(self) -> None:
-        spec = next(item for item in LOOPS if item.revisit_frame is None)
+        spec = LoopSpec("20261030_174702", "unlocated", None, "assumed_loop_unlocated", "note")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "revisits.csv"
             path.write_text(
@@ -119,6 +128,96 @@ class InputTests(unittest.TestCase):
             path.write_text("frame,timestamp_ns,x_m,y_m,z_m,source_frame\n0,0,0,0,0,\n")
             with self.assertRaises(FeatureError):
                 read_trajectory(path)
+
+
+class OverlayTests(unittest.TestCase):
+    def test_missing_initialization_does_not_draw_a_zero_imu_path(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            frames = tuple(_frames(3))
+            poses = (
+                _pose(0, (0.0, 0.0, 0.0)),
+                _pose(1, (0.2, 0.0, 0.1)),
+                _pose(2, (0.4, 0.1, 0.2)),
+            )
+            end = measure(list(frames), list(poses), [], 0, 2)
+            recording = Recording(
+                LoopSpec("rec", "return_to_start", 2, "visual_revisit", "note"),
+                Label("visible_revisit", "visual", "reviewed"),
+                root,
+                frames,
+                poses,
+                None,
+                end,
+                None,
+                False,
+                imu_positions=np.zeros((3, 3)),
+                position_overlay_available=False,
+                position_overlay_reason="position_overlay_available = false. already moving.",
+            )
+            stale = root / "trajectory_comparison.svg"
+            stale.write_text("<svg>IMU position estimate</svg>", encoding="utf-8")
+            marked = write_marked_plot(recording)
+            overlay = write_position_overlay(recording)
+            marked_text = marked.read_text(encoding="utf-8")
+            reason = (root / "overlay.txt").read_text(encoding="utf-8")
+        self.assertIsNone(overlay)
+        self.assertFalse(stale.is_file())
+        self.assertIn("IMU position overlay unavailable", marked_text)
+        self.assertNotIn("IMU position estimate", marked_text)
+        self.assertIn("Labeled revisit, frame 2", marked_text)
+        self.assertIn("Last frame 2", marked_text)
+        self.assertTrue(reason.startswith("position_overlay_available = false"))
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_current_labels_match_the_three_loops(self) -> None:
+        path = Path(__file__).resolve().parents[1] / "data" / "recording_labels" / "revisits.csv"
+        specs = discover_loops(path)
+        self.assertEqual(
+            [spec.recording for spec in specs],
+            ["20261026_172644", "20261030_174702", "20261030_174818"],
+        )
+        by_id = {spec.recording: spec for spec in specs}
+        self.assertEqual(by_id["20261026_172644"].revisit_frame, 654)
+        self.assertEqual(by_id["20261030_174818"].revisit_frame, 552)
+        self.assertIsNone(by_id["20261030_174702"].revisit_frame)
+        self.assertIn("not a return to the start", by_id["20261030_174702"].note)
+        self.assertEqual(by_id["20261030_174702"].category, "assumed_loop_unlocated")
+
+    def test_a_new_label_changes_the_frame_without_editing_code(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "revisits.csv"
+            path.write_text(
+                "recording,loop_status,revisit_type,first_frame,second_frame,"
+                "first_s,second_s,evidence,evidence_source,review_state\n"
+                "newbag,visible_revisit,return_to_start,0,42,0,1,note,visual,reviewed\n"
+                "newbag,visible_revisit,mid_route,10,80,0,2,note,visual,reviewed\n",
+                encoding="utf-8",
+            )
+            specs = discover_loops(path)
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(specs[0].recording, "newbag")
+        self.assertEqual(specs[0].revisit_frame, 42)
+        kinds = [target.kind for target in specs[0].targets]
+        self.assertEqual(kinds, ["return_to_start", "mid_route"])
+        self.assertEqual(specs[0].targets[1].frame, 80)
+        self.assertIn("not a return to the start", specs[0].targets[1].note)
+
+    def test_a_bad_frame_is_an_error(self) -> None:
+        from features.errors import FeatureError
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "revisits.csv"
+            path.write_text(
+                "recording,loop_status,revisit_type,first_frame,second_frame,"
+                "first_s,second_s,evidence,evidence_source,review_state\n"
+                "newbag,visible_revisit,return_to_start,0,soon,0,1,note,visual,reviewed\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(FeatureError) as raised:
+                discover_loops(path)
+        self.assertIn("not integers", str(raised.exception))
 
 
 if __name__ == "__main__":

@@ -29,12 +29,14 @@ import numpy as np
 
 from . import wind_bias
 from .errors import FeatureError
+from .experiment_inputs import source_rows
+from .extracts import ensure_extract
 from .follow import follow_corners
+from .real_wind_scores import ensure_real_scores, regression_note
 from .wind import wind_position
 from .wind_bias import (
     BIAS_DEGREES,
     METHODS,
-    SOURCES,
     BiasSlice,
     ImageExperiment,
     PointRow,
@@ -51,10 +53,27 @@ METHOD_NAMES = {
     "full": "full reliability",
 }
 FUSED_CUES = ("spatial", "deformation", "persistence", "depth", "appearance")
-SCORE_TABLES = {
-    "20261106_084741": Path("084741/tracking_check/scores.csv"),
-    "20261106_084852": Path("084852/g01_check/scores.csv"),
-}
+
+
+def run_simulation(
+    source_root: Path,
+    data_root: Path,
+    out: Path,
+    command: str,
+) -> tuple[list[ImageExperiment], list[dict[int, KnownMotion]]]:
+    from simulate.camera import COLOR
+
+    experiments: list[ImageExperiment] = []
+    for recording, frame_index in source_rows("wind_bias"):
+        ensure_extract(recording, source_root, data_root)
+        index, path, gray = wind_bias.load_source(source_root, recording, frame_index)
+        experiments.append(
+            wind_bias.evaluate_gray(
+                gray, COLOR.matrix(), recording=recording, frame_index=index, path=str(path)
+            )
+        )
+    wind_bias.write_report(experiments, out, command)
+    return experiments, [motions_for(experiment) for experiment in experiments]
 REVIEW_FIELDS = (
     "recording",
     "source_frame",
@@ -305,23 +324,6 @@ def simulation_rows(experiment: ImageExperiment, motions: dict[int, KnownMotion]
     return rows
 
 
-def run_simulation(
-    source_root: Path, out: Path, command: str
-) -> tuple[list[ImageExperiment], list[dict[int, KnownMotion]]]:
-    from simulate.camera import COLOR
-
-    experiments: list[ImageExperiment] = []
-    for recording, frame_index in SOURCES:
-        index, path, gray = wind_bias.load_source(source_root, recording, frame_index)
-        experiments.append(
-            wind_bias.evaluate_gray(
-                gray, COLOR.matrix(), recording=recording, frame_index=index, path=str(path)
-            )
-        )
-    wind_bias.write_report(experiments, out, command)
-    return experiments, [motions_for(experiment) for experiment in experiments]
-
-
 def same_outputs(fresh: Path, reference: Path) -> str:
     """Compare the regenerated wind_bias tables with an earlier run."""
     names = ("points.csv", "summary.csv")
@@ -357,13 +359,10 @@ ScoreKey = tuple[str, int, int, str, int]
 
 
 def read_scores(real_wind: Path) -> tuple[dict[ScoreKey, dict[str, str]], dict[str, Path]]:
-    """Existing per-point scores keyed by recording, pair, point, and corner."""
+    """Per-point scores keyed by recording, pair, point, and corner."""
     table: dict[ScoreKey, dict[str, str]] = {}
-    used: dict[str, Path] = {}
-    for recording, relative in SCORE_TABLES.items():
-        path = real_wind / relative
-        if not path.is_file():
-            continue
+    used = _score_paths(real_wind)
+    for recording, path in used.items():
         used[recording] = path
         with path.open(newline="", encoding="utf-8") as handle:
             for row in csv.DictReader(handle):
@@ -377,6 +376,23 @@ def read_scores(real_wind: Path) -> tuple[dict[ScoreKey, dict[str, str]], dict[s
                 key = (recording, int(source), int(target), row["point_id"], int(corner))
                 table[key] = row
     return table, used
+
+
+def _score_paths(real_wind: Path) -> dict[str, Path]:
+    found: dict[str, Path] = {}
+    if real_wind.is_dir():
+        for child in sorted(path for path in real_wind.iterdir() if path.is_dir()):
+            candidate = child / "scores.csv"
+            if candidate.is_file():
+                found[child.name] = candidate
+    legacy = {
+        "20261106_084741": real_wind / "084741" / "tracking_check" / "scores.csv",
+        "20261106_084852": real_wind / "084852" / "g01_check" / "scores.csv",
+    }
+    for recording, path in legacy.items():
+        if recording not in found and path.is_file():
+            found[recording] = path
+    return found
 
 
 def real_rows(
@@ -735,17 +751,19 @@ def main(argv: list[str] | None = None) -> int:
         description=(
             "Wind-scene reliability check. Reruns features.wind_bias unchanged, adds "
             "per-region denominators and known-warp tracking checks, and joins the "
-            "existing real per-point scores with the human review table."
+            "real per-point scores with the human review table. Missing scores are "
+            "regenerated from the review and the extracted recordings."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "inputs:\n"
-            "  out/source/<bag>/                    extracts (wind_bias sources, evidence crops)\n"
-            "  out/feature/reliability/real_wind/   existing per-point score tables\n"
-            "  data/recording_labels/wind_point_review.csv  human review\n"
-            "outputs (under --out):\n"
+            "  data/<bag>.db3                         raw recording, extracted when needed\n"
+            "  data/experiments/sources.csv           synthetic source frames\n"
+            "  data/recording_labels/wind_point_review.csv  human review and point selection\n"
+            "outputs (under --out and --real-wind):\n"
             "  simulation_comparison.csv  simulation_points.csv  real_points.csv  report.md\n"
             "  simulation/wind_bias/      regenerated wind_bias tables\n"
+            "  <real-wind>/<recording>/scores.csv\n"
             "  real/evidence/             zoomed crops (local only)\n"
         ),
     )
@@ -753,8 +771,15 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, default=_REPO / "out" / "feature" / "reliability_validation"
     )
     parser.add_argument("--source-root", type=Path, default=_REPO / "out" / "source")
+    parser.add_argument("--data", type=Path, default=_REPO / "data")
     parser.add_argument(
         "--real-wind", type=Path, default=_REPO / "out" / "feature" / "reliability" / "real_wind"
+    )
+    parser.add_argument(
+        "--score-reference",
+        type=Path,
+        default=_REPO / "out" / "feature" / "reliability" / "real_wind",
+        help="Earlier local score tables, used only to check the regenerated numbers",
     )
     parser.add_argument(
         "--review",
@@ -774,8 +799,9 @@ def main(argv: list[str] | None = None) -> int:
         command += " --out " + shlex.quote(str(out))
     try:
         reviews = read_review(args.review)
+        ensure_real_scores(args.review, args.source_root, args.data, args.real_wind)
         experiments, motions = run_simulation(
-            args.source_root, out / "simulation" / "wind_bias", command
+            args.source_root, args.data, out / "simulation" / "wind_bias", command
         )
         reproduced = same_outputs(out / "simulation" / "wind_bias", args.reference)
         sim = [
@@ -805,6 +831,12 @@ def main(argv: list[str] | None = None) -> int:
         skipped,
         command,
     )
+    note = regression_note(args.real_wind, args.score_reference)
+    report_path = out / "report.md"
+    report_path.write_text(
+        report_path.read_text(encoding="utf-8") + "\n" + note + "\n", encoding="utf-8"
+    )
+    print(note)
     for name in ("report.md", "simulation_comparison.csv", "real_points.csv"):
         print(out / name)
     return 0

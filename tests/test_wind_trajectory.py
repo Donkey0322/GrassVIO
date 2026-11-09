@@ -11,14 +11,21 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from features.loop_vo import _equal_aspect, _mappers
 from features.wind_trajectory import (
-    CLIPS,
+    ClipSpec,
+    TakeSpec,
     check_clip,
+    discover_clips,
+    discover_takes,
     imu_position_series,
+    position_initialization,
     read_segments,
     reference_policy,
     run,
+    write_condition_plots,
 )
+from imu.types import ImuReading
 from simulate.camera import COLOR
 
 
@@ -88,7 +95,7 @@ class MovingStartTests(unittest.TestCase):
     def test_reviewed_clips_have_no_rest_velocity(self) -> None:
         labels = Path(__file__).resolve().parents[1] / "data" / "recording_labels" / "segments.csv"
         rows = read_segments(labels)
-        for clip in CLIPS:
+        for clip in discover_clips(rows):
             check_clip(rows, clip)
             policy = reference_policy(rows, clip.recording, clip.start_frame)
             self.assertFalse(policy.calibrated)
@@ -180,8 +187,288 @@ class MovingStartTests(unittest.TestCase):
             ]
         )
         assert series is not None
-        self.assertEqual(series.name, "IMU reference")
+        self.assertEqual(series.name, "IMU position estimate")
         self.assertEqual(series.positions.shape, (2, 3))
+
+
+class PositionOverlayTests(unittest.TestCase):
+    def test_current_recordings_have_no_defensible_initial_velocity(self) -> None:
+        labels = Path(__file__).resolve().parents[1] / "data" / "recording_labels" / "segments.csv"
+        rows = read_segments(labels)
+        first_rgb = 1_000_000_000
+        gyro = [
+            ImuReading(
+                timestamp_ns=first_rgb + 30_000_000,
+                angular_velocity=(0.0, 0.0, 0.0),
+                linear_acceleration=(0.0, 0.0, 0.0),
+            ),
+            ImuReading(
+                timestamp_ns=first_rgb + 35_000_000,
+                angular_velocity=(0.0, 0.0, 0.0),
+                linear_acceleration=(0.0, 0.0, 0.0),
+            ),
+        ]
+        starts = (
+            ("20261026_172644", 0),
+            ("20261030_174818", 0),
+            ("20261030_174702", 0),
+            ("20261106_085224", 0),
+            ("20261106_085301", 123),
+            ("20261106_085301", 230),
+        )
+        for recording, start in starts:
+            available, reason = position_initialization(rows, recording, start, gyro, first_rgb)
+            self.assertFalse(available, recording)
+            self.assertTrue(reason.startswith("position_overlay_available = false"))
+            self.assertIn("No gyroscope sample exists before the first RGB frame", reason)
+            self.assertIn("not used to initialize an IMU position", reason)
+            self.assertIn("camera_motion=moving", reason)
+        walking = position_initialization(rows, "20261106_085301", 185, gyro, first_rgb)[1]
+        self.assertIn("0-57", walking)
+        self.assertIn("zero velocity", walking)
+
+    def test_missing_initialization_writes_no_overlay_and_no_zero_line(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            take = TakeSpec(
+                "rec",
+                (
+                    ClipSpec("rec", 0, 1, "main", "stable", "no_visible_wind"),
+                    ClipSpec("rec", 2, 3, "main", "stable", "visible_wind"),
+                ),
+            )
+            _trajectory_csv(root / "trajectory.csv", imu_position=None)
+            stale = root / "trajectory_comparison.svg"
+            stale.write_text("<svg>IMU position estimate 0,0,0</svg>", encoding="utf-8")
+            drew = write_condition_plots(root, take, overlay_available=False)
+            portions = (root / "trajectory_portions.svg").read_text(encoding="utf-8")
+            orientation = (root / "orientation.svg").read_text(encoding="utf-8")
+        self.assertFalse(drew)
+        self.assertFalse(stale.is_file())
+        self.assertIn("RGB-D VO — No visible wind", portions)
+        self.assertIn("RGB-D VO — Visible wind", portions)
+        self.assertNotIn("IMU position estimate", portions)
+        self.assertNotIn('stroke="#334155" stroke-width="2.5"', portions)
+        self.assertIn("rotation from start", orientation)
+        self.assertNotIn("IMU position estimate", orientation)
+
+    def test_supported_initialization_overlays_without_resetting_the_boundary(self) -> None:
+        from features.wind_trajectory import SegmentRow
+
+        rows = [
+            SegmentRow(
+                "rec", 0, 4, "stationary", "tripod_still", "no_visible_wind", "stable", "reviewed"
+            ),
+            SegmentRow(
+                "rec", 5, 8, "moving", "handheld_walk", "visible_wind", "stable", "reviewed"
+            ),
+        ]
+        available, reason = position_initialization(rows, "rec", 5, None, None)
+        self.assertTrue(available)
+        self.assertTrue(reason.startswith("position_overlay_available = true"))
+        self.assertIn("No transform or scale", reason)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            take = TakeSpec(
+                "rec",
+                (
+                    ClipSpec("rec", 0, 1, "main", "stable", "no_visible_wind"),
+                    ClipSpec("rec", 2, 3, "main", "stable", "visible_wind"),
+                ),
+            )
+            centers = {
+                0: (0.0, 0.0, 0.0),
+                1: (0.4, 0.1, 0.2),
+                2: (0.9, 0.2, 0.5),
+                3: (1.2, 0.3, 0.8),
+            }
+            imu = {
+                0: (0.0, 0.0, 0.0),
+                1: (0.2, 0.0, 0.1),
+                2: (0.5, 0.05, 0.3),
+                3: (0.7, 0.08, 0.4),
+            }
+            _trajectory_csv(root / "trajectory.csv", imu_position=imu, visual=centers)
+            drew = write_condition_plots(root, take, overlay_available=True)
+            text = (root / "trajectory_comparison.svg").read_text(encoding="utf-8")
+        self.assertTrue(drew)
+        self.assertIn("IMU position estimate", text)
+        self.assertIn("RGB-D VO — No visible wind", text)
+        self.assertIn("RGB-D VO — Visible wind", text)
+        calm, wind, imu_lines = _colored_lines(text)
+        self.assertEqual(calm[-1], wind[0])
+        self.assertNotEqual(wind[0], calm[0])
+        expected = _panel_points(
+            [imu[0], imu[1], imu[2], imu[3]],
+            [centers[0], centers[1], centers[2], centers[3]],
+            0,
+            2,
+        )
+        self.assertEqual(imu_lines, expected)
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_current_labels_keep_the_reviewed_walks(self) -> None:
+        labels = Path(__file__).resolve().parents[1] / "data" / "recording_labels" / "segments.csv"
+        takes = discover_takes(read_segments(labels))
+        described = [
+            (
+                take.recording,
+                take.start_frame,
+                take.end_frame,
+                take.clips[0].lighting,
+                take.role,
+            )
+            for take in takes
+        ]
+        self.assertIn(("20261106_085224", 0, 209, "stable", "combined"), described)
+        self.assertIn(("20261106_085224", 470, 523, "uncertain", "per_condition"), described)
+        self.assertIn(("20261106_085301", 123, 229, "stable", "combined"), described)
+        self.assertIn(("20261106_085301", 230, 431, "uncertain", "combined"), described)
+        stable = next(
+            take
+            for take in takes
+            if take.recording == "20261106_085224" and take.start_frame == 0
+        )
+        self.assertEqual(
+            [(clip.start_frame, clip.end_frame, clip.wind) for clip in stable.clips],
+            [(0, 94, "no_visible_wind"), (95, 209, "visible_wind")],
+        )
+
+    def test_a_new_segment_changes_the_chain(self) -> None:
+        from features.wind_trajectory import SegmentRow
+
+        rows = [
+            SegmentRow(
+                "fresh", 0, 4, "moving", "handheld_walk", "no_visible_wind", "stable", "reviewed"
+            ),
+            SegmentRow(
+                "fresh", 5, 9, "moving", "handheld_walk", "visible_wind", "stable", "reviewed"
+            ),
+            SegmentRow(
+                "fresh", 20, 24, "moving", "handheld_walk", "visible_wind", "uncertain", "reviewed"
+            ),
+            SegmentRow(
+                "fresh", 10, 12, "moving", "handheld_slow", "visible_wind", "stable", "reviewed"
+            ),
+        ]
+        takes = discover_takes(rows)
+        self.assertEqual(
+            [(take.start_frame, take.end_frame, take.role) for take in takes],
+            [(0, 9, "combined"), (20, 24, "per_condition")],
+        )
+
+
+def _identity() -> dict[str, str]:
+    return {
+        "r00": "1",
+        "r01": "0",
+        "r02": "0",
+        "r10": "0",
+        "r11": "1",
+        "r12": "0",
+        "r20": "0",
+        "r21": "0",
+        "r22": "1",
+    }
+
+
+def _trajectory_csv(
+    path: Path,
+    imu_position: dict[int, tuple[float, float, float]] | None,
+    visual: dict[int, tuple[float, float, float]] | None = None,
+) -> None:
+    if visual is None:
+        visual = {0: (0.0, 0.0, 0.0), 1: (0.2, 0.0, 0.1), 2: (0.5, 0.1, 0.2), 3: (0.7, 0.1, 0.4)}
+    fields = [
+        "mode",
+        "frame",
+        "timestamp_ns",
+        "x_m",
+        "y_m",
+        "z_m",
+        "r00",
+        "r01",
+        "r02",
+        "r10",
+        "r11",
+        "r12",
+        "r20",
+        "r21",
+        "r22",
+        "imu_position_difference_m",
+        "imu_rotation_difference_deg",
+    ]
+    rows: list[dict[str, str]] = []
+    for frame, center in visual.items():
+        row = {
+            "mode": "off",
+            "frame": str(frame),
+            "timestamp_ns": str(frame * 33_000_000),
+            "x_m": str(center[0]),
+            "y_m": str(center[1]),
+            "z_m": str(center[2]),
+            **_identity(),
+            "imu_position_difference_m": "",
+            "imu_rotation_difference_deg": "0",
+        }
+        rows.append(row)
+        imu_center = None if imu_position is None else imu_position[frame]
+        imu_row = {
+            "mode": "imu",
+            "frame": str(frame),
+            "timestamp_ns": str(frame * 33_000_000),
+            "x_m": "unavailable" if imu_center is None else str(imu_center[0]),
+            "y_m": "unavailable" if imu_center is None else str(imu_center[1]),
+            "z_m": "unavailable" if imu_center is None else str(imu_center[2]),
+            **_identity(),
+            "imu_position_difference_m": "unavailable",
+            "imu_rotation_difference_deg": "0",
+        }
+        rows.append(imu_row)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _colored_lines(text: str) -> tuple[list[str], list[str], list[str]]:
+    import re
+
+    found: dict[str, list[tuple[str, str]]] = {"#0f766e": [], "#c2410c": [], "#334155": []}
+    pattern = re.compile(
+        r'x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)" '
+        r'stroke="([^"]+)" stroke-width="2.5"'
+    )
+    for match in pattern.finditer(text):
+        color = match.group(5)
+        if color not in found or len(found[color]) >= 3:
+            continue
+        found[color].append(
+            (f"{match.group(1)},{match.group(2)}", f"{match.group(3)},{match.group(4)}")
+        )
+    calm = [found["#0f766e"][0][0], *[item[1] for item in found["#0f766e"][:2]]]
+    wind = [found["#c2410c"][0][0], found["#c2410c"][0][1]]
+    imu = [found["#334155"][0][0], *[item[1] for item in found["#334155"][:3]]]
+    return calm, wind, imu
+
+
+def _panel_points(
+    imu: list[tuple[float, float, float]],
+    visual: list[tuple[float, float, float]],
+    x_axis: int,
+    y_axis: int,
+) -> list[str]:
+    xs = [point[x_axis] for point in (*imu, *visual)]
+    ys = [point[y_axis] for point in (*imu, *visual)]
+    x_low, x_high, y_low, y_high = _equal_aspect(
+        np.asarray(xs, dtype=np.float64),
+        np.asarray(ys, dtype=np.float64),
+        480,
+        460,
+    )
+    sx, sy = _mappers(80, 56, 480, 460, x_low, x_high, y_low, y_high)
+    return [f"{sx(point[x_axis]):.1f},{sy(point[y_axis]):.1f}" for point in imu]
 
 
 if __name__ == "__main__":

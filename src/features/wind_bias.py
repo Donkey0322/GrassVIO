@@ -51,11 +51,11 @@ METHOD_LABELS = {
     "temporal_off": "T=1",
     "full": "full",
 }
-SOURCES = (
-    ("20260926_102608b", 20),
-    ("20260926_155419", 20),
-    ("20261007_075947", 30),
-)
+def source_list() -> tuple[tuple[str, int], ...]:
+    """Synthetic source frames from data/experiments/sources.csv."""
+    from .experiment_inputs import source_rows
+
+    return tuple(source_rows("wind_bias"))
 _REPO = Path(__file__).resolve().parents[2]
 
 
@@ -279,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     from simulate.camera import COLOR
 
     results: list[ImageExperiment] = []
-    for recording, frame_index in SOURCES:
+    for recording, frame_index in source_list():
         index, path, gray = load_source(root, recording, frame_index)
         results.append(
             evaluate_gray(

@@ -29,12 +29,11 @@ from typing import cast
 
 import numpy as np
 
-from extract_bag.cdr import BagError
-from extract_bag.main import extract
 from imu.trajectory import integrate_orientation
 from imu.types import ImuReading
 
 from .errors import FeatureError
+from .extracts import ensure_extract
 from .loop_vo import (
     REASON_BRIDGE,
     PlotMark,
@@ -50,8 +49,9 @@ from .loop_vo import (
     write_trajectory_plot,
 )
 from .match import Frame
+from .run_select import choose_recordings, resolved_output, selection_help
 from .vo import format_float64, rotation_angle_deg
-from .wind_trajectory import read_segments, reference_policy
+from .wind_trajectory import position_initialization, read_segments, reference_policy
 
 _REPO = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = _REPO / "out" / "feature" / "loop_drift"
@@ -78,8 +78,13 @@ CATEGORY_TEXT = {
     "visual_revisit": "reviewed visual return to the start",
     "assumed_loop_visible_return": "assumed_loop; reviewed view of the start area",
     "assumed_loop_unlocated": "assumed_loop; return to the start is not located",
+    "mid_route": "reviewed mid-route revisit, not a return to the start",
 }
-KIND_TEXT = {"labeled_revisit": "labeled revisit", "video_end": "last frame"}
+KIND_TEXT = {
+    "labeled_revisit": "labeled revisit",
+    "mid_route": "mid-route revisit",
+    "video_end": "last frame",
+}
 
 SUMMARY_FIELDS = (
     "recording",
@@ -111,41 +116,38 @@ SUMMARY_FIELDS = (
 
 
 @dataclass(frozen=True)
+class LoopTarget:
+    """One labeled return. A mid-route target is not a return to the start."""
+
+    kind: str
+    frame: int | None
+    first_frame: int | None
+    loop_status: str
+    source: str
+    review_state: str
+    note: str
+
+
+@dataclass(frozen=True)
 class LoopSpec:
-    """One recording, the revisits.csv row it relies on, and its labelled revisit frame."""
+    """One recording and the labeled returns discovered from revisits.csv."""
 
     recording: str
     revisit_type: str
     revisit_frame: int | None
     category: str
     note: str
+    targets: tuple[LoopTarget, ...] = ()
 
 
-LOOPS = (
-    LoopSpec(
-        "20261026_172644",
-        "return_to_start",
-        654,
-        "visual_revisit",
-        "reviewed return to the start area",
-    ),
-    LoopSpec(
-        "20261030_174818",
-        "return_to_start",
-        552,
-        "assumed_loop_visible_return",
-        "assumed_loop; reviewed frame 552 shows the start area",
-    ),
-    LoopSpec(
-        "20261030_174702",
-        "unlocated",
-        None,
-        "assumed_loop_unlocated",
-        "assumed_loop; the frame that returns to the start is not located. "
-        "The last-frame row is the start-to-end pose under that assumption. "
-        "186-750 is a mid-route revisit candidate that still needs review, "
-        "not a return to the start",
-    ),
+_REVISIT_FIELDS = (
+    "recording",
+    "loop_status",
+    "revisit_type",
+    "first_frame",
+    "second_frame",
+    "evidence_source",
+    "review_state",
 )
 
 
@@ -191,6 +193,208 @@ class Measure:
     bridged_steps: int
     longest_bridge_frames: int
     bridge_exceeded: int
+
+
+def discover_loops(path: Path) -> list[LoopSpec]:
+    """Eligible loops from revisits.csv, in file order.
+
+    A reviewed ``return_to_start`` and every ``assumed_loop`` row are eligible.
+    A reviewed ``mid_route`` is evaluated on its own and is not treated as a
+    return to the start. Other rows are left out.
+    """
+    if not path.is_file():
+        raise FeatureError(f"label table not found: {path}")
+    grouped: dict[str, list[dict[str, str]]] = {}
+    order: list[str] = []
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        missing = [name for name in _REVISIT_FIELDS if name not in (reader.fieldnames or [])]
+        if missing:
+            raise FeatureError(f"{path} is missing columns: {', '.join(missing)}")
+        for line, row in enumerate(reader, start=2):
+            recording = (row.get("recording") or "").strip()
+            if not recording:
+                raise FeatureError(f"{path}:{line} has an empty recording id.")
+            _checked_frames(path, line, row)
+            if recording not in grouped:
+                order.append(recording)
+            grouped.setdefault(recording, []).append(row)
+    specs: list[LoopSpec] = []
+    for recording in order:
+        spec = _loop_spec(path, recording, grouped[recording])
+        if spec is not None:
+            specs.append(spec)
+    if not specs:
+        raise FeatureError(
+            f"{path} has no eligible loop. Add a reviewed return_to_start "
+            "or an assumed_loop row."
+        )
+    return specs
+
+
+def format_loop_list(specs: Sequence[LoopSpec]) -> str:
+    lines = ["Eligible loop recordings:"]
+    for index, spec in enumerate(specs, start=1):
+        lines.append(f"{index}. {spec.recording}  {spec.note}")
+    return "\n".join(lines)
+
+
+def _checked_frames(path: Path, line: int, row: dict[str, str]) -> None:
+    first = (row.get("first_frame") or "").strip()
+    second = (row.get("second_frame") or "").strip()
+    if not first and not second:
+        return
+    if not first or not second:
+        raise FeatureError(
+            f"{path}:{line} {row.get('recording')} has only one of first_frame and second_frame. "
+            "Fill both, or leave both empty for an unlocated return."
+        )
+    try:
+        start, end = int(first), int(second)
+    except ValueError as exc:
+        raise FeatureError(
+            f"{path}:{line} frames {first!r} and {second!r} are not integers."
+        ) from exc
+    if end < start:
+        raise FeatureError(f"{path}:{line} second_frame {end} is before first_frame {start}.")
+
+
+def _frame(row: dict[str, str], name: str) -> int | None:
+    text = (row.get(name) or "").strip()
+    return None if not text else int(text)
+
+
+def _loop_spec(path: Path, recording: str, rows: Sequence[dict[str, str]]) -> LoopSpec | None:
+    returns = [
+        row
+        for row in rows
+        if row.get("revisit_type") == "return_to_start"
+        and row.get("review_state") == "reviewed"
+        and row.get("loop_status") in {"visible_revisit", "assumed_loop"}
+    ]
+    assumed = [row for row in rows if row.get("loop_status") == "assumed_loop"]
+    unlocated = [row for row in assumed if row.get("revisit_type") == "unlocated"]
+    mid_reviewed = [
+        row
+        for row in rows
+        if row.get("revisit_type") == "mid_route" and row.get("review_state") == "reviewed"
+    ]
+    mid_pending = [
+        row
+        for row in rows
+        if row.get("revisit_type") == "mid_route" and row.get("review_state") != "reviewed"
+    ]
+    if not returns and not assumed and not mid_reviewed:
+        return None
+    for row in returns:
+        if _frame(row, "first_frame") != 0 or _frame(row, "second_frame") is None:
+            raise FeatureError(
+                f"{path}: {recording} reviewed return_to_start must name frames 0 and "
+                "the revisit frame."
+            )
+    if len(returns) > 1:
+        raise FeatureError(f"{path}: {recording} has more than one reviewed return_to_start.")
+    if unlocated and returns:
+        raise FeatureError(
+            f"{path}: {recording} has both a located return and an unlocated assumed loop."
+        )
+    for row in unlocated:
+        if _frame(row, "first_frame") is not None:
+            raise FeatureError(
+                f"{path}: {recording} unlocated assumed loop has frames. "
+                "Clear them, or set revisit_type to return_to_start."
+            )
+    targets: list[LoopTarget] = []
+    if returns:
+        row = returns[0]
+        frame = _frame(row, "second_frame")
+        if row.get("loop_status") == "assumed_loop":
+            category = "assumed_loop_visible_return"
+            note = f"assumed loop, reviewed return at frame {frame}"
+        else:
+            category = "visual_revisit"
+            note = f"reviewed return to the start at frame {frame}"
+        targets.append(
+            LoopTarget(
+                "return_to_start",
+                frame,
+                0,
+                row.get("loop_status", ""),
+                row.get("evidence_source", ""),
+                row.get("review_state", ""),
+                note,
+            )
+        )
+        revisit_type = "return_to_start"
+        revisit_frame = frame
+    elif unlocated:
+        row = unlocated[0]
+        category = "assumed_loop_unlocated"
+        note = "assumed loop, no located return frame"
+        if mid_pending:
+            spans = ", ".join(
+                f"{_frame(item, 'first_frame')}-{_frame(item, 'second_frame')}"
+                for item in mid_pending
+            )
+            note += (
+                f". Mid-route {spans} is {mid_pending[0].get('review_state')} "
+                "and is not a return to the start"
+            )
+        targets.append(
+            LoopTarget(
+                "unlocated",
+                None,
+                None,
+                row.get("loop_status", ""),
+                row.get("evidence_source", ""),
+                row.get("review_state", ""),
+                note,
+            )
+        )
+        revisit_type = "unlocated"
+        revisit_frame = None
+    else:
+        category = "mid_route"
+        note = "reviewed mid-route revisit, not a return to the start"
+        revisit_type = "mid_route"
+        revisit_frame = None
+    for row in mid_reviewed:
+        first = _frame(row, "first_frame")
+        second = _frame(row, "second_frame")
+        if first is None or second is None:
+            raise FeatureError(
+                f"{path}: {recording} reviewed mid_route is missing its frame numbers."
+            )
+        targets.append(
+            LoopTarget(
+                "mid_route",
+                second,
+                first,
+                row.get("loop_status", ""),
+                row.get("evidence_source", ""),
+                row.get("review_state", ""),
+                f"mid-route revisit frames {first}-{second}, not a return to the start",
+            )
+        )
+        if revisit_frame is None and not unlocated:
+            revisit_frame = second
+    if not targets:
+        return None
+    primary = targets[0]
+    if returns:
+        full_note = primary.note
+    elif unlocated:
+        full_note = primary.note
+    else:
+        full_note = "; ".join(target.note for target in targets)
+    return LoopSpec(
+        recording,
+        revisit_type,
+        revisit_frame,
+        category,
+        full_note,
+        tuple(targets),
+    )
 
 
 def read_labels(path: Path, spec: LoopSpec) -> Label:
@@ -370,22 +574,11 @@ class Recording:
     end: Measure
     revisit_to_end: Measure | None
     reused: bool
+    target_results: tuple[tuple[LoopTarget, Measure], ...] = ()
     imu_positions: np.ndarray | None = None
     imu_note: str = ""
-
-
-def ensure_extract(recording: str, source_root: Path, data_root: Path) -> Path:
-    dataset = source_root / recording
-    if (dataset / "rgb_timestamps.csv").is_file():
-        return dataset
-    bag = data_root / f"{recording}.db3"
-    if not bag.is_file():
-        raise FeatureError(f"no extract at {dataset} and no recording at {bag}")
-    try:
-        extract(bag, dataset, False)
-    except BagError as exc:
-        raise FeatureError(f"extracting {bag} failed: {exc}") from exc
-    return dataset
+    position_overlay_available: bool = False
+    position_overlay_reason: str = ""
 
 
 def vo_command(dataset: Path, output: Path) -> str:
@@ -455,14 +648,65 @@ def load_recording(
     poses = tuple(read_trajectory(folder / "trajectory.csv"))
     attempts = read_attempts(folder / "attempts.csv")
     start = frames[0].index
-    revisit = None
-    revisit_to_end = None
     end = measure(frames, poses, attempts, start, frames[-1].index)
-    if spec.revisit_frame is not None:
+    measured: list[tuple[LoopTarget, Measure]] = []
+    for target in spec.targets:
+        if target.frame is None:
+            continue
+        measured.append((target, measure(frames, poses, attempts, start, target.frame)))
+    revisit = next((item for target, item in measured if target.kind == "return_to_start"), None)
+    if revisit is None and spec.revisit_frame is not None and not spec.targets:
         revisit = measure(frames, poses, attempts, start, spec.revisit_frame)
-        if revisit.available:
-            revisit_to_end = measure(frames, poses, attempts, spec.revisit_frame, frames[-1].index)
-    return Recording(spec, label, folder, frames, poses, revisit, end, revisit_to_end, reused)
+    revisit_to_end = None
+    if revisit is not None and revisit.available:
+        revisit_to_end = measure(frames, poses, attempts, revisit.target_index, frames[-1].index)
+    return Recording(
+        spec,
+        label,
+        folder,
+        frames,
+        poses,
+        revisit,
+        end,
+        revisit_to_end,
+        reused,
+        tuple(measured),
+    )
+
+
+def _plot_marks(recording: Recording) -> list[PlotMark]:
+    marks: list[PlotMark] = []
+    targets = recording.spec.targets
+    if not targets and recording.spec.revisit_frame is not None:
+        marks.append(
+            PlotMark(
+                recording.spec.revisit_frame,
+                f"Labeled revisit, frame {recording.spec.revisit_frame}",
+                _REVISIT_COLOR,
+            )
+        )
+    for target in targets:
+        if target.frame is None:
+            continue
+        if target.kind == "mid_route":
+            marks.append(
+                PlotMark(
+                    target.frame,
+                    f"Mid-route revisit, frame {target.frame}",
+                    "#0369a1",
+                )
+            )
+        elif target.kind == "return_to_start":
+            marks.append(
+                PlotMark(
+                    target.frame,
+                    f"Labeled revisit, frame {target.frame}",
+                    _REVISIT_COLOR,
+                )
+            )
+    end = recording.frames[-1].index
+    marks.append(PlotMark(end, f"Last frame {end}", _END_COLOR))
+    return marks
 
 
 def write_marked_plot(recording: Recording) -> Path:
@@ -477,54 +721,91 @@ def write_marked_plot(recording: Recording) -> Path:
         )
         for pose in recording.poses
     ]
-    marks: list[PlotMark] = []
-    if recording.spec.revisit_frame is not None:
-        marks.append(
-            PlotMark(
-                recording.spec.revisit_frame,
-                f"Labeled revisit, frame {recording.spec.revisit_frame}",
-                _REVISIT_COLOR,
-            )
-        )
-    end = recording.frames[-1].index
-    marks.append(PlotMark(end, f"Last frame {end}", _END_COLOR))
+    marks = _plot_marks(recording)
     path = recording.folder / "trajectory_marked.svg"
-    extra: list[PlotSeries] = []
-    if recording.imu_positions is not None:
-        indexes = [node.index for node in nodes]
-        gaps = tuple(indexes[index + 1] - indexes[index] > 1 for index in range(len(indexes) - 1))
-        extra.append(PlotSeries("IMU reference", "#334155", recording.imu_positions, gaps))
+    if recording.position_overlay_available:
+        title = f"{recording.spec.recording}: RGB-D VO, labeled revisit, and last frame"
+    else:
+        title = (
+            f"{recording.spec.recording}: RGB-D VO only; IMU position overlay unavailable. "
+            "Labeled revisit and last frame"
+        )
     write_trajectory_plot(
         path,
         nodes,
         bridge_flags(nodes, recording.frames),
-        f"{recording.spec.recording}: RGB-D VO, labeled revisit, and last frame",
+        title,
         marks,
-        extra,
+    )
+    return path
+
+
+def write_position_overlay(recording: Recording) -> Path | None:
+    """Draw IMU and RGB-D positions together only when the IMU path was initialized."""
+    path = recording.folder / "trajectory_comparison.svg"
+    (recording.folder / "overlay.txt").write_text(
+        recording.position_overlay_reason + "\n", encoding="utf-8"
+    )
+    if not recording.position_overlay_available or recording.imu_positions is None:
+        path.unlink(missing_ok=True)
+        return None
+    nodes = [
+        TrajectoryNode(
+            pose.index,
+            pose.timestamp_ns,
+            pose.source_index,
+            pose.rotation,
+            -pose.rotation @ pose.center,
+            pose.center,
+        )
+        for pose in recording.poses
+    ]
+    marks = _plot_marks(recording)
+    indexes = [node.index for node in nodes]
+    gaps = tuple(indexes[index + 1] - indexes[index] > 1 for index in range(len(indexes) - 1))
+    write_trajectory_plot(
+        path,
+        nodes,
+        bridge_flags(nodes, recording.frames),
+        f"{recording.spec.recording}: IMU position estimate and RGB-D VO",
+        marks,
+        [PlotSeries("IMU position estimate", "#334155", recording.imu_positions, gaps)],
     )
     return path
 
 
 def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Path) -> Recording:
     """Add the gyro comparison. Draw an IMU position line only when one was estimated."""
+    rows = read_segments(segments_path)
+    readings = load_recording_imu(dataset)
+    start = recording.frames[0].index if recording.frames else 0
+    first_rgb = recording.frames[0].global_timestamp_ns if recording.frames else None
+    available, reason = position_initialization(
+        rows,
+        recording.spec.recording,
+        start,
+        None if readings is None else readings[0],
+        first_rgb,
+    )
     poses = recording.poses
     if len(poses) < 2:
         return replace(
             recording,
+            position_overlay_available=False,
+            position_overlay_reason=reason,
             imu_note="Fewer than two localized frames, so no gyroscope comparison was written.",
         )
-    readings = load_recording_imu(dataset)
     if readings is None:
         return replace(
             recording,
+            position_overlay_available=False,
+            position_overlay_reason=reason,
             imu_note="gyro.csv or accel.csv is missing, so no gyroscope comparison was written.",
         )
     stamps = [pose.timestamp_ns for pose in poses]
     covered, first_gyro_ns = _covered_stamps(readings[0], stamps)
     rotations = integrate_orientation(readings[0], covered)
-    policy = reference_policy(
-        read_segments(segments_path), recording.spec.recording, poses[0].index
-    )
+    policy = reference_policy(rows, recording.spec.recording, poses[0].index)
     positions = None
     uncovered = [pose.index for pose in poses if pose.timestamp_ns not in rotations]
     if (
@@ -582,15 +863,11 @@ def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Pat
     )
     marks: list[tuple[float, str, str]] = []
     by_index = {pose.index: pose for pose in poses}
-    if recording.spec.revisit_frame is not None and recording.spec.revisit_frame in by_index:
-        revisit = by_index[recording.spec.revisit_frame]
-        marks.append(
-            (
-                (revisit.timestamp_ns - origin_ns) / 1e9,
-                f"Labeled revisit, frame {revisit.index}",
-                _REVISIT_COLOR,
-            )
-        )
+    for plot_mark in _plot_marks(recording):
+        if plot_mark.index not in by_index or plot_mark.index == poses[-1].index:
+            continue
+        pose = by_index[plot_mark.index]
+        marks.append(((pose.timestamp_ns - origin_ns) / 1e9, plot_mark.label, plot_mark.color))
     last = poses[-1]
     marks.append(((last.timestamp_ns - origin_ns) / 1e9, f"Last frame {last.index}", _END_COLOR))
     write_orientation_plot(
@@ -639,8 +916,22 @@ def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Pat
             f"zero. The orientation plot uses frame {origin.index} as the shared start."
         )
     if positions is None:
+        available = False
+        if reason.startswith("position_overlay_available = true"):
+            reason = (
+                "position_overlay_available = false. "
+                "The reviewed stationary interval did not produce an IMU position "
+                "for every localized frame. "
+                + reason.removeprefix("position_overlay_available = true. ")
+            )
         note += " IMU position is unavailable and is not drawn."
-    return replace(recording, imu_positions=positions, imu_note=note)
+    return replace(
+        recording,
+        imu_positions=positions,
+        imu_note=note,
+        position_overlay_available=available and positions is not None,
+        position_overlay_reason=reason,
+    )
 
 
 def _covered_stamps(
@@ -753,6 +1044,7 @@ def write_report(
     synthetic: Sequence[SyntheticRoute],
     synthetic_root: Path,
     command: str,
+    selection: str = "",
 ) -> None:
     lines = [
         "# Loop recordings: accumulated RGB-D drift",
@@ -769,9 +1061,10 @@ def write_report(
         "- Real recordings have no exact ground truth. A label says the image returns to an area;",
         "  the camera pose can still differ. The table is an estimated pose relative to the start.",
         "- `assumed_loop` labels are kept. They are project assumptions, not measured closures.",
-        "- The gyroscope comparison uses the same timestamps and the same start pose.",
-        "  IMU position is drawn only when a reviewed stationary interval supplies "
-        "the initial velocity.",
+        "- The gyroscope comparison in `orientation.svg` is rotation versus time.",
+        "  An IMU position path is drawn in `trajectory_comparison.svg` only when a reviewed",
+        "  stationary interval supplies the initial velocity. Otherwise",
+        "  `position_overlay_available = false` and the marked plot is RGB-D VO only.",
         "",
         "## Recordings",
         "",
@@ -779,9 +1072,18 @@ def write_report(
         "| Localized/expected | Last success | Failed attempts | Bridges |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
+    if selection:
+        lines.insert(2, selection)
+        lines.insert(3, "")
     for recording in recordings:
-        for kind, result in _targets(recording):
-            label = f"{CATEGORY_TEXT[recording.spec.category]}; {recording.label.review_state}"
+        for kind, result, target in _targets(recording):
+            category = (
+                "mid_route"
+                if target is not None and target.kind == "mid_route"
+                else recording.spec.category
+            )
+            review = target.review_state if target is not None else recording.label.review_state
+            label = f"{CATEGORY_TEXT[category]}; {review}"
             lines.append(
                 f"| {recording.spec.recording} | {KIND_TEXT[kind]}, frame {result.target_index} "
                 f"| {result.target_time_s:.2f} | {label} "
@@ -810,11 +1112,15 @@ def write_report(
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _targets(recording: Recording) -> list[tuple[str, Measure]]:
-    targets: list[tuple[str, Measure]] = []
-    if recording.revisit is not None:
-        targets.append(("labeled_revisit", recording.revisit))
-    targets.append(("video_end", recording.end))
+def _targets(recording: Recording) -> list[tuple[str, Measure, LoopTarget | None]]:
+    targets: list[tuple[str, Measure, LoopTarget | None]] = []
+    if recording.target_results:
+        for target, result in recording.target_results:
+            kind = "labeled_revisit" if target.kind == "return_to_start" else target.kind
+            targets.append((kind, result, target))
+    elif recording.revisit is not None:
+        targets.append(("labeled_revisit", recording.revisit, None))
+    targets.append(("video_end", recording.end, None))
     return targets
 
 
@@ -865,14 +1171,18 @@ def _recording_section(recording: Recording) -> list[str]:
         f"bridge limit exceeded {end.bridge_exceeded} times."
     )
     lines.append(f"- IMU: {recording.imu_note}")
-    if recording.imu_positions is None:
+    lines.append(f"- {recording.position_overlay_reason}")
+    if recording.position_overlay_available:
         lines.append(
-            "- IMU position is unavailable and is not drawn. "
-            "The marked plot is the RGB-D camera path only. "
-            "Rotation is compared with the gyroscope in `orientation.svg`."
+            "- `trajectory_comparison.svg` is the IMU and RGB-D position overlay in meters. "
+            "`orientation.svg` is rotation versus time."
         )
     else:
-        lines.append("- IMU position is drawn with the RGB-D path in `trajectory_marked.svg`.")
+        lines.append(
+            "- `trajectory_marked.svg` is the RGB-D camera path only. "
+            "`orientation.svg` is rotation versus time and is not a position overlay. "
+            "No `trajectory_comparison.svg` was written."
+        )
     legacy = _legacy_distance(spec.recording)
     if legacy is not None:
         lines.append(
@@ -880,18 +1190,21 @@ def _recording_section(recording: Recording) -> list[str]:
             f"recorded a return distance of {legacy} m."
         )
     reused = " Reused an existing trajectory with the same settings." if recording.reused else ""
-    lines.extend(
-        [
-            f"- Output:{reused} `{_shown(recording.folder)}/` "
-            "(`trajectory.csv`, `attempts.csv`, `summary.txt`, `trajectory_marked.svg`, "
-            "`orientation.svg`, `orientation.csv`).",
-            "",
-            f"![{spec.recording} trajectory]({spec.recording}/trajectory_marked.svg)",
-            "",
-            f"![{spec.recording} orientation]({spec.recording}/orientation.svg)",
-            "",
-        ]
-    )
+    files = "`trajectory.csv`, `attempts.csv`, `summary.txt`, `trajectory_marked.svg`"
+    if recording.position_overlay_available:
+        files += ", `trajectory_comparison.svg`"
+    files += ", `orientation.svg`, `orientation.csv`, `overlay.txt`"
+    lines.append(f"- Output:{reused} `{_shown(recording.folder)}/` ({files}).")
+    lines.append("")
+    lines.append(f"![{spec.recording} trajectory]({spec.recording}/trajectory_marked.svg)")
+    lines.append("")
+    if recording.position_overlay_available:
+        lines.append(
+            f"![{spec.recording} position overlay]({spec.recording}/trajectory_comparison.svg)"
+        )
+        lines.append("")
+    lines.append(f"![{spec.recording} orientation]({spec.recording}/orientation.svg)")
+    lines.append("")
     return lines
 
 
@@ -992,31 +1305,38 @@ def _vector(value: tuple[float, float, float] | None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
-    names = [spec.recording for spec in LOOPS]
     parser = argparse.ArgumentParser(
         prog="python -m features.loop_drift",
         description=(
-            "Run SIFT frame-to-frame RGB-D VO (reliability off, stride 1) over each loop "
-            "recording and report the estimated pose of the labelled revisit frame and the "
+            "Run SIFT frame-to-frame RGB-D VO (reliability off, stride 1) over each eligible "
+            "loop recording and report the estimated pose of each labeled return and the "
             "last frame relative to frame 0."
         ),
         epilog=(
+            "selection: --list, repeatable --bag ID, or --all. With no selection, an "
+            "interactive terminal shows a menu; any other terminal prints the flags and exits.\n"
             "outputs: <out>/<recording>/ (trajectory.csv, attempts.csv, summary.txt, "
             "trajectory.svg, trajectory_marked.svg, orientation.svg), "
             "<out>/summary.csv, <out>/report.md, "
             "<out>/synthetic_summary.csv when --synthetic holds results. "
+            "A --bag run writes under <default>/selected unless --out is set. "
             "A trajectory is reused when <out>/<recording>/vo_settings.json matches; "
             "--force reruns it."
         ),
     )
+    parser.add_argument("--list", action="store_true", help="Show eligible recordings and exit")
+    parser.add_argument("--all", action="store_true", help="Run every eligible recording")
     parser.add_argument(
         "--bag",
         action="append",
-        choices=names,
-        help="Only this recording; repeat for several (default: all three)",
+        default=None,
+        help="Run this recording; repeat for several. The summary contains only these.",
     )
     parser.add_argument(
-        "--out", type=Path, default=DEFAULT_OUT, help="default: out/feature/loop_drift"
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory (default: out/feature/loop_drift, or .../selected with --bag)",
     )
     parser.add_argument(
         "--extracts",
@@ -1054,11 +1374,38 @@ def main(argv: list[str] | None = None) -> int:
     if args.jobs < 1:
         print("error: --jobs must be >= 1", file=sys.stderr)
         return 1
-    chosen = set(args.bag or names)
-    specs = [spec for spec in LOOPS if spec.recording in chosen]
-    out: Path = args.out
     try:
-        labels = {spec.recording: read_labels(args.labels, spec) for spec in specs}
+        catalog = discover_loops(args.labels)
+    except FeatureError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.list:
+        print(format_loop_list(catalog))
+        print(f"Labels: {args.labels}")
+        return 0
+    try:
+        chosen = choose_recordings(tuple(spec.recording for spec in catalog), args.bag, args.all)
+    except FeatureError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if chosen is None:
+        print(selection_help("python -m features.loop_drift"))
+        return 2
+    specs = [spec for spec in catalog if spec.recording in chosen]
+    out = resolved_output(DEFAULT_OUT, args.out, partial=bool(args.bag) and not args.all)
+    selection = (
+        f"Labels: {args.labels}. Selected: {', '.join(spec.recording for spec in specs)}."
+    )
+    print(selection)
+    try:
+        labels = {
+            spec.recording: Label(
+                spec.targets[0].loop_status,
+                spec.targets[0].source,
+                spec.targets[0].review_state,
+            )
+            for spec in specs
+        }
         datasets = {
             spec.recording: ensure_extract(spec.recording, args.extracts, args.data)
             for spec in specs
@@ -1092,18 +1439,32 @@ def main(argv: list[str] | None = None) -> int:
             for spec in specs
         ]
         rows = [
-            summary_row(recording.spec, recording.label, kind, result)
+            summary_row(
+                recording.spec,
+                Label(
+                    target.loop_status,
+                    target.source,
+                    target.review_state,
+                )
+                if target is not None
+                else recording.label,
+                kind,
+                result,
+            )
             for recording in recordings
-            for kind, result in _targets(recording)
+            for kind, result, target in _targets(recording)
         ]
         out.mkdir(parents=True, exist_ok=True)
         plots = [write_marked_plot(recording) for recording in recordings]
+        overlays = [write_position_overlay(recording) for recording in recordings]
         write_summary(out / "summary.csv", rows)
         synthetic = load_synthetic(args.synthetic) if args.synthetic.is_dir() else []
         if synthetic:
             write_synthetic_summary(out / "synthetic_summary.csv", synthetic)
         command = shlex.join([".venv/bin/python", "-m", "features.loop_drift", *arguments])
-        write_report(out / "report.md", recordings, synthetic, args.synthetic, command)
+        write_report(
+            out / "report.md", recordings, synthetic, args.synthetic, command, selection
+        )
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -1114,6 +1475,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  synthetic: {out / 'synthetic_summary.csv'}")
     for plot in plots:
         print(f"  plot:      {plot}")
+    for overlay in overlays:
+        if overlay is not None:
+            print(f"  overlay:   {overlay}")
     return 0
 
 
