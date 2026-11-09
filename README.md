@@ -156,6 +156,10 @@ in Python.
 .venv/bin/python -m features.loop_drift --list
 .venv/bin/python -m features.loop_drift --bag 20261026_172644
 .venv/bin/python -m features.loop_drift --all
+# Opt-in IMU position overlay. A reviewed stationary start is still preferred.
+# This writes under out/feature/loop_drift/assumed_zero_velocity/ and leaves the
+# default report unchanged.
+.venv/bin/python -m features.loop_drift --assume-zero-initial-velocity
 # Synthetic exact / near / open routes. The texture frame is data/experiments/sources.csv.
 .venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic
 ```
@@ -179,6 +183,23 @@ says `position_overlay_available = false` and does not write `trajectory_compari
 `trajectory_marked.svg` is the RGB-D path. `orientation.svg` is rotation versus time.
 A reviewed stationary interval before motion adds `trajectory_comparison.svg`: the IMU
 position and the RGB-D path in the same first camera frame, with no fitted alignment.
+
+`--assume-zero-initial-velocity` is the opt-in path for a recording with no reviewed
+stationary start. It sets IMU velocity to zero once, at the earliest RGB timestamp covered
+by both the gyroscope and the accelerometer, and carries that velocity forward. Gyro bias
+stays zero. Gravity is the mean specific force over the next 0.5 s, and the report labels
+that estimate as a heuristic because the camera may already be moving. The position gap is
+the distance between the two estimates under those assumptions, not a ground-truth error.
+The run is written separately:
+
+- `out/feature/loop_drift/assumed_zero_velocity/report.md`
+- `out/feature/loop_drift/assumed_zero_velocity/<recording>/trajectory_comparison.svg`
+- `out/feature/loop_drift/assumed_zero_velocity/<recording>/imu_position.csv`
+
+The overlay legend is `RGB-D VO` and `IMU estimate (assumed zero initial velocity)`, with
+the start, labeled revisit, and last frame marked. `orientation.svg` stays rotation versus
+time. `--all` and `--bag` still select the recordings. `--bag` writes under
+`assumed_zero_velocity/selected/` unless `--out` is set.
 
 A trajectory is reused when its `vo_settings.json` matches; `--force` reruns VO, and `--bag ID`
 limits the run to one recording. Real recordings have no exact ground truth: the report gives
@@ -246,6 +267,8 @@ ranges. Adding a reviewed row changes that list without editing Python.
 .venv/bin/python -m features.wind_trajectory --list
 .venv/bin/python -m features.wind_trajectory --bag 20261106_085224
 .venv/bin/python -m features.wind_trajectory --all
+# Opt-in IMU position overlay, one figure per recording. The default report is left in place.
+.venv/bin/python -m features.wind_trajectory --assume-zero-initial-velocity
 ```
 
 `--bag` can be repeated. Its report is written to `out/feature/wind_trajectory/selected/` and
@@ -259,6 +282,20 @@ These takes have no reviewed stationary start, so the report says
 writes `trajectory_comparison.svg` with the IMU position and both RGB-D portions, carrying
 velocity in from rest and without resetting the origin at the wind boundary. Handheld
 near-still is not treated as zero velocity.
+
+`--assume-zero-initial-velocity` draws that overlay when no reviewed stationary interval
+exists. Velocity is zero only at the first RGB timestamp with gyro and accelerometer
+coverage, then integrated through the whole recording. A later take, including frames 123
+and 230 of `20261106_085301`, keeps that velocity; it is not reset at the clip or at a
+wind boundary. The figure is re-expressed in the first common camera frame. No rotation,
+translation, or scale is fit to the RGB-D path. Each recording is a separate figure. The
+legend is `IMU estimate (assumed zero initial velocity)`, `RGB-D VO — Visible wind`, and
+`RGB-D VO — No visible wind` when both labels are present. Unclassified intervals stay
+uncolored. `orientation.svg` remains rotation versus time. Results are written separately:
+
+- `out/feature/wind_trajectory/assumed_zero_velocity/report.md`
+- `out/feature/wind_trajectory/assumed_zero_velocity/<recording>/trajectory_comparison.svg`
+- `out/feature/wind_trajectory/assumed_zero_velocity/<recording>/imu_position.csv`
 
 A custom clip still takes an explicit stationary interval:
 

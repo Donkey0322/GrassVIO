@@ -20,6 +20,7 @@ import csv
 import json
 import math
 import shlex
+import shutil
 import sys
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -29,9 +30,18 @@ from typing import cast
 
 import numpy as np
 
-from imu.trajectory import integrate_orientation
+from imu.trajectory import ImuPose, integrate_orientation
 from imu.types import ImuReading
 
+from .assumed_velocity import (
+    ASSUMED_IMU_LEGEND,
+    ASSUMED_METHOD,
+    assumed_output,
+    express_centers,
+    integrate_assumed_zero,
+    position_gap_m,
+    uses_assumed_zero,
+)
 from .errors import FeatureError
 from .extracts import ensure_extract
 from .loop_vo import (
@@ -49,7 +59,7 @@ from .loop_vo import (
     write_trajectory_plot,
 )
 from .match import Frame
-from .run_select import choose_recordings, resolved_output, selection_help
+from .run_select import choose_recordings, selection_help
 from .vo import format_float64, rotation_angle_deg
 from .wind_trajectory import position_initialization, read_segments, reference_policy
 
@@ -111,6 +121,9 @@ SUMMARY_FIELDS = (
     "bridged_steps",
     "longest_bridge_frames",
     "bridge_limit_exceeded",
+    "initialization",
+    "init_frame",
+    "init_timestamp_ns",
     "note",
 )
 
@@ -524,7 +537,15 @@ def measure(
     )
 
 
-def summary_row(spec: LoopSpec, label: Label, kind: str, result: Measure) -> dict[str, str]:
+def summary_row(
+    spec: LoopSpec,
+    label: Label,
+    kind: str,
+    result: Measure,
+    initialization: str = "unavailable",
+    init_frame: str = "",
+    init_timestamp_ns: str = "",
+) -> dict[str, str]:
     note = spec.note
     if not result.available:
         note = (
@@ -559,6 +580,9 @@ def summary_row(spec: LoopSpec, label: Label, kind: str, result: Measure) -> dic
         "bridged_steps": str(result.bridged_steps),
         "longest_bridge_frames": str(result.longest_bridge_frames),
         "bridge_limit_exceeded": str(result.bridge_exceeded),
+        "initialization": initialization,
+        "init_frame": init_frame,
+        "init_timestamp_ns": init_timestamp_ns,
         "note": note,
     }
 
@@ -576,6 +600,13 @@ class Recording:
     reused: bool
     target_results: tuple[tuple[LoopTarget, Measure], ...] = ()
     imu_positions: np.ndarray | None = None
+    imu_frames: tuple[int, ...] = ()
+    comparison_centers: np.ndarray | None = None
+    imu_legend: str = "IMU position estimate"
+    initialization: str = "unavailable"
+    init_frame: int | None = None
+    init_timestamp_ns: int | None = None
+    coordinate_frame: int | None = None
     imu_note: str = ""
     position_overlay_available: bool = False
     position_overlay_reason: str = ""
@@ -609,6 +640,25 @@ def vo_command(dataset: Path, output: Path) -> str:
 
 def _settings_record(dataset: Path) -> dict[str, object]:
     return {**VO_SETTINGS, "dataset": str(dataset)}
+
+
+def _reuse_vo(dataset: Path, source: Path, destination: Path) -> None:
+    """Copy an existing trajectory so an assumed run does not recompute VO."""
+    if source.resolve() == destination.resolve():
+        return
+    if _vo_current(dataset, destination) or not _vo_current(dataset, source):
+        return
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "trajectory.csv",
+        "attempts.csv",
+        "summary.txt",
+        "vo_settings.json",
+        "trajectory.svg",
+    ):
+        src = source / name
+        if src.is_file():
+            shutil.copy2(src, destination / name)
 
 
 def _vo_current(dataset: Path, folder: Path) -> bool:
@@ -748,33 +798,127 @@ def write_position_overlay(recording: Recording) -> Path | None:
     )
     if not recording.position_overlay_available or recording.imu_positions is None:
         path.unlink(missing_ok=True)
+        _position_csv(recording.folder).unlink(missing_ok=True)
         return None
-    nodes = [
-        TrajectoryNode(
-            pose.index,
-            pose.timestamp_ns,
-            pose.source_index,
-            pose.rotation,
-            -pose.rotation @ pose.center,
-            pose.center,
-        )
-        for pose in recording.poses
-    ]
+    nodes = [_comparison_node(pose, recording) for pose in recording.poses]
     marks = _plot_marks(recording)
-    indexes = [node.index for node in nodes]
-    gaps = tuple(indexes[index + 1] - indexes[index] > 1 for index in range(len(indexes) - 1))
+    imu_frames = recording.imu_frames or tuple(node.index for node in nodes)
+    gaps = tuple(
+        imu_frames[index + 1] - imu_frames[index] > 1 for index in range(len(imu_frames) - 1)
+    )
     write_trajectory_plot(
         path,
         nodes,
         bridge_flags(nodes, recording.frames),
-        f"{recording.spec.recording}: IMU position estimate and RGB-D VO",
+        f"{recording.spec.recording}: {recording.imu_legend} and RGB-D VO",
         marks,
-        [PlotSeries("IMU position estimate", "#334155", recording.imu_positions, gaps)],
+        [PlotSeries(recording.imu_legend, "#334155", recording.imu_positions, gaps)],
     )
+    _write_position_csv(recording)
     return path
 
 
-def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Path) -> Recording:
+def _comparison_node(pose: Pose, recording: Recording) -> TrajectoryNode:
+    row = {item.index: position for position, item in enumerate(recording.poses)}
+    center = pose.center
+    if recording.comparison_centers is not None:
+        center = recording.comparison_centers[row[pose.index]]
+    return TrajectoryNode(
+        pose.index,
+        pose.timestamp_ns,
+        pose.source_index,
+        pose.rotation,
+        -pose.rotation @ center,
+        center,
+    )
+
+
+def _position_csv(folder: Path) -> Path:
+    return folder / "imu_position.csv"
+
+
+def _write_position_csv(recording: Recording) -> None:
+    """Record both estimates and the initialization that produced the IMU path."""
+    assert recording.imu_positions is not None
+    imu_frames = recording.imu_frames or tuple(pose.index for pose in recording.poses)
+    by_pose = {pose.index: pose for pose in recording.poses}
+    visual_by_frame: dict[int, np.ndarray] = {}
+    for position, pose in enumerate(recording.poses):
+        center = pose.center
+        if recording.comparison_centers is not None:
+            center = recording.comparison_centers[position]
+        visual_by_frame[pose.index] = center
+    imu_by_frame = {
+        frame: recording.imu_positions[position] for position, frame in enumerate(imu_frames)
+    }
+    rows: list[list[object]] = []
+    for pose in recording.poses:
+        center = visual_by_frame[pose.index]
+        gap = ""
+        if pose.index in imu_by_frame:
+            gap = format_float64(position_gap_m(center, imu_by_frame[pose.index]))
+        rows.append(
+            _position_csv_row(
+                recording, pose.index, pose.timestamp_ns, "rgb_d_vo", center, gap
+            )
+        )
+    for frame, center in imu_by_frame.items():
+        pose = by_pose[frame]
+        gap = format_float64(position_gap_m(visual_by_frame[frame], center))
+        rows.append(_position_csv_row(recording, frame, pose.timestamp_ns, "imu", center, gap))
+    path = _position_csv(recording.folder)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "recording",
+                "frame",
+                "timestamp_ns",
+                "source",
+                "x_m",
+                "y_m",
+                "z_m",
+                "initialization",
+                "init_frame",
+                "init_timestamp_ns",
+                "coordinate_frame",
+                "position_gap_m",
+            ]
+        )
+        writer.writerows(rows)
+
+
+def _position_csv_row(
+    recording: Recording,
+    frame: int,
+    timestamp_ns: int,
+    source: str,
+    center: np.ndarray,
+    gap: str,
+) -> list[object]:
+    return [
+        recording.spec.recording,
+        frame,
+        timestamp_ns,
+        source,
+        format_float64(float(center[0])),
+        format_float64(float(center[1])),
+        format_float64(float(center[2])),
+        recording.initialization,
+        "" if recording.init_frame is None else recording.init_frame,
+        "" if recording.init_timestamp_ns is None else recording.init_timestamp_ns,
+        "" if recording.coordinate_frame is None else recording.coordinate_frame,
+        gap,
+    ]
+
+
+def write_imu_comparison(
+    recording: Recording,
+    dataset: Path,
+    segments_path: Path,
+    *,
+    assume_zero_initial_velocity: bool = False,
+) -> Recording:
     """Add the gyro comparison. Draw an IMU position line only when one was estimated."""
     rows = read_segments(segments_path)
     readings = load_recording_imu(dataset)
@@ -807,6 +951,13 @@ def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Pat
     rotations = integrate_orientation(readings[0], covered)
     policy = reference_policy(rows, recording.spec.recording, poses[0].index)
     positions = None
+    imu_frames: tuple[int, ...] = ()
+    comparison_centers = None
+    initialization = "unavailable"
+    init_frame = None
+    init_timestamp_ns = None
+    coordinate_frame = None
+    imu_legend = "IMU position estimate"
     uncovered = [pose.index for pose in poses if pose.timestamp_ns not in rotations]
     if (
         not uncovered
@@ -835,6 +986,33 @@ def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Pat
                     for pose in poses
                 ],
                 dtype=np.float64,
+            )
+            initialization = "reviewed_stationary"
+            init_frame = policy.stationary_start
+    elif uses_assumed_zero(policy.translation, assume_zero_initial_velocity):
+        assumed, assumed_text = integrate_assumed_zero(
+            recording.frames, readings[0], readings[1], enabled=True
+        )
+        expressed = None if assumed is None else _express_recording(poses, assumed.poses)
+        if assumed is None or expressed is None:
+            available = False
+            detail = assumed_text if assumed is None else (
+                "The localized frames and the IMU integral do not share two timestamps."
+            )
+            reason = f"position_overlay_available = false. {detail}"
+        else:
+            coordinate_frame, comparison_centers, imu_frames, positions = expressed
+            available = True
+            initialization = ASSUMED_METHOD
+            init_frame = assumed.frame
+            init_timestamp_ns = assumed.timestamp_ns
+            imu_legend = ASSUMED_IMU_LEGEND
+            wanted = [poses[-1].index]
+            for target in recording.spec.targets:
+                if target.frame is not None:
+                    wanted.append(target.frame)
+            reason = assumed_text + _gap_sentence(
+                poses, comparison_centers, imu_frames, positions, wanted
             )
     origin = next(pose for pose in poses if pose.timestamp_ns in rotations)
     origin_ns = poses[0].timestamp_ns
@@ -907,7 +1085,10 @@ def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Pat
                     gyro_cell,
                 ]
             )
-    note = f"{policy.gyro_reason} {policy.translation_reason}"
+    if initialization == ASSUMED_METHOD:
+        note = f"{policy.gyro_reason} {reason}"
+    else:
+        note = f"{policy.gyro_reason} {policy.translation_reason}"
     if uncovered:
         delta_ms = (first_gyro_ns - poses[0].timestamp_ns) / 1e6
         note += (
@@ -928,10 +1109,47 @@ def write_imu_comparison(recording: Recording, dataset: Path, segments_path: Pat
     return replace(
         recording,
         imu_positions=positions,
+        imu_frames=imu_frames,
+        comparison_centers=comparison_centers,
+        imu_legend=imu_legend,
+        initialization=initialization,
+        init_frame=init_frame,
+        init_timestamp_ns=init_timestamp_ns,
+        coordinate_frame=coordinate_frame,
         imu_note=note,
         position_overlay_available=available and positions is not None,
         position_overlay_reason=reason,
     )
+
+
+def _express_recording(
+    poses: Sequence[Pose], poses_by_stamp: dict[int, ImuPose]
+) -> tuple[int, np.ndarray, tuple[int, ...], np.ndarray] | None:
+    indexed = tuple(
+        (pose.index, pose.timestamp_ns, pose.rotation, -pose.rotation @ pose.center)
+        for pose in poses
+    )
+    return express_centers(indexed, poses_by_stamp)
+
+
+def _gap_sentence(
+    poses: Sequence[Pose],
+    visual: np.ndarray,
+    imu_frames: Sequence[int],
+    imu: np.ndarray,
+    wanted: Sequence[int],
+) -> str:
+    visual_by_frame = {pose.index: visual[position] for position, pose in enumerate(poses)}
+    imu_by_frame = {frame: imu[position] for position, frame in enumerate(imu_frames)}
+    parts: list[str] = []
+    seen: set[int] = set()
+    for frame in wanted:
+        if frame in seen or frame not in visual_by_frame or frame not in imu_by_frame:
+            continue
+        seen.add(frame)
+        gap = position_gap_m(visual_by_frame[frame], imu_by_frame[frame])
+        parts.append(f" At frame {frame} the position gap is {gap:.3f} m.")
+    return "".join(parts)
 
 
 def _covered_stamps(
@@ -1062,9 +1280,12 @@ def write_report(
         "  the camera pose can still differ. The table is an estimated pose relative to the start.",
         "- `assumed_loop` labels are kept. They are project assumptions, not measured closures.",
         "- The gyroscope comparison in `orientation.svg` is rotation versus time.",
-        "  An IMU position path is drawn in `trajectory_comparison.svg` only when a reviewed",
-        "  stationary interval supplies the initial velocity. Otherwise",
+        "  An IMU position path is drawn in `trajectory_comparison.svg` when a reviewed",
+        "  stationary interval supplies the initial velocity, or when this run was started",
+        "  with `--assume-zero-initial-velocity`. Without either,",
         "  `position_overlay_available = false` and the marked plot is RGB-D VO only.",
+        "  A position gap is the distance between the two estimates under the stated",
+        "  initialization. It is not a ground-truth error.",
         "",
         "## Recordings",
         "",
@@ -1192,7 +1413,7 @@ def _recording_section(recording: Recording) -> list[str]:
     reused = " Reused an existing trajectory with the same settings." if recording.reused else ""
     files = "`trajectory.csv`, `attempts.csv`, `summary.txt`, `trajectory_marked.svg`"
     if recording.position_overlay_available:
-        files += ", `trajectory_comparison.svg`"
+        files += ", `trajectory_comparison.svg`, `imu_position.csv`"
     files += ", `orientation.svg`, `orientation.csv`, `overlay.txt`"
     lines.append(f"- Output:{reused} `{_shown(recording.folder)}/` ({files}).")
     lines.append("")
@@ -1370,6 +1591,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--force", action="store_true", help="Rerun VO even when a matching result exists"
     )
+    parser.add_argument(
+        "--assume-zero-initial-velocity",
+        action="store_true",
+        help=(
+            "When no reviewed stationary interval exists, set IMU velocity to zero once "
+            "at the first covered RGB frame and draw the position overlay. "
+            "Writes under out/feature/loop_drift/assumed_zero_velocity unless --out is set."
+        ),
+    )
     args = parser.parse_args(arguments)
     if args.jobs < 1:
         print("error: --jobs must be >= 1", file=sys.stderr)
@@ -1384,7 +1614,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Labels: {args.labels}")
         return 0
     try:
-        chosen = choose_recordings(tuple(spec.recording for spec in catalog), args.bag, args.all)
+        run_all = args.all or (args.assume_zero_initial_velocity and not args.bag)
+        chosen = choose_recordings(
+            tuple(spec.recording for spec in catalog), args.bag, run_all
+        )
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -1392,10 +1625,17 @@ def main(argv: list[str] | None = None) -> int:
         print(selection_help("python -m features.loop_drift"))
         return 2
     specs = [spec for spec in catalog if spec.recording in chosen]
-    out = resolved_output(DEFAULT_OUT, args.out, partial=bool(args.bag) and not args.all)
+    out = assumed_output(
+        DEFAULT_OUT,
+        args.out,
+        partial=bool(args.bag) and not args.all,
+        assume=args.assume_zero_initial_velocity,
+    )
     selection = (
         f"Labels: {args.labels}. Selected: {', '.join(spec.recording for spec in specs)}."
     )
+    if args.assume_zero_initial_velocity:
+        selection += " Initialization: assumed zero initial velocity when no reviewed rest exists."
     print(selection)
     try:
         labels = {
@@ -1410,6 +1650,8 @@ def main(argv: list[str] | None = None) -> int:
             spec.recording: ensure_extract(spec.recording, args.extracts, args.data)
             for spec in specs
         }
+        for spec in specs:
+            _reuse_vo(datasets[spec.recording], DEFAULT_OUT / spec.recording, out / spec.recording)
         reused = {
             spec.recording: not args.force
             and _vo_current(datasets[spec.recording], out / spec.recording)
@@ -1435,6 +1677,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 datasets[spec.recording],
                 args.segments,
+                assume_zero_initial_velocity=args.assume_zero_initial_velocity,
             )
             for spec in specs
         ]
@@ -1450,6 +1693,9 @@ def main(argv: list[str] | None = None) -> int:
                 else recording.label,
                 kind,
                 result,
+                recording.initialization,
+                "" if recording.init_frame is None else str(recording.init_frame),
+                "" if recording.init_timestamp_ns is None else str(recording.init_timestamp_ns),
             )
             for recording in recordings
             for kind, result, target in _targets(recording)

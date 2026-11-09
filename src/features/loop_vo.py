@@ -712,7 +712,7 @@ def write_trajectory_plot(
         raise ValueError("bridged flags must match the steps between nodes")
     for series in extra:
         _check_breaks(series.positions, series.breaks, series.name)
-    width, height = 1180, 720
+    width, height = 1180, 760 if extra else 720
     parts = _svg_header(width, height, title)
     positions = np.vstack([node.position for node in nodes])
     for left, label, y_axis in (
@@ -724,7 +724,7 @@ def write_trajectory_plot(
         )
     _draw_legend(parts, 80, 620, extra)
     if marks:
-        _draw_mark_legend(parts, marks, {node.index for node in nodes}, 80, 655)
+        _draw_mark_legend(parts, marks, {node.index for node in nodes}, 80, 700 if extra else 655)
     parts.append("</svg>")
     path.write_text("\n".join(parts) + "\n")
 
@@ -1431,7 +1431,6 @@ def _draw_legend(
         ("#15803d", "Start", False),
         ("#b91c1c", "Last localized frame", False),
     ]
-    entries.extend((series.color, series.name, False) for series in extra)
     x = left
     for color, label, dashed in entries:
         dash = ' stroke-dasharray="7 4"' if dashed else ""
@@ -1444,6 +1443,18 @@ def _draw_legend(
             f"{html.escape(label)}</text>"
         )
         x += 180
+    x = left
+    y = top + 28
+    for series in extra:
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{x + 28:.1f}" y2="{y:.1f}" '
+            f'stroke="{series.color}" stroke-width="3"/>'
+        )
+        parts.append(
+            f'<text x="{x + 34:.1f}" y="{y + 4:.1f}" {font} font-size="13">'
+            f"{html.escape(series.name)}</text>"
+        )
+        x += 36 + 7 * len(series.name)
 
 
 def _append_polyline(
