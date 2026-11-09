@@ -20,6 +20,8 @@ from .errors import FeatureError
 from .registry import MATCHERS, match_method
 from .types import MatchResult
 
+_REPO = Path(__file__).resolve().parents[2]
+
 
 @dataclass(frozen=True)
 class Frame:
@@ -87,14 +89,21 @@ def as_gray(image: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
-def preview_matches(dataset: Path, method: str, index_a: int, index_b: int) -> MatchPreview:
+def default_output(dataset: Path) -> Path:
+    return _REPO / "out" / "feature" / "match" / dataset.resolve().name
+
+
+def preview_matches(
+    dataset: Path, method: str, index_a: int, index_b: int, output: Path | None = None
+) -> MatchPreview:
     frame_a, image_a = load_frame(dataset, index_a)
     frame_b, image_b = load_frame(dataset, index_b)
     result = match_method(method, as_gray(image_a), as_gray(image_b))
     stem_a = Path(frame_a.filename).stem
     stem_b = Path(frame_b.filename).stem
-    preview = dataset / "features" / f"{method}_{stem_a}_{stem_b}.png"
-    followed_preview = dataset / "features" / f"{method}_{stem_a}_{stem_b}_followed.png"
+    folder = output if output is not None else default_output(dataset)
+    preview = folder / f"{method}_{stem_a}_{stem_b}.png"
+    followed_preview = folder / f"{method}_{stem_a}_{stem_b}_followed.png"
     preview.parent.mkdir(parents=True, exist_ok=True)
     agreement = agree_on_shift(result["matches"])
     followed = {
@@ -134,13 +143,21 @@ class PreviewArgs:
     index_a: int | None
     index_b: int | None
     sequence: bool
+    output: Path | None
 
 
 def parse_args(argv: list[str]) -> PreviewArgs:
     parser = argparse.ArgumentParser(
         description="Draw point pairs between two extracted color frames."
     )
-    parser.add_argument("dataset", type=Path, help="Extracted dataset directory")
+    parser.add_argument(
+        "dataset", type=Path, help="Extracted recording directory, e.g. out/source/<bag>"
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Folder for previews and tables (default: out/feature/match/<dataset name>)",
+    )
     parser.add_argument(
         "--method",
         default="orb",
@@ -160,17 +177,19 @@ def parse_args(argv: list[str]) -> PreviewArgs:
     index_a = namespace.a
     index_b = namespace.b
     sequence = namespace.sequence
+    output = namespace.output
     if (
         not isinstance(dataset, Path)
         or not isinstance(method, str)
         or not isinstance(sequence, bool)
+        or (output is not None and not isinstance(output, Path))
         or (index_a is not None and not isinstance(index_a, int))
         or (index_b is not None and not isinstance(index_b, int))
     ):
         raise FeatureError("invalid command-line arguments")
     if not sequence and (index_a is None or index_b is None):
         raise FeatureError("pass --a and --b, or pass --sequence")
-    return PreviewArgs(dataset, method, index_a, index_b, sequence)
+    return PreviewArgs(dataset, method, index_a, index_b, sequence, output)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,7 +200,9 @@ def main(argv: list[str] | None = None) -> int:
         print("error: pass --a and --b, or pass --sequence", file=sys.stderr)
         return 1
     try:
-        preview = preview_matches(args.dataset, args.method, args.index_a, args.index_b)
+        preview = preview_matches(
+            args.dataset, args.method, args.index_a, args.index_b, args.output
+        )
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -208,7 +229,8 @@ def _report_sequence(args: PreviewArgs) -> int:
 
     try:
         scores = score_sequence(args.dataset, args.method)
-        table = args.dataset / "features" / f"{args.method}_shift.csv"
+        folder = args.output if args.output is not None else default_output(args.dataset)
+        table = folder / f"{args.method}_shift.csv"
         write_scores(table, args.method, scores)
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)

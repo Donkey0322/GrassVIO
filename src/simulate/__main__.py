@@ -77,8 +77,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate planar grass frame pairs with known 6-DoF ground truth."
     )
-    parser.add_argument("dataset", type=Path, help="Extracted dataset directory")
-    parser.add_argument("--out", type=Path, required=True, help="Output directory")
+    parser.add_argument(
+        "dataset", type=Path, help="Extracted recording directory, e.g. out/source/<bag>"
+    )
+    parser.add_argument(
+        "--out", type=Path, required=True, help="Output directory, e.g. out/simulation/<name>"
+    )
     parser.add_argument("--frame", type=int, default=0, help="Source RGB frame index")
     parser.add_argument("--height", type=float, default=1.0, help="Camera height in meters")
     parser.add_argument(

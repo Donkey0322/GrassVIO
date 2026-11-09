@@ -1,0 +1,86 @@
+recording,start_frame,end_frame,start_s,end_s,camera_motion,camera_detail,wind,lighting,lighting_cause,evidence,review_state
+20260926_102608b,0,172,0.000,5.740,moving,handheld_slow,no_visible_wind,stable,,手持：背景每 0.5 s 淨位移中位數 2–10 px（SIFT 對齊）。整段局部殘差面積≈0；抽樣 10%/50%/90% 處對齊 10 幀差異全黑，草葉無相對背景擺動,reviewed
+20260926_102631c,0,123,0.000,4.104,moving,handheld_slow,no_visible_wind,stable,,手持：背景每 0.5 s 淨位移中位數 2–10 px（SIFT 對齊）。f0–11 小幅平移。整段局部殘差面積≈0；抽樣 10%/50%/90% 處對齊 10 幀差異全黑，草葉無相對背景擺動,reviewed
+20260926_102706d,0,137,0.000,4.572,moving,handheld_slow,no_visible_wind,stable,,手持：背景每 0.5 s 淨位移中位數 2–10 px（SIFT 對齊）。f33–54、f67–96 較快平移。整段局部殘差面積≈0；抽樣 10%/50%/90% 處對齊 10 幀差異全黑，草葉無相對背景擺動,reviewed
+20260926_102737a,0,116,0.000,3.871,moving,handheld_slow,no_visible_wind,stable,,手持：背景每 0.5 s 淨位移中位數 2–10 px（SIFT 對齊）。f59–75 平移時亮度 103→113 為視角轉向陽光斑塊所致，非光源變化。整段局部殘差面積≈0；抽樣 10%/50%/90% 處對齊 10 幀差異全黑，草葉無相對背景擺動,reviewed
+20260926_153136,0,95,0.000,3.170,moving,handheld_slow,uncertain,changing,shadow_passing,手持微晃（每 0.5 s 約 3 px）。對齊差異在地面草坪 (r2–r3) 出現大片斑駁亮暗變化＝樹冠光斑晃動；地面草葉是否擺動被光斑遮蓋，無法判斷。光斑晃動暗示畫面外樹冠有風,reviewed
+20260926_153610,0,127,0.000,4.238,moving,handheld_slow,uncertain,changing,shadow_passing,手持微晃（每 0.5 s 約 3 px）。對齊差異在地面草坪 (r2–r3) 出現大片斑駁亮暗變化＝樹冠光斑晃動；地面草葉是否擺動被光斑遮蓋，無法判斷。光斑晃動暗示畫面外樹冠有風,needs_review
+20260926_153825,0,195,0.000,6.507,moving,handheld_slow,no_visible_wind,stable,,手持：背景每 0.5 s 淨位移中位數 2–10 px（SIFT 對齊）。f97–136 平移。整段局部殘差面積≈0；抽樣 10%/50%/90% 處對齊 10 幀差異全黑，草葉無相對背景擺動,reviewed
+20260926_155411,0,175,0.000,5.840,moving,handheld_slow,uncertain,stable,,"手持（每 0.5 s 約 7 px）。f88→98 對齊差異中花穗 (r2, c2–c3) 稍亮，但草叢近、背景草坪遠，視差未排除",needs_review
+20260926_155419,0,54,0.000,1.802,moving,handheld_walk,uncertain,uncertain,,僅 55 幀且快速移動（每 0.5 s 約 66 px），無法判斷風與光線,needs_review
+20260926_155430,0,149,0.000,4.973,moving,handheld_slow,uncertain,stable,,"候選：f17–77、f138–149 左側花穗 (r1–r2, c1–c2) 在對齊差異中亮起（f30→40/55）；但同時磚牆邊緣與樹冠 (r1, c1–c3) 也亮，近景草叢與遠景之間的視差未排除",needs_review
+20260926_155507,0,209,0.000,6.975,moving,handheld_slow,uncertain,stable,,"候選：f18–52、f102–119、f195–209 左半花穗 (r1–r3, c1–c2) 在對齊差異中亮起（f25→35/48、f140→150/165）；右半草坪 (c3–c4) 黑；近景草叢視差未排除",needs_review
+20260926_155614,0,92,0.000,3.070,moving,handheld_slow,visible_wind,stable,,"手持近乎靜止（每 0.5 s 約 6 px）。看中下方狼尾草花穗 (r2–r3, c2–c3)：放大裁切 f20/26/32/38 中個別花穗位置互不相同、差異圖呈錯位雙影；固定背景看右側磚石步道與藍色門 (r1–r3, c4)、左上粉紅灌木 (r1, c1) 與長葉片保持對齊",reviewed
+20260926_155614,93,159,3.104,5.306,moving,handheld_slow,no_visible_wind,stable,,f144→154 對齊差異幾乎全黑，花穗不再錯位；f80→90 僅零星微亮,needs_review
+20261007_075947,0,234,0.000,7.809,moving,handheld_walk,no_visible_wind,stable,,行走（每 0.5 s 約 30 px）。抽樣 f23/117/211 對齊 3 幀差異全黑，整段局部殘差面積≤0.001；亮度 110–117,needs_review
+20261007_080033,0,440,0.000,14.684,moving,handheld_walk,no_visible_wind,uncertain,,行走（每 0.5 s 約 41 px）。抽樣 f44/220/396 對齊差異全黑；亮度 108–123 隨視角變化，原因不明,needs_review
+20261026_172532,0,1057,0.000,35.276,moving,handheld_walk,uncertain,stable,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261026_172642,0,5,0.000,0.167,uncertain,too_short,uncertain,uncertain,,僅 6 幀（0.17 s），證據不足,needs_review
+20261026_172644,0,697,0.000,23.261,moving,handheld_walk,uncertain,stable,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261026_172739,0,648,0.000,21.626,moving,handheld_walk,uncertain,stable,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261026_172828,0,641,0.000,21.392,moving,handheld_walk,uncertain,uncertain,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261026_172859,0,162,0.000,5.406,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_172912,0,389,0.000,12.982,moving,handheld_walk,uncertain,uncertain,,"手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；候選：f351→354 觀賞草 (r2–r3, c1–c4) 整片亮起，需逐幀檢查是否為風吹。亮度隨視角大幅改變，光線無法判定",needs_review
+20261026_172955,0,346,0.000,11.547,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；候選：f312→315 觀賞草 (r2–r3) 亮起，需逐幀檢查。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173017,0,275,0.000,9.177,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173045,0,794,0.000,26.498,moving,handheld_walk,uncertain,uncertain,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261026_173124,0,589,0.000,19.656,moving,handheld_walk,uncertain,uncertain,,"手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f59→62 灌木葉 (r1–r3, c1–c3) 強殘差，可能為視差。亮度隨視角大幅改變，光線無法判定",needs_review
+20261026_173154,0,418,0.000,13.950,moving,handheld_walk,uncertain,uncertain,,"手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f377→380 右上 (r1, c4) 有彩色條紋物體入鏡。亮度隨視角大幅改變，光線無法判定",needs_review
+20261026_173220,0,561,0.000,18.722,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f0–48 手持慢移，可優先複核。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173250,0,286,0.000,9.544,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173403,0,193,0.000,6.441,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f0–81 手持慢移，可優先複核。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173507,0,304,0.000,10.145,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f0–94 手持慢移，可優先複核。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173540,0,481,0.000,16.052,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173603,0,427,0.000,14.250,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173628,0,347,0.000,11.580,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f0–68 手持慢移，可優先複核。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173701,0,253,0.000,8.443,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f0–41、f58–100 手持慢移，可優先複核。亮度隨視角大幅改變，光線無法判定,needs_review
+20261026_173807,0,978,0.000,32.639,moving,handheld_walk,uncertain,uncertain,,手持近距離拍攝灌木/觀賞草，前後景深差大，對齊後殘差主要來自 3D 視差，無法把風吹和視差分開；f0–50、f110–163 手持慢移，可優先複核。亮度隨視角大幅改變，光線無法判定,needs_review
+20261030_174702,0,959,0.000,32.005,moving,handheld_walk,uncertain,stable,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261030_174745,0,51,0.000,1.702,moving,handheld_walk,no_visible_wind,stable,,"f0–51 每 0.5 s 約 23–28 px 移動；看左上圓形人孔蓋 (r1, c1) 位移。f20→23 對齊差異全黑",needs_review
+20261030_174745,52,199,1.735,6.641,moving,handheld_slow,no_visible_wind,stable,,"手持近乎靜止（每 0.5 s 約 5–10 px），人孔蓋 (r1, c1) 緩慢漂移；f100→103、f180→183 對齊差異全黑，整段局部殘差面積≈0；亮度 126–130",needs_review
+20261030_174818,0,632,0.000,21.092,moving,handheld_walk,uncertain,uncertain,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261030_174847,0,500,0.000,16.687,moving,handheld_walk,uncertain,uncertain,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261030_174918,0,219,0.000,7.308,moving,handheld_walk,uncertain,uncertain,,畫面快速移動（每 0.5 s 中位數 >80 px），單幀動態模糊，無法判斷草葉是否被風吹；抽樣對齊 3 幀差異未見局部擺動,needs_review
+20261106_084542,0,32,0.000,1.068,stationary,tripod_still,no_visible_wind,stable,,"三腳架：背景每 0.5 s 淨位移中位數 ≤0.5 px，陀螺儀 <1.5°/s；局部殘差面積≈0。左下大粉葉 (r3, c1)、右上粉色落葉群 (r1, c3–c4) 不動",reviewed
+20261106_084542,33,44,1.101,1.468,moving,brief_shake,uncertain,stable,,f33 起陀螺儀升高，f42–43 峰值約 14°/s、背景單幀位移 2.8–3.3 px，f45 回穩；晃動後整體構圖偏移約 12 px。晃動期間無法判斷風,reviewed
+20261106_084542,45,105,1.502,3.504,stationary,tripod_still,no_visible_wind,stable,,三腳架：背景每 0.5 s 淨位移中位數 ≤0.5 px，陀螺儀 <1.5°/s（相機已停在新姿態）；局部殘差面積=0，草與落葉不動,reviewed
+20261106_084542,106,285,3.538,9.512,stationary,tripod_still,visible_wind,stable,,"固定背景看左緣 (c1, r1–r2) 與右上 (r1, c4)。f170→180/195：中央與下方草 (r2–r3, c2–c3) 擺動、右下紫葉 (r3, c4) 被吹走、橘葉 (r2–r3, c3) 位移、左下大粉葉 (r3, c1) 翻動；f250→258/270：左中草 (r1–r2, c1–c2) 仍擺動、左下粉葉繼續翻動。亮度 108–116 緩慢漂移，未見陰影邊緣",reviewed
+20261106_084542,286,338,9.545,11.280,stationary,tripod_still,uncertain,stable,,"逐幀局部殘差≈0，但隔 20–40 幀累積差異（f280→300/320）在左中草 (r1–r2, c1–c2) 仍有緩慢變化，可能是草葉回位或光線，證據不足",reviewed
+20261106_084542,339,355,11.314,11.848,stationary,tripod_still,no_visible_wind,stable,,"f338→355 對齊差異全黑（左下小綠葉 (r3, c1) 已在 f320–338 間位移後靜止）",reviewed
+20261106_084741,0,39,0.000,1.302,stationary,tripod_still,no_visible_wind,stable,,三腳架：背景每 0.5 s 淨位移中位數 ≤0.5 px，陀螺儀 <1.5°/s；f6–7、f16 有次像素微動（陀螺儀 2.4°/s、位移 <0.4 px），背景無可見位移；局部殘差面積≈0,reviewed
+20261106_084741,40,68,1.335,2.269,stationary,tripod_still,no_visible_wind,changing,shadow_passing,"f30→45/70：一條斜向亮暗帶由左中 (r2, c1) 移向右下 (r3, c3)，草紋本身不位移；亮度 98→106",reviewed
+20261106_084741,69,88,2.303,2.937,stationary,tripod_still,no_visible_wind,stable,,局部殘差面積≈0,reviewed
+20261106_084741,89,161,2.970,5.373,stationary,tripod_still,visible_wind,stable,,"固定背景看左半 (c1–c2) 與上緣粉色物件 (r1, c1)。f140→150/165：右半下方草 (r2–r3, c2–c4) 擺動、上方小落葉 (r1, c2–c4) 位移，左半全黑",reviewed
+20261106_084741,162,188,5.406,6.274,stationary,tripod_still,visible_wind,changing,unknown,同上段草叢持續擺動；此段整體亮度小幅起伏，原因不明,needs_review
+20261106_084741,189,197,6.307,6.574,stationary,tripod_still,visible_wind,stable,,"右半草叢 (r2–r3, c3–c4) 持續擺動",reviewed
+20261106_084741,198,251,6.608,8.377,stationary,tripod_still,visible_wind,stable,,"黑色吹葉機噴嘴自右緣 (r2, c4) 入鏡（人工風源，f252 前離開）；f210→225/235 右半草與落葉被吹動。若要排除入鏡物體請避開本段",reviewed
+20261106_084741,252,316,8.410,10.546,stationary,tripod_still,visible_wind,stable,,"f300→314/328：右上斜帶 (r1–r2, c3–c4) 落葉與草位移、黃橘葉 (r2, c4) 移動；左半與下緣軟管 (r3, c2) 不動",reviewed
+20261106_084741,317,414,10.579,13.816,stationary,tripod_still,no_visible_wind,stable,,f330→350/370、f380→397/414 對齊差異全黑；f363–366、f374–377 次像素微動 (<0.3 px),reviewed
+20261106_084852,0,11,0.000,0.367,stationary,tripod_still,no_visible_wind,stable,,三腳架：背景每 0.5 s 淨位移中位數 ≤0.5 px，陀螺儀 <1.5°/s；局部殘差面積=0,reviewed
+20261106_084852,12,41,0.400,1.368,stationary,tripod_still,no_visible_wind,changing,global_brightness,整體亮度 93→100，f5→40 對齊差異無結構性變化（疑自動曝光）,reviewed
+20261106_084852,42,216,1.402,7.208,stationary,tripod_still,no_visible_wind,stable,,f205→217 對齊差異全黑；局部殘差面積=0,reviewed
+20261106_084852,217,448,7.242,14.951,stationary,tripod_still,visible_wind,stable,,"固定背景看右緣 (c4)。f205→230：中右落葉 (r2–r3, c3–c4) 位移；f240→250：中央落葉 (r1–r2, c2–c3) 被吹動；f395→410：左中草 (c1–c3) 擺動而 c4 不動；f430→443：遠處落葉 (r1, c1–c3) 與 (r2, c4) 葉片位移；f330 後落葉層大致被吹散",reviewed
+20261106_084852,449,512,14.984,17.087,stationary,tripod_still,no_visible_wind,stable,,f460→480/500、f490→501/512 對齊差異全黑,reviewed
+20261106_085224,0,94,0.000,3.137,moving,handheld_walk,no_visible_wind,stable,,行走；f20→30 對齊差異未見落葉相對位移,reviewed
+20261106_085224,95,209,3.170,6.975,moving,handheld_walk,visible_wind,stable,,"相機移動＋風吹。f100→110 裁切 (x200 y0 w240 h180)：固定背景看草紋與白色小葉 (r1, c2–c3) 保持對齊；粉紅落葉滑動並翻面。f150→160：黃葉飛過、粉葉位移",reviewed
+20261106_085224,210,469,7.008,15.652,moving,handheld_walk,uncertain,uncertain,,f220→230 僅少數葉緣小差異；f270–469 每幀 9–15 px 快速移動，f300→310、f400→410 對齊雜訊大。亮度 108→140,reviewed
+20261106_085224,470,523,15.685,17.454,moving,handheld_walk,no_visible_wind,uncertain,,f495→505 對齊差異未見局部位移,reviewed
+20261106_085301,0,57,0.000,1.902,moving,handheld_slow,no_visible_wind,stable,,手持近乎靜止：背景每 0.5 s 漂移 2–6 px、累積約 12 px（非三腳架）。f20→40 對齊差異全黑；亮度約 118,reviewed
+20261106_085301,58,109,1.935,3.637,moving,handheld_walk,no_visible_wind,stable,,開始移動（f75–88 每幀 6–11 px）。f90→95/100 對齊差異僅均勻細邊，落葉無相對位移；f58–89 未逐幀檢查,needs_review
+20261106_085301,110,122,3.671,4.071,moving,handheld_walk,uncertain,stable,,"吹葉機噴嘴自下緣 (r3, c1–c3) 入鏡，遮擋地面",reviewed
+20261106_085301,123,184,4.105,6.140,moving,handheld_walk,no_visible_wind,stable,,"f130→135、f150→160 對齊差異僅細邊；f130→140 左上 (r1, c1) 細邊殘差屬對齊誤差，非葉片位移",reviewed
+20261106_085301,185,229,6.174,7.642,moving,handheld_walk,visible_wind,stable,,"相機移動＋風吹。f200→210 裁切 (x200 y160)：固定背景看右半落葉與草 (r2, c3) 保持清晰對齊；左中落葉 (r2, c2) 被拖影並位移",reviewed
+20261106_085301,230,360,7.675,12.014,moving,handheld_walk,visible_wind,uncertain,,"相機移動＋風吹。f316→326 裁切 (x0 y120 w200 h160)：固定背景看灰色葉脈大葉與淡色捲葉 (r1–r2, c1) 保持對齊；紅褐落葉從下方往左上移動、飛葉模糊。f260→270 裁切 (x160 y280)：黃、淡色葉飛過 (r2–r3, c2) 而草紋對齊。亮度 100–165 大幅擺動，原因不明",reviewed
+20261106_085301,361,431,12.047,14.383,moving,handheld_walk,no_visible_wind,uncertain,,f380→390 對齊差異全黑；亮度仍擺動,reviewed
+20261106_085422,0,294,0.000,9.812,moving,handheld_walk,no_visible_wind,changing,shadow_passing,f40→50、f100→110、f160→170、f236→246 對齊差異：殘差是相對地面移動的筆直斜向影子邊緣，落葉與草不位移,reviewed
+20261106_085422,295,336,9.845,11.214,moving,handheld_walk,uncertain,changing,shadow_passing,每幀 10–14 px 模糊；f324–336 印「21」紫色卡片從下緣 (r3) 入鏡,reviewed
+20261106_085422,337,410,11.247,13.683,moving,handheld_walk,no_visible_wind,changing,shadow_passing,f360→370 對齊差異僅影子邊緣,reviewed
+20261106_085453,0,29,0.000,0.968,moving,handheld_walk,no_visible_wind,stable,,f10→20 對齊差異未見局部位移,reviewed
+20261106_085453,30,174,1.001,5.807,moving,handheld_walk,no_visible_wind,changing,shadow_passing,"拍攝者長影子 (r1–r3, c2–c4) 隨人移動；f130→140 殘差僅影子邊緣",reviewed
+20261106_085453,175,205,5.840,6.841,moving,handheld_walk,uncertain,changing,shadow_passing,每幀 10–15 px 快速移動，無法判斷,reviewed
+20261106_085453,206,288,6.874,9.611,moving,handheld_walk,no_visible_wind,changing,shadow_passing,f240→245/250：落葉（淡紫葉 r1 c1、粉葉 r2 c2）對齊不動，殘差只在移動的影子邊緣 (c3–c4),reviewed
+20261106_085453,289,298,9.644,9.944,moving,handheld_walk,uncertain,changing,shadow_passing,"印刷告示卡自右緣 (r2–r3, c4) 入鏡",reviewed
+20261106_085453,299,392,9.978,13.082,moving,handheld_walk,no_visible_wind,changing,shadow_passing,f300→305/310、f340→350：落葉不動，殘差為影子邊緣,reviewed
+20261106_085611,0,46,0.000,1.535,stationary,tripod_still,no_visible_wind,stable,,三腳架：背景每 0.5 s 淨位移中位數 ≤0.5 px，陀螺儀 <1.5°/s；局部殘差面積=0；亮度約 98–100,reviewed
+20261106_085611,47,357,1.568,11.914,stationary,tripod_still,no_visible_wind,changing,shadow_passing,"帶斜邊的陰影反覆掃過左下 (r2–r3, c1–c2)，亮度在 93–113 間起伏十餘次（f75→88/165）；草紋不位移",reviewed
+20261106_085611,358,385,11.947,12.848,stationary,tripod_still,no_visible_wind,stable,,亮度穩定在約 113,reviewed

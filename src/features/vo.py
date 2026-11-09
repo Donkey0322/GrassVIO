@@ -42,6 +42,7 @@ class PoseEstimate:
     translation: np.ndarray | None
     median_reprojection_px: float | None
     median_depth_check_m: float | None
+    depth_check_count: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -126,9 +127,11 @@ def estimate_pose(
     reprojection = np.linalg.norm(projected.reshape(-1, 2) - p1[valid[keep]], axis=1)
 
     depth_check: float | None = None
+    depth_count: int | None = None
     if depth1_mm is not None:
         z1 = bilinear_depth(depth1_mm.astype(np.float64) * DEPTH_UNIT_M, p1[valid[keep]])
         both = np.flatnonzero(np.isfinite(z1) & (z1 > MIN_DEPTH_M))
+        depth_count = int(len(both))
         if len(both):
             observed = backproject(p1[valid[keep[both]]], z1[both], camera_matrix)
             predicted = (rotation @ object_points[keep[both]].T).T + translation
@@ -142,7 +145,25 @@ def estimate_pose(
         translation,
         float(np.median(reprojection)),
         depth_check,
+        depth_count,
     )
+
+
+def format_float64(value: float) -> str:
+    """Text that reads back as the same float64 value."""
+    return f"{float(value):.17g}"
+
+
+def rotation_angle_deg(rotation: np.ndarray) -> float:
+    """Unsigned angle in degrees. The sine term keeps a small rotation intact."""
+    matrix = np.asarray(rotation, dtype=np.float64)
+    cosine = (float(np.trace(matrix)) - 1.0) / 2.0
+    sine = 0.5 * math.sqrt(
+        (matrix[2, 1] - matrix[1, 2]) ** 2
+        + (matrix[0, 2] - matrix[2, 0]) ** 2
+        + (matrix[1, 0] - matrix[0, 1]) ** 2
+    )
+    return math.degrees(math.atan2(sine, cosine))
 
 
 def pose_error(
@@ -154,7 +175,6 @@ def pose_error(
     if estimate.rotation is None or estimate.translation is None:
         return None
     delta = estimate.rotation @ rotation_gt.T
-    cosine = max(-1.0, min(1.0, (float(np.trace(delta)) - 1.0) / 2.0))
     t_est = estimate.translation.ravel()
     t_gt = np.asarray(translation_gt, dtype=np.float64).ravel()
     norm_est, norm_gt = float(np.linalg.norm(t_est)), float(np.linalg.norm(t_gt))
@@ -162,6 +182,4 @@ def pose_error(
     if norm_est >= 1e-12 and norm_gt >= 1e-9:
         cos_t = max(-1.0, min(1.0, float(t_est @ t_gt) / (norm_est * norm_gt)))
         direction = math.degrees(math.acos(cos_t))
-    return PoseError(
-        math.degrees(math.acos(cosine)), direction, float(np.linalg.norm(t_est - t_gt))
-    )
+    return PoseError(rotation_angle_deg(delta), direction, float(np.linalg.norm(t_est - t_gt)))

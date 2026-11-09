@@ -6,8 +6,15 @@
 # Needs: .venv (scripts/bootstrap_venv.sh) and data/<bag>.db3. Defaults to every
 # real frame and every bag in data/. The batches are generated locally with the
 # combined motion (xyz 0.05 0.03 0.1 m, rpy 5 10 20 deg), so no imported zip is
-# needed. Nothing here is committed: dataset/ is ignored. Scoring is the slow
-# step (about 1 s per source frame per core).
+# needed. Scoring is the slow step (about 1 s per source frame per core).
+#
+# Extracts go to out/source/<bag>/ unless they already exist there. Set
+# EXTRACTS=dataset to read older extracts from dataset/<bag>/ instead.
+# Writes batches and their scores to out/simulation/recordings/<bag>/ and the
+# study to out/feature/recordings/. An existing batch is kept; delete
+# out/simulation/recordings/<bag> to rebuild it with a different frame count.
+# The study covers every bag already under out/simulation/recordings/.
+# Nothing here is committed: out/ is ignored.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,8 +24,9 @@ COUNT=${1:-100000}
 [ $# -gt 0 ] && shift
 BAGS=${*:-$(basename -s .db3 data/*.db3)}
 
-BATCHES=dataset/recordings
-OUT=dataset/recordings/study
+EXTRACTS=${EXTRACTS:-out/source}
+BATCHES=out/simulation/recordings
+OUT=out/feature/recordings
 
 PY=".venv/bin/python"
 export PYTHONPATH="$ROOT/src"
@@ -26,13 +34,13 @@ export PYTHONPATH="$ROOT/src"
 mkdir -p "$BATCHES"
 
 for bag in $BAGS; do
-  if [ ! -f "dataset/$bag/rgb_timestamps.csv" ]; then
+  if [ ! -f "$EXTRACTS/$bag/rgb_timestamps.csv" ]; then
     echo "extract $bag"
-    "$PY" -m extract_bag "data/$bag.db3"
+    "$PY" -m extract_bag "data/$bag.db3" --output "$EXTRACTS/$bag"
   fi
   if [ ! -f "$BATCHES/$bag/simulation_ground_truth.json" ]; then
     echo "simulate $bag ($COUNT frames)"
-    "$PY" -m simulate.sweep "dataset/$bag" --out "$BATCHES/$bag" --count "$COUNT" --combined
+    "$PY" -m simulate.sweep "$EXTRACTS/$bag" --out "$BATCHES/$bag" --count "$COUNT" --combined
     mv "$BATCHES/$bag/combined" "$BATCHES/$bag.tmp"
     rm -rf "$BATCHES/$bag"
     mv "$BATCHES/$bag.tmp" "$BATCHES/$bag"
@@ -47,5 +55,5 @@ for batch in $BAGS; do
 done
 wait
 
-"$PY" -m features.recordings "$BATCHES" --extracts dataset --output "$OUT"
+"$PY" -m features.recordings "$BATCHES" --extracts "$EXTRACTS" --output "$OUT"
 echo "report: $OUT/analysis.md"

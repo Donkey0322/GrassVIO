@@ -66,6 +66,12 @@ def wind_frames(
     return gray, first, second
 
 
+def side_limits(width: int, split_x: float | None = None) -> tuple[float, float, float]:
+    """Return ``(cut, still_max_x, wind_min_x)``. Points between the limits are unused."""
+    cut = width / 2 if split_x is None else split_x
+    return cut, cut - 4 * _RAMP_PX, cut + 4 * _RAMP_PX
+
+
 def score_still_wind(
     gray: np.ndarray,
     camera_matrix: np.ndarray,
@@ -74,18 +80,56 @@ def score_still_wind(
     """Score one picture after adding wind on its right half. The camera stays still."""
     height = int(gray.shape[0])
     width = int(gray.shape[1])
-    cut = width / 2 if split_x is None else split_x
+    cut, still_limit, wind_limit = side_limits(width, split_x)
     frames = wind_frames(gray, cut)
     depths = [np.full((height, width), 1.0) for _ in frames]
     still = PredictedMotion(np.eye(3), np.zeros(3))
     sightings, scores = score_tracked_frames(frames, depths, {0: still, 1: still}, camera_matrix)
     started = {item.track_id: item.x for item in sightings if item.frame == 0}
     last = [score for score in scores if score.frame == 2]
-    still_limit = cut - 4 * _RAMP_PX
-    wind_limit = cut + 4 * _RAMP_PX
     still_ids = [score for score in last if started.get(score.track_id, cut) < still_limit]
     wind_ids = [score for score in last if started.get(score.track_id, cut) > wind_limit]
     return WindScore(_side_score(still_ids), _side_score(wind_ids))
+
+
+def wind_displacement(
+    x: np.ndarray,
+    y: np.ndarray,
+    split_x: float,
+    phase: float,
+    amplitude_px: float = _AMPLITUDE_PX,
+    wavelength_px: float = _WAVELENGTH_PX,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Offset ``d`` at output pixel ``(x, y)``: that pixel shows the input at ``(x, y) - d``."""
+    ramp = 1.0 / (1.0 + np.exp(-(x - split_x) / _RAMP_PX))
+    horizontal = amplitude_px * np.sin(2 * math.pi * y / wavelength_px + phase) * ramp
+    vertical = amplitude_px * np.cos(2 * math.pi * x / wavelength_px + phase) * ramp
+    return horizontal, vertical
+
+
+def wind_position(
+    x: float,
+    y: float,
+    split_x: float,
+    phase: float,
+    amplitude_px: float = _AMPLITUDE_PX,
+    wavelength_px: float = _WAVELENGTH_PX,
+) -> tuple[float, float]:
+    """Where input pixel ``(x, y)`` appears after the push with ``phase``.
+
+    Solves ``p - d(p) = (x, y)`` by fixed-point iteration. The default field is a
+    contraction, so this converges well below a hundredth of a pixel.
+    """
+    px, py = float(x), float(y)
+    for _ in range(500):
+        dx, dy = wind_displacement(
+            np.array(px), np.array(py), split_x, phase, amplitude_px, wavelength_px
+        )
+        nx, ny = x + float(dx), y + float(dy)
+        if abs(nx - px) < 1e-9 and abs(ny - py) < 1e-9:
+            return nx, ny
+        px, py = nx, ny
+    raise ValueError(f"wind position did not converge at ({x}, {y})")
 
 
 def _push(
@@ -99,9 +143,9 @@ def _push(
     width = int(gray.shape[1])
     columns = np.tile(np.arange(width, dtype=np.float64), (height, 1))
     rows = np.tile(np.arange(height, dtype=np.float64).reshape(height, 1), (1, width))
-    ramp = 1.0 / (1.0 + np.exp(-(columns - split_x) / _RAMP_PX))
-    horizontal = amplitude_px * np.sin(2 * math.pi * rows / wavelength_px + phase) * ramp
-    vertical = amplitude_px * np.cos(2 * math.pi * columns / wavelength_px + phase) * ramp
+    horizontal, vertical = wind_displacement(
+        columns, rows, split_x, phase, amplitude_px, wavelength_px
+    )
     sample_x = (columns - horizontal).astype(np.float32)
     sample_y = (rows - vertical).astype(np.float32)
     warped = cv2.remap(

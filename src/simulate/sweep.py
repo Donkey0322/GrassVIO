@@ -188,8 +188,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Generate one-axis planar motion batches from real frames."
     )
-    parser.add_argument("dataset", type=Path, help="Extracted dataset directory")
-    parser.add_argument("--out", type=Path, required=True, help="Folder for one batch per motion")
+    parser.add_argument(
+        "dataset", type=Path, help="Extracted recording directory, e.g. out/source/<bag>"
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Folder for one batch per motion, e.g. out/simulation/<name>",
+    )
     parser.add_argument("--count", type=int, default=20, help="Evenly spaced source frames")
     parser.add_argument("--height", type=float, default=1.0, help="Camera height in meters")
     parser.add_argument(

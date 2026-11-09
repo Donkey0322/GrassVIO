@@ -2,7 +2,9 @@
 
 Corners are followed from frame to frame. The IMU predicts where a static
 point would land, in the color camera frame. ``score_landmarks`` then reports
-both the raw residual and the fused reliability.
+both the raw residual and the fused reliability. ``--preprocess clahe`` changes
+the images optical flow sees. Saved depth is the unaligned depth camera, so
+this loader aligns it onto the color camera once before sampling.
 """
 
 # imread is not fully typed in the OpenCV stubs.
@@ -26,8 +28,15 @@ from imu.calibration import motion_imu_to_color
 from imu.io import load_imu_csv
 from imu.registry import imu_motion_method
 
+from .depth_align import depth_meters_on_color
 from .errors import FeatureError
-from .follow import follow_corners
+from .follow import (
+    CLAHE_CLIP_LIMIT,
+    CLAHE_TILE_GRID_SIZE,
+    PREPROCESS_MODES,
+    follow_corners,
+    normalize_preprocess,
+)
 from .reliability import LandmarkReliability, PredictedMotion, Sighting, score_landmarks
 from .vo import DEPTH_UNIT_M, bilinear_depth
 
@@ -43,6 +52,9 @@ _SUMMARY_FIELDS = (
     "median_residual_only",
     "median_reliability",
     "low_reliability_fraction",
+    "preprocess",
+    "clahe_clip_limit",
+    "clahe_tile_grid",
 )
 
 
@@ -65,6 +77,9 @@ class RecordingSummary:
     median_residual_only: float | None
     median_reliability: float | None
     low_reliability_fraction: float | None
+    preprocess: str = "none"
+    clahe_clip_limit: float | None = None
+    clahe_tile: tuple[int, int] | None = None
 
     def text(self) -> str:
         def number(value: float | None, digits: int = 3) -> str:
@@ -82,6 +97,8 @@ class RecordingSummary:
                 f"median residual-only score: {number(self.median_residual_only)}",
                 f"median reliability: {number(self.median_reliability)}",
                 f"fraction below 0.5: {number(self.low_reliability_fraction)}",
+                f"preprocess: {self.preprocess}",
+                *_clahe_lines(self),
             ]
         )
 
@@ -105,17 +122,21 @@ def score_tracked_frames(
     depths: Sequence[np.ndarray | None],
     motions: Mapping[int, PredictedMotion],
     camera_matrix: np.ndarray,
+    *,
+    preprocess: str = "none",
 ) -> tuple[tuple[Sighting, ...], tuple[LandmarkReliability, ...]]:
     """Follow corners through ``grays`` and score them with the given motions.
 
-    ``depths[i]`` is the depth in meters for ``grays[i]``, or None when that
-    frame has no usable depth. ``motions`` is keyed by the source frame.
+    ``depths[i]`` is color-camera depth in meters for ``grays[i]``, or None
+    when that frame has no usable depth. ``motions`` is keyed by the source
+    frame. ``preprocess`` is forwarded to ``follow_corners``.
     """
     if len(grays) != len(depths):
         raise ValueError("each grayscale frame needs one depth entry")
     if len(grays) < 2:
         raise ValueError("scoring tracks needs at least two frames")
-    sightings = _with_depth(follow_corners(grays), depths)
+    mode = normalize_preprocess(preprocess)
+    sightings = _with_depth(follow_corners(grays, preprocess=mode), depths)
     present = {sighting.frame for sighting in sightings}
     last = 0
     while last in present:
@@ -132,8 +153,11 @@ def score_recording(
     dataset: Path,
     camera_matrix: np.ndarray,
     max_frames: int = 0,
+    *,
+    preprocess: str = "none",
 ) -> tuple[RecordingSummary, tuple[Sighting, ...], tuple[LandmarkReliability, ...]]:
     """Track one extracted recording and score it from IMU motion."""
+    mode = normalize_preprocess(preprocess)
     color = _read_table(dataset / "rgb_timestamps.csv")
     if max_frames > 0:
         color = color[:max_frames]
@@ -141,6 +165,7 @@ def score_recording(
         raise FeatureError(f"{dataset} needs at least two RGB frames")
     depth_rows = _read_table(dataset / "depth_timestamps.csv")
     depth_stamps = [row.global_timestamp_ns for row in depth_rows]
+    depth_units = _recording_depth_units(dataset)
     grays = [_read_gray(dataset / "rgb" / row.filename) for row in color]
     depths: list[np.ndarray | None] = []
     for row in color:
@@ -148,18 +173,25 @@ def score_recording(
         if match is None:
             depths.append(None)
             continue
-        depths.append(_read_depth_m(dataset / "depth" / depth_rows[match].filename))
+        depths.append(_read_depth_m(dataset / "depth" / depth_rows[match].filename, depth_units))
     motions, angles, translations = _imu_motions(
         dataset,
         [row.global_timestamp_ns for row in color],
     )
-    sightings, scores = score_tracked_frames(grays, depths, motions, camera_matrix)
+    sightings, scores = score_tracked_frames(
+        grays,
+        depths,
+        motions,
+        camera_matrix,
+        preprocess=mode,
+    )
     summary = _summarize(
         len(color),
         len({sighting.track_id for sighting in sightings}),
         scores,
         angles,
         translations,
+        mode,
     )
     return summary, sightings, scores
 
@@ -219,6 +251,9 @@ def write_scores(
                 "median_residual_only": _cell(summary.median_residual_only),
                 "median_reliability": _cell(summary.median_reliability),
                 "low_reliability_fraction": _cell(summary.low_reliability_fraction),
+                "preprocess": summary.preprocess,
+                "clahe_clip_limit": _optional(summary.clahe_clip_limit, 1),
+                "clahe_tile_grid": _tile(summary.clahe_tile),
             }
         )
 
@@ -276,12 +311,18 @@ def _summarize(
     scores: Sequence[LandmarkReliability],
     angles: Sequence[float],
     translations: Sequence[float],
+    preprocess: str,
 ) -> RecordingSummary:
     residuals = [score.residual_px for score in scores if score.residual_px is not None]
     spreads = [score.neighborhood_px for score in scores if score.neighborhood_px is not None]
     residual_only = [score.residual_only for score in scores if score.residual_only is not None]
     reliability = [score.reliability for score in scores]
     low = [score.reliability for score in scores if score.reliability < 0.5]
+    clip: float | None = None
+    tile: tuple[int, int] | None = None
+    if preprocess == "clahe":
+        clip = CLAHE_CLIP_LIMIT
+        tile = CLAHE_TILE_GRID_SIZE
     return RecordingSummary(
         frames,
         tracks,
@@ -293,6 +334,9 @@ def _summarize(
         _median(residual_only),
         _median(reliability),
         None if not scores else len(low) / len(scores),
+        preprocess,
+        clip,
+        tile,
     )
 
 
@@ -334,11 +378,44 @@ def _read_gray(path: Path) -> np.ndarray:
     return image
 
 
-def _read_depth_m(path: Path) -> np.ndarray:
+def _read_depth_m(path: Path, depth_units: float) -> np.ndarray:
+    """Return color-camera depth in meters.
+
+    The PNG is the depth camera. Align it once. ``score_tracked_frames`` then
+    samples that map and does not align again.
+    """
     image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if image is None:
         raise FeatureError(f"could not read {path}")
-    return np.asarray(image, dtype=np.float64) * DEPTH_UNIT_M
+    return depth_meters_on_color(np.asarray(image), depth_units)
+
+
+def _recording_depth_units(dataset: Path) -> float:
+    from .loop_vo import recorded_depth_units
+
+    units = recorded_depth_units(dataset)
+    if units is None:
+        return DEPTH_UNIT_M
+    if not math.isfinite(units) or units <= 0.0:
+        raise FeatureError(f"{dataset} depth_units is {units}")
+    return units
+
+
+def _clahe_lines(summary: RecordingSummary) -> tuple[str, ...]:
+    if summary.clahe_clip_limit is None or summary.clahe_tile is None:
+        return ()
+    width, height = summary.clahe_tile
+    return (f"clahe: clipLimit={summary.clahe_clip_limit:.1f} tileGridSize=({width}, {height})",)
+
+
+def _optional(value: float | None, digits: int) -> str:
+    return "" if value is None else f"{value:.{digits}f}"
+
+
+def _tile(value: tuple[int, int] | None) -> str:
+    if value is None:
+        return ""
+    return f"{value[0]}x{value[1]}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -346,11 +423,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("dataset", type=Path, help="Extracted recording directory")
     parser.add_argument("--out", type=Path, default=None, help="Directory for the CSV files")
     parser.add_argument("--frames", type=int, default=0, help="First N RGB frames; 0 means all")
+    parser.add_argument(
+        "--preprocess",
+        choices=PREPROCESS_MODES,
+        default="none",
+        help="Optical-flow preprocessing. none keeps the grayscale image.",
+    )
     args = parser.parse_args(argv)
     from simulate.camera import COLOR
 
     try:
-        summary, sightings, scores = score_recording(args.dataset, COLOR.matrix(), args.frames)
+        summary, sightings, scores = score_recording(
+            args.dataset,
+            COLOR.matrix(),
+            args.frames,
+            preprocess=args.preprocess,
+        )
     except FeatureError as error:
         print(error, file=sys.stderr)
         return 1

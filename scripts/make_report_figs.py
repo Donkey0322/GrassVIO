@@ -36,11 +36,8 @@ COLOR_K = np.array(
     ],
     dtype=float,
 )
-# Inverse Brown–Conrady coefficients of the color camera, in RealSense order.
-COLOR_DISTORTION = np.array(
-    [-0.05659976601600647, 0.062003184109926224, -0.00023453561880160123, 0.0005962998257018626, -0.019542405381798744],
-    dtype=float,
-)
+
+
 def _load_matrix(row: dict[str, str], prefix: str) -> np.ndarray:
     return np.array(
         [[float(row[f"{prefix}{i}{j}"]) for j in range(3)] for i in range(3)]
@@ -77,42 +74,13 @@ def _frame_rows(dataset: Path) -> list[dict[str, str]]:
 def align_depth_to_color(depth_mm: np.ndarray) -> np.ndarray:
     """Reproject a depth-camera image onto the color image.
 
-    The recording stores ``Depth_0``, whose pixels are not the color camera's
-    pixels. Each valid depth is lifted with the depth intrinsics, moved by
-    ``DEPTH_TO_COLOR``, and written as color-camera Z in millimeters. Closer
-    points overwrite farther ones. Pixels with no depth stay 0.
+    Shared with the trajectory entry through
+    ``features.depth_align.align_depth_to_color``.
     """
     sys.path.insert(0, str(SRC))
-    from simulate.camera import COLOR, DEPTH, DEPTH_SCALE, DEPTH_TO_COLOR
+    from features.depth_align import align_depth_to_color as align
 
-    depth_m = np.asarray(depth_mm, dtype=np.float64) * DEPTH_SCALE
-    vs, us = np.nonzero(depth_m > 0.05)
-    aligned = np.zeros((COLOR.height, COLOR.width), dtype=np.float64)
-    if len(us) == 0:
-        return aligned
-    z = depth_m[vs, us]
-    points = np.column_stack(
-        ((us - DEPTH.cx) / DEPTH.fx * z, (vs - DEPTH.cy) / DEPTH.fy * z, z)
-    )
-    color_points = points @ DEPTH_TO_COLOR[:3, :3].T + DEPTH_TO_COLOR[:3, 3]
-    zc = color_points[:, 2]
-    keep = zc > 0.05
-    color_points = color_points[keep]
-    zc = zc[keep]
-    x = color_points[:, 0] / zc
-    y = color_points[:, 1] / zc
-    r2 = x * x + y * y
-    k1, k2, p1, p2, k3 = COLOR_DISTORTION
-    radial = 1 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2
-    x = x * radial + 2 * p1 * x * y + p2 * (r2 + 2 * x * x)
-    y = y * radial + 2 * p2 * x * y + p1 * (r2 + 2 * y * y)
-    ui = np.rint(COLOR.fx * x + COLOR.cx).astype(np.int32)
-    vi = np.rint(COLOR.fy * y + COLOR.cy).astype(np.int32)
-    inside = (ui >= 0) & (ui < COLOR.width) & (vi >= 0) & (vi < COLOR.height)
-    ui, vi, zc = ui[inside], vi[inside], zc[inside]
-    order = np.argsort(-zc)
-    aligned[vi[order], ui[order]] = zc[order] / DEPTH_SCALE
-    return aligned
+    return align(depth_mm)
 
 
 def _visual_motion(
@@ -238,7 +206,7 @@ def fig4(
     output: Path | None = None,
     method: str = "orb",
 ) -> None:
-    recording = dataset or (REPO / "dataset" / "20260926_155419")
+    recording = dataset or (REPO / "out" / "source" / "20260926_155419")
     compared = _compare_pairs(recording, method)
     pair_indices = compared["index"]
     imu_angle = compared["imu_angle"]
@@ -298,7 +266,12 @@ def fig4(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", type=Path, default=REPO / "dataset" / "20260926_155419")
+    parser.add_argument(
+        "--dataset",
+        type=Path,
+        default=REPO / "out" / "source" / "20260926_155419",
+        help="Extracted recording with imu_motion.csv (default: out/source/20260926_155419)",
+    )
     parser.add_argument("--out", type=Path, default=DOCS / "fig4_imu_vs_vo.png")
     parser.add_argument("--method", default="orb", choices=["orb", "sift", "hog", "bfm"])
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)

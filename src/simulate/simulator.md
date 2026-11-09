@@ -83,7 +83,7 @@ pixels.
 The simulator requires an extracted dataset with this layout:
 
 ```text
-dataset/<name>/
+out/source/<name>/
 ├── rgb/
 │   └── 000000.png
 ├── depth/
@@ -95,9 +95,10 @@ dataset/<name>/
 └── metadata.json
 ```
 
-This layout is produced by `python -m extract_bag data/<bag>.db3`. The
-simulator only reads `rgb_timestamps.csv` and the real frames in `rgb/` as
-texture sources.
+This layout is produced by `python -m extract_bag data/<bag>.db3`, which writes
+`out/source/<bag>/` by default. Older extracts under `dataset/<bag>/` have the same
+layout and can be passed explicitly. The simulator only reads `rgb_timestamps.csv`
+and the real frames in `rgb/` as texture sources.
 
 Camera intrinsics and sensor extrinsics come from the D455f calibration in `src/simulate/camera.py`.
 
@@ -114,15 +115,15 @@ python -m extract_bag data\20261007_080033.db3
 Then run the simulator. The simplest invocation:
 
 ```powershell
-python -m simulate dataset\20261007_080033 --frame 0 --out dataset\sim_test
+python -m simulate out\source\20261007_080033 --frame 0 --out out\simulation\sim_test
 ```
 
 Generate a batch with random perturbations:
 
 ```powershell
-python -m simulate dataset\20261007_080033 `
+python -m simulate out\source\20261007_080033 `
   --frame 88 `
-  --out dataset\sim_test `
+  --out out\simulation\sim_test `
   --height 1.0 `
   --samples 20 `
   --sigma-xyz 0.02 0.02 0.03 `
@@ -156,7 +157,7 @@ python -m simulate dataset\20261007_080033 `
 Output directory layout:
 
 ```text
-dataset/sim_test/
+out/simulation/sim_test/
 ├── rgb/                          # synthetic RGB frames
 │   ├── 000000.png                # copy of the source frame
 │   └── 000001.png                # simulated frame
@@ -197,11 +198,22 @@ The simulator output uses the same layout as the extractor, so it can be fed
 directly to the feature-matching preview command:
 
 ```powershell
-python -m features dataset\sim_test --method orb --a 0 --b 1
-python -m features dataset\sim_test --method sift --a 0 --b 1
+python -m features out\simulation\sim_test --method orb --a 0 --b 1
+python -m features out\simulation\sim_test --method sift --a 0 --b 1
 ```
 
-The resulting match previews are written under `dataset/sim_test/features/`.
+The resulting match previews are written under `out/feature/match/sim_test/`;
+pass `--output` to choose another folder.
+
+To score every pair against the ground truth, pass an explicit result path so the
+scores sit with the other feature results:
+
+```powershell
+python -m features.simulator out\simulation\sim_test --output out\feature\sim_test\results.csv
+```
+
+Without `--output`, the scores are written inside the batch at
+`out/simulation/sim_test/features/simulator/`.
 
 ## 7. Testing
 

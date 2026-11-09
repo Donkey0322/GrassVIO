@@ -12,7 +12,9 @@ started. A point that fails the check ends there; it is not given a new id.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -23,27 +25,49 @@ from .reliability import Sighting
 _WINDOW = (21, 21)
 _LEVELS = 3
 _BACKWARD_PX = 1.5
+CLAHE_CLIP_LIMIT = 2.0
+CLAHE_TILE_GRID_SIZE = (8, 8)
+PREPROCESS_MODES = ("none", "clahe")
+Preprocess = Literal["none", "clahe"]
 
 
-def follow_corners(grays: Sequence[np.ndarray]) -> tuple[Sighting, ...]:
-    """Track Shi–Tomasi corners from the first frame for as long as they last.
+def normalize_preprocess(value: str) -> Preprocess:
+    """Return ``value`` when it is a known preprocessing mode."""
+    if value == "none" or value == "clahe":
+        return value
+    raise ValueError("preprocess must be 'none' or 'clahe'")
 
-    Frame numbers are ``0 .. len(grays) - 1`` in the order given. Sightings
-    carry no depth; the caller attaches that from the depth image.
+
+def follow_corners(
+    grays: Sequence[np.ndarray],
+    *,
+    preprocess: str = "none",
+    initial_points: Sequence[Sequence[float]] | np.ndarray | None = None,
+) -> tuple[Sighting, ...]:
+    """Track points from the first frame for as long as they last.
+
+    The default detects Shi–Tomasi corners on the original first frame.
+    ``initial_points`` uses those coordinates instead, and track ids are
+    ``0 .. n-1`` in that order. ``preprocess`` changes only the images passed
+    to optical flow: ``none`` leaves them, and ``clahe`` applies clip limit
+    2.0 with 8 by 8 tiles to each frame. Frame numbers are
+    ``0 .. len(grays) - 1``. Sightings carry no depth.
     """
     if len(grays) < 2:
         raise ValueError("following corners needs at least two frames")
-    seeds = corners(grays[0])
+    mode = normalize_preprocess(preprocess)
+    if initial_points is None:
+        seeds = [(float(seed["x"]), float(seed["y"])) for seed in corners(grays[0])]
+    else:
+        seeds = _parse_points(initial_points, grays[0].shape)
     if not seeds:
         return ()
-    current = np.array([[seed["x"], seed["y"]] for seed in seeds], dtype=np.float32)
-    current = current.reshape(-1, 1, 2)
+    prepared = _prepare(grays, mode)
+    current = np.array(seeds, dtype=np.float32).reshape(-1, 1, 2)
     alive = np.ones(len(seeds), dtype=bool)
-    sightings = [
-        Sighting(index, 0, float(seed["x"]), float(seed["y"])) for index, seed in enumerate(seeds)
-    ]
-    previous = grays[0]
-    for frame, gray in enumerate(grays[1:], start=1):
+    sightings = [Sighting(index, 0, x, y) for index, (x, y) in enumerate(seeds)]
+    previous = prepared[0]
+    for frame, gray in enumerate(prepared[1:], start=1):
         active = np.flatnonzero(alive)
         if len(active) == 0:
             break
@@ -64,6 +88,57 @@ def follow_corners(grays: Sequence[np.ndarray]) -> tuple[Sighting, ...]:
         current = updated
         previous = gray
     return tuple(sightings)
+
+
+def _prepare(grays: Sequence[np.ndarray], mode: Preprocess) -> Sequence[np.ndarray]:
+    """Return the images optical flow should see, without writing into ``grays``."""
+    if mode == "none":
+        return grays
+    clahe = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_TILE_GRID_SIZE)
+    prepared: list[np.ndarray] = []
+    for index, gray in enumerate(grays):
+        if gray.ndim != 2 or gray.dtype != np.uint8:
+            raise ValueError(f"frame {index} must be a uint8 grayscale image for clahe")
+        prepared.append(clahe.apply(np.array(gray, copy=True)))
+    return prepared
+
+
+def _parse_points(
+    points: Sequence[Sequence[float]] | np.ndarray,
+    shape: tuple[int, ...],
+) -> list[tuple[float, float]]:
+    if isinstance(points, np.ndarray):
+        array = np.asarray(points, dtype=np.float64)
+        if array.ndim != 2 or array.shape[1] != 2:
+            raise ValueError("initial_points array must have shape (n, 2)")
+        rows = [(float(x), float(y)) for x, y in array]
+    else:
+        if isinstance(points, (str, bytes)):
+            raise ValueError("initial_points must be a sequence of (x, y) pairs")
+        if len(points) == 0:
+            raise ValueError("initial_points is empty")
+        rows = []
+        for index, item in enumerate(points):
+            try:
+                pair = tuple(item)
+                x = float(pair[0])
+                y = float(pair[1])
+            except (TypeError, ValueError, IndexError) as error:
+                raise ValueError(f"initial_points[{index}] must be an (x, y) pair") from error
+            if len(pair) != 2:
+                raise ValueError(f"initial_points[{index}] must be an (x, y) pair")
+            rows.append((x, y))
+    if not rows:
+        raise ValueError("initial_points is empty")
+    height, width = int(shape[0]), int(shape[1])
+    for index, (x, y) in enumerate(rows):
+        if not math.isfinite(x) or not math.isfinite(y):
+            raise ValueError(f"initial_points[{index}] must be finite")
+        if not (0.0 <= x < width and 0.0 <= y < height):
+            raise ValueError(
+                f"initial_points[{index}] ({x}, {y}) is outside the {width}x{height} image"
+            )
+    return rows
 
 
 def _step(

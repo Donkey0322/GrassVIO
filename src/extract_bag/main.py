@@ -32,6 +32,8 @@ from .topics import (
 )
 from .types import StaticValue, StreamSummary, SyncReport, Topic
 
+_REPO = Path(__file__).resolve().parents[2]
+
 
 def extract(bag_path: Path, output: Path, preview: bool) -> None:
     metadata_yaml = bag_path.with_name("metadata.yaml")
@@ -223,11 +225,12 @@ def parse_args(argv: list[str]) -> ExtractArgs:
             "Timestamps are copied as recorded. Nothing is resampled or interpolated."
         )
     )
-    parser.add_argument("bag", type=Path, help="Path to a rosbag2 .db3 file")
+    parser.add_argument("bag", type=Path, help="Path to a rosbag2 .db3 file, e.g. data/<id>.db3")
     parser.add_argument(
         "--output",
         type=Path,
-        help="Output directory (default: dataset/<bag stem>)",
+        help="Output directory (default: out/source/<bag stem> in the repo). "
+        "Existing frames, timestamp CSVs, and metadata there are replaced.",
     )
     parser.add_argument(
         "--preview",
@@ -247,10 +250,15 @@ def parse_args(argv: list[str]) -> ExtractArgs:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    output = args.output if args.output is not None else Path("dataset") / args.bag.stem
+    output = args.output if args.output is not None else default_output(args.bag)
     try:
         extract(args.bag, output, args.preview)
     except BagError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    print(f"extract: {output}")
     return 0
+
+
+def default_output(bag: Path) -> Path:
+    return _REPO / "out" / "source" / bag.stem

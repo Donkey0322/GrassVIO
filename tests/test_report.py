@@ -5,15 +5,17 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 
 from features.progress import Progress, format_bar, format_duration
 from features.recordings import _group_captions, _write_bar_chart
 from features.registry import METHOD_NAMES
-from features.study import main
+from features.study import _bag_id, _simulation_matches, main, study_layout
 
 
 class ProgressTests(unittest.TestCase):
@@ -63,6 +65,47 @@ class StudyCommandTests(unittest.TestCase):
             (root / "data").mkdir()
             code = main(["--root", str(root)])
         self.assertEqual(code, 1)
+
+    def test_unknown_bag_names_the_missing_recording(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "data").mkdir()
+            (root / "data" / "20260926_102608b.db3").touch()
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                code = main(["--root", str(root), "--bag", "20990101_000000"])
+        self.assertEqual(code, 1)
+        self.assertIn("20990101_000000.db3", stderr.getvalue())
+        self.assertIn("20260926_102608b", stderr.getvalue())
+
+    def test_one_bag_writes_beside_the_full_study(self) -> None:
+        out = Path("out")
+        full = study_layout(out, Path("data"), None, None)
+        one = study_layout(out, Path("data"), None, "bag")
+        self.assertEqual(full.source, one.source)
+        self.assertEqual(one.simulation, out / "simulation" / "single" / "bag")
+        self.assertEqual(one.feature, out / "feature" / "single" / "bag")
+        self.assertNotEqual(full.combined_score("bag"), one.combined_score("bag"))
+        explicit = study_layout(out, Path("data"), Path("dataset"), "bag")
+        self.assertEqual(explicit.source, Path("dataset"))
+
+    def test_simulation_is_reused_only_for_the_same_frames(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            batch = Path(folder)
+            self.assertFalse(_simulation_matches(batch, (0, 5)))
+            truth = [
+                {"index": 0, "source": True, "source_frame": 0},
+                {"index": 1, "source": False, "source_frame": 0},
+                {"index": 2, "source": True, "source_frame": 5},
+                {"index": 3, "source": False, "source_frame": 5},
+            ]
+            (batch / "simulation_ground_truth.json").write_text(json.dumps(truth))
+            self.assertTrue(_simulation_matches(batch, (0, 5)))
+            self.assertFalse(_simulation_matches(batch, (0, 3, 5)))
+
+    def test_bag_accepts_a_db3_path(self) -> None:
+        self.assertEqual(_bag_id("data/20260926_102608b.db3"), "20260926_102608b")
+        self.assertEqual(_bag_id("20260926_102608b"), "20260926_102608b")
 
 
 def _label_xs(svg: str, sample: str) -> list[float]:

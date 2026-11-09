@@ -13,68 +13,251 @@ The current implementation:
 
 The pipeline stops at evidence: figures, tables, and `analysis.md`. A report can then be written
 from those products without rerunning the experiment. The current local report is
-`out/feature/report.md`; like the rest of `out/`, it is ignored by git.
+`out/feature/report.md`; like the rest of `out/`, it is ignored by Git.
+
+| Command | Question | Open |
+|---|---|---|
+| `.venv/bin/python -m features.study` | Which descriptor still matches under controlled motion? | `out/feature/combined/analysis.md` |
+| `.venv/bin/python -m features.loop_drift` | How far does RGB-D VO drift on a loop, relative to the start and to the gyroscope? | `out/feature/loop_drift/report.md` |
+| `.venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic` | Does the same VO separate an exact return, a near return, and an open path? | `out/feature/loop_drift/synthetic/comparison.csv` |
+| `.venv/bin/python -m features.reliability_validation` | Does the landmark score separate wind-moved points from still points when the camera is fixed? | `out/feature/reliability_validation/report.md` |
+| `.venv/bin/python -m features.wind_trajectory` | On a walking take, how does feature selection change the difference from the IMU, with and without visible wind? | `out/feature/wind_trajectory/report.md` |
 
 ## Quick start
 
-Python 3.11 or newer is required.
+Python 3.11 or newer is required. Run every command from the repository root. Put the raw
+RealSense recordings in `data/` as `data/<recording id>.db3`; they stay on your machine and are
+never committed.
 
 ```bash
 sh scripts/bootstrap_venv.sh
+```
+
+**1. Extract one recording** (optionally with an MP4 preview):
+
+```bash
+.venv/bin/python -m extract_bag data/20260926_102608b.db3 --preview
+```
+
+This writes `out/source/20260926_102608b/`. Drop `--preview` to skip `preview.mp4`.
+
+**2. Feature smoke test on one recording with a few frames:**
+
+```bash
+.venv/bin/python -m features.study --bag 20260926_102608b --frames 3
+```
+
+This runs extraction (if needed), simulation, scoring, and both reports for that recording only,
+in about half a minute. The reports go to `out/feature/single/20260926_102608b/`, separate from
+the full study, and the command prints the exact paths when it finishes.
+
+**3. Full feature study over every `data/*.db3`:**
+
+```bash
 .venv/bin/python -m features.study
 ```
 
-The study finds every `data/*.db3` recording, runs the full pipeline with a progress bar, and
-keeps completed work. Extraction, simulation, and scoring run in parallel; `--jobs` controls how
-many jobs run at once and defaults to the number of CPUs.
+The full study writes `out/feature/axis/analysis.md`, `out/feature/combined/analysis.md`, and
+`out/feature/figures/`. Add `--jobs 4` to limit parallel workers (the default is one per CPU).
+`.venv/bin/python -m features.study --help` lists every input, default output, and reuse rule.
 
-Useful options:
-
-```bash
-# Use four workers.
-.venv/bin/python -m features.study --jobs 4
-
-# Use 10 evenly spaced frames per recording for a faster smoke test.
-.venv/bin/python -m features.study --frames 10
-
-# Rebuild simulations and feature scores. Existing source extraction is kept.
-.venv/bin/python -m features.study --force
-```
-
-To rebuild everything, delete `out/` and run the command again. Do not delete `data/`.
-
-## Output layout
-
-All generated products from the main pipeline live under `out/`:
+## Data flow
 
 ```text
-out/
-├── source/<bag>/                   # extracted RGB, depth, timestamps, gyro, accel
-├── simulation/
-│   ├── axis/<bag>/<motion>/        # one-axis simulated frame pairs
-│   └── combined/<bag>/             # shared six-DoF motion
-└── feature/
-    ├── axis/
-    │   ├── batches/                # per-bag, per-motion scores
-    │   ├── analysis.md
-    │   ├── axis_summary.csv
-    │   └── trials.csv
-    ├── combined/
-    │   ├── batches/                # per-recording scores
-    │   ├── analysis.md
-    │   ├── recordings_summary.csv
-    │   └── per_source_frame.csv
-    ├── figures/                    # final SVG figures
-    ├── logs/
-    └── report.md                   # optional, manually written from the generated evidence
+data/<bag>.db3                        raw recording (local only)
+   │  extract_bag
+   ▼
+out/source/<bag>/                     rgb/, depth/, *_timestamps.csv, gyro.csv, accel.csv,
+   │                                  metadata.json, preview.mp4 (only with --preview)
+   │  features.study: simulate
+   ▼
+out/simulation/axis/<bag>/<motion>/   one-axis simulated pairs + simulation_ground_truth.json
+out/simulation/combined/<bag>/        shared six-DoF motion + simulation_ground_truth.json
+   │  features.study: score ORB, SIFT, HOG, BFM; then summarize
+   ▼
+out/feature/
+├── axis/        batches/<bag>/<motion>/results.csv, trials.csv, axis_summary.csv, analysis.md
+├── combined/    batches/<bag>/results.csv, per_source_frame.csv, recordings_summary.csv, analysis.md
+├── figures/     final SVG figures
+├── logs/        extraction logs
+└── report.md    optional, written by hand from the evidence above
+
+data/recording_labels/                hand-written CSV labels and notes, committed to Git
 ```
 
-The pipeline never needs `dataset/`. That directory belongs to older standalone commands and
-scripts described under **Individual tools**.
+A `--bag <id>` run reuses `out/source/<id>/` but writes its simulations to
+`out/simulation/single/<id>/` and its scores, reports, figures, and logs to
+`out/feature/single/<id>/`. Its reports only contain that recording, and it never touches the
+full-study folders. Other tools write under `out/feature/<tool>/` by default (see
+**Individual tools**).
+
+### Reuse and `--force`
+
+`features.study` keeps finished work and redoes only what is missing or out of date:
+
+- **Extraction** is reused when `out/source/<bag>/rgb_timestamps.csv` exists. `--force` does
+  not re-extract; to re-extract one recording, run `extract_bag` on it again, which replaces its
+  frames, timestamp tables, and metadata in place.
+- **Simulations** are reused only when they were built from the same source frames that
+  `--frames` selects now. Changing `--frames` rebuilds them and drops their old scores.
+- **Scores** are reused when `results.csv` is newer than its simulation.
+- **Reports and figures** are always rewritten from the selected recordings only.
+- **`--force`** rebuilds the simulations and scores of the selected recordings (all of them, or
+  only `--bag`), then rewrites the reports.
+
+Do not delete `data/`. Deleting `out/` is never required.
+
+### Older `dataset/` extracts
+
+Nothing writes `dataset/` by default any more. Older extracts there have the same layout as
+`out/source/<bag>/` and can be read by passing the folder explicitly:
+
+```bash
+.venv/bin/python -m features.study --bag 20260926_102608b --frames 3 --extracts dataset
+.venv/bin/python -m simulate dataset/20260926_102608b --out out/simulation/example_sim
+EXTRACTS=dataset sh scripts/run_axis_sweep.sh 30 20260926_102608b
+```
+
+With `--extracts dataset`, a recording that is not yet extracted there is extracted into
+`dataset/<bag>/`, because you chose that folder. `--out DIR` moves `source/`, `simulation/`, and
+`feature/` to another root, for example a scratch folder for a clean test run, and `--data DIR`
+reads recordings from another folder.
+
+### What goes into Git
+
+Commit code, tests, documentation, `report/` sources, and `data/recording_labels/` (CSV labels
+and their notes). Do not commit `data/*.db3`, anything under `out/` (extracts, previews,
+simulations, scores, figures, logs), or an old `dataset/`; `.gitignore` already excludes them.
+
+## Loop drift
+
+This experiment measures how far frame-to-frame RGB-D VO drifts on the loop recordings. Each
+recording is chained from its first to its last frame with `features.loop_vo` (SIFT,
+`--reliability off`, `--stride 1`). The labelled revisit frame and the last frame are then read
+from that one trajectory as a camera-center distance and relative rotation from frame 0:
+
+| Recording | Compared frames | Label |
+|---|---|---|
+| `20261026_172644` | 0→654, 0→697 (last) | reviewed visual return to the start |
+| `20261030_174818` | 0→552, 0→632 (last) | assumed loop; frame 552 shows the start area |
+| `20261030_174702` | 0→959 (last) | assumed loop; return to the start not located |
+
+The frames are checked against `data/recording_labels/revisits.csv` on every run. Missing
+extracts are made with `extract_bag` into `out/source/<bag>/`.
+
+```bash
+# Synthetic exact / near / open routes with ground truth (about 2 minutes)
+.venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic
+# Three real recordings, run in parallel (about 5 minutes), plus the report
+.venv/bin/python -m features.loop_drift
+```
+
+Outputs in `out/feature/loop_drift/`:
+
+- `report.md`: readable comparison, with real recordings and synthetic routes reported separately
+- `summary.csv`: one row per compared frame (distance, rotation, localized frames, last success,
+  failures, and bridged steps); a frame without a pose is marked `unavailable`
+- `synthetic_summary.csv`: synthetic start-to-end pose against ground truth
+- `<recording>/`: the `loop_vo` outputs (`trajectory.csv`, `attempts.csv`, `summary.txt`,
+  `trajectory.svg`), `trajectory_marked.svg` with the start, revisit, and last frame marked,
+  and `orientation.svg` comparing RGB-D rotation with the gyroscope
+
+These recordings start already moving and have no reviewed stationary interval, so IMU position
+is unavailable and is not drawn. The marked plot is the RGB-D path. Rotation is compared in
+`orientation.svg`. A reviewed stationary start, when one exists, adds an IMU position line in
+the same camera frame.
+
+A trajectory is reused when its `vo_settings.json` matches; `--force` reruns VO, and `--bag ID`
+limits the run to one recording. Real recordings have no exact ground truth: the report gives
+estimated poses relative to the start, not errors. `assumed_loop` labels stay labeled as
+assumptions.
+
+## Wind reliability validation
+
+This check asks whether the landmark reliability score separates wind-moved points from still
+ones when the camera is fixed. The formula, weights, and tracking settings are the existing ones.
+Three scores are compared on the same points: `residual_only`, the fused score with the temporal
+term set to 1, and the full `reliability`.
+
+```bash
+# About 2 seconds; reruns features.wind_bias and rebuilds every table below
+.venv/bin/python -m features.reliability_validation
+```
+
+Inputs:
+
+- `out/source/20260926_102608b`, `20260926_155419`, `20261007_075947`: simulation sources
+  (frames 20, 20, 30, the same as `features.wind_bias`)
+- `out/feature/reliability/real_wind/084741/tracking_check/scores.csv` and
+  `.../084852/g01_check/scores.csv`: existing real per-point scores, reused as they are
+- `data/recording_labels/wind_point_review.csv`: human review of every real candidate (same part
+  or not, tracking status, exclusion reason), decided from images before reading scores
+- `out/source/20261106_084741`, `20261106_084852`: frames for the zoomed evidence crops
+
+Outputs in `out/feature/reliability_validation/`:
+
+- `report.md`: simulation tables, real cases, and answers to the three validation questions
+- `simulation_comparison.csv`: per recording, bias (0°, 0.25°, 0.5°, 1°), and score: initial,
+  lost, and scorable tracks per region, tracks that followed the known warp, still points kept,
+  deformed points rejected, and which terms actually varied
+- `simulation_points.csv`: every third-frame track with its known warped position and three scores
+- `real_points.csv`: one row per reviewed point and frame pair; a score without valid depth is
+  `missing`, and a candidate that failed the same-part review is `not_scored`
+- `simulation/wind_bias/`: the regenerated `features.wind_bias` tables; the report states whether
+  they match `out/feature/reliability/wind_motion_bias/` byte for byte
+- `real/evidence/`: zoomed source/target crops for each moving candidate (local only)
+
+Simulation labels come from the warped region, not from tracking error or scores. Rejection is
+counted among tracks that reached the third frame; tracking survival is reported separately.
+
+## Moving-camera wind trajectory
+
+This compares four selections of the same SIFT matches on reviewed walking intervals with visible
+wind and with no visible wind. `off` keeps every match that passed the ratio test. `spatial` is
+the existing two-frame neighborhood score (neighborhood innovation and spread; temporal, persistence,
+depth, and appearance stay at 1) and keeps the top 90% of scorable matches. `residual` ranks the
+same scorable matches by pixel residual and keeps the same count. `random` draws that count from
+the same set. Each selection re-estimates the pose. The per-pair `basic` IMU prediction used for
+scoring is not the evaluation reference.
+
+```bash
+# About a few minutes. Writes out/feature/wind_trajectory/
+.venv/bin/python -m features.wind_trajectory
+```
+
+Each row is one continuous chain. Inclusive frame indexes, checked against
+`data/recording_labels/segments.csv`:
+
+| Recording | No visible wind | Visible wind | Role |
+|---|---|---|---|
+| `20261106_085224` | 0–94 | 95–209 | main, stable light |
+| `20261106_085301` | 123–184 | 185–229 | main, stable light |
+| `20261106_085301` | — | 230–360 | supplementary, uncertain light |
+
+The plotted RGB-D path uses `off`. The two colors are labeled portions of that one chain.
+These takes have no reviewed stationary start, so the three-way comparison is rotation versus
+time and the spatial plot has no IMU line. A reviewed stationary start adds the IMU position
+line and carries velocity in from rest. Handheld near-still is not treated as zero velocity.
+
+A custom clip still takes an explicit stationary interval:
+
+```bash
+.venv/bin/python -m features.wind_trajectory \
+  --dataset out/source/<recording> --out out/feature/wind_trajectory/<name> \
+  --start-frame N --end-frame M \
+  --stationary-start-frame A --stationary-end-frame B
+```
+
+Outputs in `out/feature/wind_trajectory/`:
+
+- `report.md`: main takes and the supplementary interval reported separately
+- `<recording>_<start>_<end>/trajectory.csv`, `steps.csv`, `summary.csv`, `notes.txt`
+- `trajectory_portions.svg`, `orientation.svg`, `orientation.csv`
 
 ## Experiment
 
-Fifteen grass recordings are used in the current run. Thirty evenly spaced source frames from
+The current reports in `out/feature/` were produced from fifteen grass recordings; a new full run
+uses every recording in `data/`. Thirty evenly spaced source frames from
 each recording are paired with simulated views of a rigid plane. The simulator writes the exact
 homography, camera rotation, translation, and planar depth, so all four methods are tested against
 the same answer. A match is correct when it is within 3 px of its homography position.
@@ -154,11 +337,10 @@ diagnostics.
 To inspect one bag independently:
 
 ```bash
-.venv/bin/python -m extract_bag data/20260926_102608b.db3 \
-  --output out/source/20260926_102608b \
-  --preview
+.venv/bin/python -m extract_bag data/20260926_102608b.db3 --preview
 ```
 
+The default output is `out/source/<bag>/`; pass `--output DIR` to write elsewhere.
 `--preview` requires the bootstrapped environment so `ffmpeg` is available. The video is for
 inspection only; it does not replace the PNG files and timestamp tables.
 
@@ -173,31 +355,37 @@ inspection only; it does not replace the PNG files and timestamp tables.
 - `src/features/transport.py`: one-axis aggregation
 - `src/features/recordings.py`: combined-motion and gyro analysis
 - `src/features/study.py`: parallel end-to-end entry point
+- `src/features/loop_vo.py`: frame-to-frame RGB-D VO chained into one trajectory
+- `src/features/loop_drift.py`: loop-recording drift report built on `loop_vo`
+- `src/features/wind_bias.py`: wind simulation rescored under a wrong camera prediction
+- `src/features/wind_trajectory.py`: reliability selections against one IMU reference on walking clips
+- `src/features/reliability_validation.py`: wind reliability check (simulation and real points)
 - `src/features/progress.py`: terminal progress display
 - `src/simulate/simulator.md`: simulator coordinate frames and batch format
 
 ## Individual tools
 
 The main study command is recommended. The following commands are useful for small experiments.
-Their defaults still use `dataset/`, which is also ignored by git.
+They read an extract such as `out/source/<bag>/` (or an older `dataset/<bag>/`) and never write
+into it.
 
-Extract one bag using the extractor's legacy default output:
+Run the controlled 2-D affine benchmark (writes `out/feature/synthetic/<bag>/`, or `--output`):
 
 ```bash
-.venv/bin/python -m extract_bag data/20260926_102608b.db3
+.venv/bin/python -m features.synthetic out/source/20260926_102608b
 ```
 
-Run the controlled 2-D affine benchmark:
+Draw ORB matches between two frames (writes `out/feature/match/<bag>/`, or `--output`):
 
 ```bash
-.venv/bin/python -m features.synthetic dataset/20260926_102608b
+.venv/bin/python -m features out/source/20260926_102608b --method orb --a 0 --b 10
 ```
 
 Generate and score one custom six-DoF simulation batch:
 
 ```bash
-.venv/bin/python -m simulate dataset/20260926_102608b \
-  --out dataset/example_sim \
+.venv/bin/python -m simulate out/source/20260926_102608b \
+  --out out/simulation/example_sim \
   --frame 0 \
   --height 1.0 \
   --samples 6 \
@@ -206,17 +394,29 @@ Generate and score one custom six-DoF simulation batch:
   --sigma-xyz 0.02 0.02 0.03 \
   --sigma-rpy 3 3 5 \
   --seed 1
-.venv/bin/python -m features.simulator dataset/example_sim
+.venv/bin/python -m features.simulator out/simulation/example_sim \
+  --output out/feature/example_sim/results.csv
 ```
 
-Legacy complete scripts:
+Without `--output`, `features.simulator` writes its scores inside the batch at
+`<batch>/features/simulator/`.
+
+Standalone experiment scripts. Both take `[frames per recording] [bag ...]`, default to every
+bag in `data/`, extract missing recordings to `out/source/<bag>/`, and accept
+`EXTRACTS=dataset` to read older extracts:
 
 ```bash
-sh scripts/run_axis_sweep.sh
+# One-axis sweep: out/simulation/axis_sweep/ and out/feature/axis_sweep/analysis.md
+sh scripts/run_axis_sweep.sh 30
+# Shared combined motion: out/simulation/recordings/ and out/feature/recordings/analysis.md
 sh scripts/run_recording_study.sh 30
 ```
 
-Those scripts write under `dataset/`; they are separate from the `out/` layout.
+For a quick check, pass a small frame count and one bag, for example
+`sh scripts/run_axis_sweep.sh 2 20261026_172642`. Each script's report covers every bag already in
+its simulation folder, and `run_recording_study.sh` keeps existing batches, so delete
+`out/simulation/recordings/<bag>` before rerunning a bag with a different frame count. These
+folders are separate from those of `features.study`.
 
 ## Development
 

@@ -18,15 +18,19 @@ Use the system Python (with numpy / OpenCV / matplotlib,
 
 ```powershell
 python scripts\make_report_figs.py
-python scripts\make_report_figs.py --dataset dataset\20260926_155419 --out docs\fig4_imu_vs_vo.png
+python scripts\make_report_figs.py --dataset out\source\20260926_155419 --out docs\fig4_imu_vs_vo.png
 ```
+
+The default recording is `out\source\20260926_155419`, the extract written by
+`python -m extract_bag data\20260926_155419.db3`. Pass `--dataset dataset\20260926_155419`
+to use an older extract.
 
 Prerequisite: the target recording directory must already contain
 `imu_motion.csv`. It is produced by the IMU package:
 
 ```powershell
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m imu dataset\20260926_155419 --method basic --out dataset\20260926_155419\imu_motion.csv
+.\.venv\Scripts\python.exe -m imu out\source\20260926_155419 --method basic --out out\source\20260926_155419\imu_motion.csv
 ```
 
 ## What the script does

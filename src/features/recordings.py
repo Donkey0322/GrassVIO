@@ -38,6 +38,7 @@ MOTION_BINS: tuple[tuple[str, float, float], ...] = (
 )
 
 BLOCK_FRAMES = 30
+_REPO = Path(__file__).resolve().parents[2]
 BOOTSTRAP_ITERATIONS = 2000
 SEED = 566
 
@@ -994,6 +995,8 @@ def discover(batches: Path, extracts: Path) -> list[tuple[Path, Path]]:
     batches) or ``<bag>`` (batches generated locally by ``simulate.sweep --combined``).
     """
     pairs: list[tuple[Path, Path]] = []
+    if not batches.is_dir():
+        raise FeatureError(f"batch folder not found: {batches}")
     candidates = [path for path in batches.iterdir() if path.is_dir()]
     # A locally generated batch sits one level down: <bag>/<motion>/.
     candidates.extend(
@@ -1010,7 +1013,7 @@ def discover(batches: Path, extracts: Path) -> list[tuple[Path, Path]]:
         if not extract.is_dir():
             raise FeatureError(
                 f"no extract for {sim_dir.name}: expected {extract} "
-                f"(python3 -m extract_bag data/{extract.name}.db3)"
+                f"(python -m extract_bag data/{extract.name}.db3 --output {extract})"
             )
         pairs.append((sim_dir, extract))
     if not pairs:
@@ -1022,9 +1025,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Compare scored simulator batches by real camera transport."
     )
-    parser.add_argument("batches", type=Path, help="Folder holding one batch directory per bag")
     parser.add_argument(
-        "--extracts", type=Path, default=Path("dataset"), help="Folder holding <bag> extracts"
+        "batches",
+        type=Path,
+        help="Folder holding one scored batch directory per bag "
+        "(scores read from <batch>/features/simulator/results.csv)",
+    )
+    parser.add_argument(
+        "--extracts",
+        type=Path,
+        default=_REPO / "out" / "source",
+        help="Folder holding <bag> extracts (default: out/source in the repo; "
+        "pass dataset to read older extracts)",
     )
     parser.add_argument("--output", type=Path, required=True, help="Output folder")
     namespace = parser.parse_args(sys.argv[1:] if argv is None else argv)

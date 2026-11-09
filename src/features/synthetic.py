@@ -31,6 +31,7 @@ from .score import MatchAuditRow, audit_matches, evaluate_result, write_match_au
 from .selection import select_matches, selected_result
 
 _METHODS = METHOD_NAMES
+_REPO = Path(__file__).resolve().parents[2]
 _CASES = (
     ("identity", "identity", 0.0, 0.0),
     ("translate_5px", "translation", 5.0, 0.0),
@@ -99,6 +100,7 @@ class BenchmarkArgs:
     dataset: Path
     frames: tuple[int, ...]
     tolerance_px: float
+    output: Path | None
 
 
 def affine_matrix(
@@ -118,16 +120,22 @@ def affine_matrix(
     return matrix
 
 
+def default_output(dataset: Path) -> Path:
+    return _REPO / "out" / "feature" / "synthetic" / dataset.resolve().name
+
+
 def run_benchmark(
     dataset: Path,
     frame_index: int = 0,
     tolerance_px: float = 3.0,
+    output: Path | None = None,
 ) -> BenchmarkOutput:
     """Run all four methods against the same known transformations."""
     frame, source = load_frame(dataset, frame_index)
     gray_source = as_gray(source)
     height, width = gray_source.shape[:2]
-    root = dataset / "features" / "synthetic" / f"frame_{frame.index:06d}"
+    base = output if output is not None else default_output(dataset)
+    root = base / f"frame_{frame.index:06d}"
     image_dir = root / "images"
     image_dir.mkdir(parents=True, exist_ok=True)
     rows: list[BenchmarkRow] = []
@@ -229,19 +237,21 @@ def run_benchmarks(
     dataset: Path,
     frame_indices: tuple[int, ...],
     tolerance_px: float = 3.0,
+    output: Path | None = None,
 ) -> BenchmarkOutput:
     """Run and aggregate several real source frames."""
     if not frame_indices:
         raise ValueError("at least one frame is required")
+    base = output if output is not None else default_output(dataset)
     if len(frame_indices) == 1:
-        return run_benchmark(dataset, frame_indices[0], tolerance_px)
+        return run_benchmark(dataset, frame_indices[0], tolerance_px, base)
     rows: list[BenchmarkRow] = []
     match_rows: list[MatchAuditRow] = []
     for frame_index in frame_indices:
-        output = run_benchmark(dataset, frame_index, tolerance_px)
-        rows.extend(output.rows)
-        match_rows.extend(output.match_rows)
-    root = dataset / "features" / "synthetic" / "summary"
+        result = run_benchmark(dataset, frame_index, tolerance_px, base)
+        rows.extend(result.rows)
+        match_rows.extend(result.match_rows)
+    root = base / "summary"
     table = root / "results.csv"
     match_table = root / "matches.csv"
     precision_chart = root / "match_precision.svg"
@@ -263,7 +273,7 @@ def run_benchmarks(
         precision_chart,
         selected_precision_chart,
         retention_chart,
-        dataset / "features" / "synthetic",
+        base,
         tuple(rows),
         tuple(match_rows),
     )
@@ -452,7 +462,14 @@ def parse_args(argv: list[str]) -> BenchmarkArgs:
     parser = argparse.ArgumentParser(
         description="Evaluate ORB, SIFT, HOG, and BFM on known 2-D transformations."
     )
-    parser.add_argument("dataset", type=Path, help="Extracted dataset directory")
+    parser.add_argument(
+        "dataset", type=Path, help="Extracted recording directory, e.g. out/source/<bag>"
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Result folder (default: out/feature/synthetic/<dataset name> in the repo)",
+    )
     frame_group = parser.add_mutually_exclusive_group()
     frame_group.add_argument(
         "--frame",
@@ -474,11 +491,13 @@ def parse_args(argv: list[str]) -> BenchmarkArgs:
     )
     namespace = parser.parse_args(argv)
     dataset = namespace.dataset
+    output = namespace.output
     raw_frames = namespace.frames
     sample = namespace.sample
     tolerance = namespace.tolerance
     if (
         not isinstance(dataset, Path)
+        or (output is not None and not isinstance(output, Path))
         or not isinstance(tolerance, float)
         or (sample is not None and not isinstance(sample, int))
         or (raw_frames is not None and not isinstance(raw_frames, list))
@@ -491,13 +510,13 @@ def parse_args(argv: list[str]) -> BenchmarkArgs:
         frames = tuple(cast(list[int], raw_frames))
     else:
         frames = sample_frame_indices(dataset, 3 if sample is None else sample)
-    return BenchmarkArgs(dataset, frames, tolerance)
+    return BenchmarkArgs(dataset, frames, tolerance, output)
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(sys.argv[1:] if argv is None else argv)
-        output = run_benchmarks(args.dataset, args.frames, args.tolerance_px)
+        output = run_benchmarks(args.dataset, args.frames, args.tolerance_px, args.output)
     except (FeatureError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

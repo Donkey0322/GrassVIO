@@ -1,0 +1,137 @@
+\documentclass[10pt]{article}
+\usepackage[margin=0.7in,top=0.6in,bottom=0.7in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage[compact,small]{titlesec}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parskip}{0.3em}
+\setlength{\parindent}{0pt}
+\setlength{\abovedisplayskip}{4pt}
+\setlength{\belowdisplayskip}{4pt}
+\titlespacing*{\section}{0pt}{0.6em}{0.2em}
+
+\begin{document}
+\begin{center}
+{\Large\bfseries GrassVIO Landmark-Reliability Model: Current Status}\\[0.3em]
+Progress note for the team \quad \texttt{src/features/reliability.py} \quad November 9, 2026
+\end{center}
+
+\section{Status at a glance}
+
+The model gives each tracked point $i$ at frame $t$ a score $R_i(t)\in[0,1]$. A high score means the point currently behaves like a static-world landmark. The midterm report lists the inputs, $R_i=f(\|\mathbf r_i\|,C_i^{sp},D_i^{loc},D_i^{temp},L_i,q_i^D,d_i^{app})$, but does not fix $f$. The code implements one choice of $f$, described below. It is a working first version, not a validated model.
+
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Part & Status & Note\\
+\midrule
+Motion residual from IMU + depth & done, unit-tested & \texttt{reliability.py}\\
+Innovation, spread, temporal, persistence, depth cues & done, unit-tested & \texttt{tests/test\_reliability.py}\\
+Logistic fusion & done & weights set by hand, not fit\\
+Appearance cue $d^{app}$ & \textbf{not done} & no code path supplies it; always 1\\
+Labeled moving points to fit or validate the weights & \textbf{partial} & one verified moving point (a leaf), no grass yet\\
+Filtering features in front of VINS-Fusion & \textbf{not started} & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Motion residual}
+
+For a point at pixel $\mathbf p_i$ with depth $z_i$, the code predicts where it would appear in the next frame if it were static. With intrinsics $K$ and the camera motion $(R,\mathbf t)$ predicted from the IMU,
+\begin{equation}
+\mathbf X_i = z_i K^{-1}\begin{bmatrix}\mathbf p_i\\1\end{bmatrix},\qquad
+\mathbf X_i' = R\,\mathbf X_i+\mathbf t,\qquad
+\widehat{\mathbf p}_i = \pi(K\mathbf X_i'),\qquad
+\mathbf r_i=\mathbf p_i^{obs}-\widehat{\mathbf p}_i ,
+\end{equation}
+where $\pi$ divides by the third coordinate. The prediction needs $z_i>0.05$\,m, and the moved point must stay at least $0.05$\,m in front of the camera.
+
+A large $\|\mathbf r_i\|$ can come from a wrong match, a rigid moving object, moving grass, or a wrong ego-motion prediction. A wrong prediction shifts the whole static scene together. So the fused score does not use $\|\mathbf r_i\|$ directly. It compares each residual with its neighbors' residuals. The raw residual is still reported as $\texttt{residual\_only}=\exp(-\|\mathbf r_i\|/4)$.
+
+\section{Cues}
+
+\textbf{Neighborhood.} $\mathcal N_i$ holds every point within $\rho=80$\,px of $\mathbf p_i$, including $i$. It needs at least 4 points besides $i$. $\mathbf m_i$ is the component-wise median of the neighborhood residuals.
+
+\textbf{Innovation $\delta_i$ and spread $s_i$.} The innovation is how far this residual sits from the local center. The spread is how scattered the neighborhood residuals are, a median absolute deviation:
+\begin{equation}
+\delta_i=\|\mathbf r_i-\mathbf m_i\|,\qquad
+s_i=\operatorname*{median}_{j\in\mathcal N_i}\|\mathbf r_j-\mathbf m_i\|.
+\end{equation}
+
+\textbf{Temporal $\sigma_i$.} The population standard deviation of $\delta_i$ along the track so far. It needs at least two values.
+
+\textbf{Persistence $L_i$.} The fraction of processed frames in which the track was seen.
+
+\textbf{Depth $q_i^D$.} 1 if the source depth is finite and above $0.05$\,m, otherwise 0. A point without depth also has no residual, so its geometric cues stay neutral.
+
+\textbf{Appearance $d_i^{app}$.} Planned as a descriptor-consistency value in $[0,1]$. \emph{Not implemented yet.} The trackers in \texttt{follow.py} and \texttt{recording\_score.py} supply only position and depth, so this cue is always 1 and $w_{app}$ never applies. Every score reported so far uses the other five cues.
+
+\section{Fusion}
+
+Each pixel gap $x$ ($\delta_i$, $s_i$, $\sigma_i$) becomes a cue $c(x)=\exp(-x/\lambda)$ with $\lambda=4$\,px: $c=1$ at 0\,px, $0.37$ at 4\,px, $0.14$ at 8\,px. An unmeasured gap gets $c=1$. The six cues $c_k$ are then combined in log-odds and passed through the logistic function:
+\begin{equation}
+\ell=\ell_0-\sum_k w_k\,(1-c_k),\qquad R=\frac{1}{1+e^{-\ell}} .
+\end{equation}
+The logistic function maps any $\ell$ into $(0,1)$, with $R=0.5$ at $\ell=0$. The offset $\ell_0=2.2$ makes a point with every cue equal to 1 score $0.90$. Each $w_k$ is the log-odds penalty when its cue is fully against the point. This is the form of logistic regression, but the weights are hand-set.
+
+All constants are hand-set. The worked examples set every cue not listed to 1.
+
+\begin{center}\small
+\begin{tabular}{@{}cccccccccc@{}}
+\toprule
+$\ell_0$ & $w_{sp}$ & $w_{def}$ & $w_{temp}$ & $w_{pers}$ & $w_{depth}$ & $w_{app}$ & $\lambda$ & $\rho$ & min.\ neighbors / depth\\
+\midrule
+2.2 & 2.5 & 2.0 & 1.5 & 2.5 & 0.6 & 1.5 & 4 px & 80 px & 4 / 0.05 m\\
+\bottomrule
+\end{tabular}
+
+\vspace{0.6em}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Case & All cues perfect & Depth missing & Innovation 4 px & Innovation 8 px & Fully against neighbors\\
+\midrule
+$\ell$ & $2.2$ & $2.2-0.6=1.6$ & $2.2-2.5(0.63)=0.62$ & $2.2-2.5(0.86)=0.04$ & $2.2-2.5=-0.3$\\
+$R$ & $0.900$ & $0.832$ & $0.650$ & $0.510$ & $0.426$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Results so far}
+
+All paths below are under \texttt{out/feature/reliability/}.
+
+\textbf{Synthetic wind, still camera} (\texttt{wind\_motion\_bias}). Three real frames; the right side is warped by a changing wave, the left side is left still. With a correct prediction, the median full score is $0.900$ on the still side and $0.356$, $0.510$, $0.488$ on the deformed side. With the threshold set to keep at least 90\% of still points, \texttt{residual\_only} rejects 100\% of deformed points with a correct prediction, but only 39\%, 54\%, 35\% under a 1$^\circ$ wrong rotation. The fused score rejects 83\%, 61\%, 58\% at every tested error from 0 to 1$^\circ$. The temporal term did not change these rejection rates.
+
+\textbf{Real wind, fallen leaf} (\texttt{real\_wind/084741/tracking\_check}). The camera is still; the IMU predicts almost no motion. One point, the base of a pale leaf (L03), was confirmed by both a human and the tracker while the leaf was moving. It is the only verified moving point so far. Same frame pair, 126$\rightarrow$127:
+
+\begin{center}\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Point & Residual (px) & \texttt{residual\_only} & Fused, temporal set to 1 & Full $R$\\
+\midrule
+L03, moving leaf base & 7.17 & 0.167 & 0.476 & 0.319\\
+S01--S03, still, with depth & 0.05--0.10 & 0.976--0.987 & 0.898--0.899 & 0.897--0.898\\
+\bottomrule
+\end{tabular}
+\end{center}
+The score separates L03 from still points. So does the raw residual, so this case does not yet show whether the neighbor and temporal cues add anything. When the leaf actually flipped (frame 128 on), no point could be checked by both a human and the tracker.
+
+\textbf{Real wind, grass blade} (\texttt{084852/g01\_check}). The tracked corners slid off the one identifiable blade, so the score can only be read at the object level, not for a fixed point on the blade.
+
+\textbf{Illumination} (\texttt{real\_illumination/085611}). With CLAHE before tracking, one still point scored $0.851$ during a darkening step and $0.899$ on a steady step. Still points without depth get $0.832$, the fixed value for missing depth with the other cues neutral.
+
+\section{Open issues and next steps}
+\begin{itemize}
+\item \textbf{More verified moving points, especially grass.} There is one (a leaf). Fitting needs many, from several recordings. The tracker often slides off thin blades, so this may also need a better tracker or manual seeds.
+\item \textbf{A case where the raw residual fails.} L03 is separated by the residual alone. To show the neighbor and temporal cues help on real data, we need a case like the synthetic one: a wrong camera prediction, or grass that moves with its neighbors.
+\item \textbf{Fit the constants.} Once labels exist, choose $\ell_0$, $w_k$, and $\lambda$ by logistic regression instead of by hand, and test on recordings not used for fitting.
+\item \textbf{Appearance cue.} Turn ORB / SIFT / HOG / BFM descriptor distance into a value in $[0,1]$.
+\item \textbf{Missing depth.} Such a point scores $0.832$, close to a still point with depth ($\approx0.90$), so it is barely penalized. Decide whether it should lose more.
+\item \textbf{VINS-Fusion.} Only after the steps above: drop low-score features before VINS-Fusion stereo+IMU estimates the pose.
+\end{itemize}
+
+The approach builds on established ideas: local flow consistency in vegetation (Schofield \emph{et al.}, IVCNZ 2023) and IMU- or scene-flow-based down-weighting of dynamic features (DynaVINS, D-VINS, Dynam-SLAM). The untested part is the hypothesis that local spatiotemporal deformation adds information beyond the residual and spatial consistency. Full references are in \texttt{report/midterm.tex}.
+
+\end{document}

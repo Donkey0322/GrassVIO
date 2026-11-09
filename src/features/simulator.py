@@ -621,7 +621,12 @@ def parse_args(argv: list[str]) -> SimulatorArgs:
         type=Path,
         help="Simulator JSON, or a folder that contains simulation_ground_truth.json",
     )
-    parser.add_argument("--output", type=Path, help="Result CSV path")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Result CSV path; summary and analysis go beside it "
+        "(default: <batch>/features/simulator/results.csv)",
+    )
     parser.add_argument("--tolerance", type=float, default=3.0)
     parser.add_argument(
         "--max-pairs",

@@ -1,0 +1,50 @@
+recording,loop_status,revisit_type,first_frame,second_frame,first_s,second_s,evidence,evidence_source,review_state
+20260926_102608b,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_102631c,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_102706d,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_102737a,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_153136,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_153610,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_153825,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_155411,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_155419,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_155430,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_155507,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20260926_155614,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261007_075947,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261007_080033,no_visible_revisit,none,,,,,f12 與 f390 對齊差異接近 0，但 f12 與幾乎每一取樣幀 inlier ≥55，同一片草持續在畫面中，不算重訪,visual+sift_homography,reviewed
+20261026_172532,uncertain,unknown,12,666,0.401,22.227,f12 與 f666（及 f900）遠景白色標示牌與灌木相似，但地面對齊不上，可能是相近方向不同位置,visual+sift_homography,needs_review
+20261026_172642,no_visible_revisit,none,,,,,片長過短，未做重訪掃描,visual,needs_review
+20261026_172644,visible_revisit,return_to_start,0,654,0.000,21.826,"f0 與 f654 對齊後差異接近 0，上緣人行道與圍籬/樹籬 (r1, c1–c4) 對齊；期間該畫面離開視野（中間最少 inlier 0）。f54↔f672 也匹配",visual+sift_homography,reviewed
+20261026_172739,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_172828,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_172859,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_172912,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_172955,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173017,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173045,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173124,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173154,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173220,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173250,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173403,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173507,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173540,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173603,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173628,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173701,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261026_173807,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261030_174702,assumed_loop,unlocated,,,,,專案假設此段為閉環；起點 f0 畫面在片尾未找到匹配，回到起點的位置尚未定位,project_assumption,needs_review
+20261030_174702,visible_revisit,mid_route,186,750,6.207,25.030,"f186 與 f750 SIFT inlier 135，期間該區域離開視野（中間最少 inlier 0）；對齊後差異接近 0，中上 (r1, c3) 淡色碎屑相對位置一致。候選集中在 f150–222 ↔ f714–852。僅草地紋理、無獨特地標",visual+sift_homography,needs_review
+20261030_174745,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261030_174818,assumed_loop,return_to_start,0,552,0.000,18.422,"專案假設為閉環，且可見回到起點：看左上圓形人孔蓋 (r1, c1)。f0–120 在畫面中，f144–456 離開，約 f528 起回到畫面（f456 起可見人行道）；f0↔f552 SIFT inlier 73、對齊差異低。f132↔f600 也匹配",project_assumption+visual+sift_homography,reviewed
+20261030_174847,visible_revisit,mid_route,66,492,2.203,16.420,f66（起點後約 2 s）與 f492 SIFT inlier 71，對齊後地面差異低、淡色斑塊位置一致；f66 的畫面在 f96–444 完全離開（inlier 0），f456 起重新出現。f0 與 f66 視野不重疊，故不是回到起點畫面。僅草地紋理，需複核,visual+sift_homography,needs_review
+20261030_174918,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261106_084542,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261106_084741,no_visible_revisit,none,,,,,三腳架固定，場景持續入鏡，不構成重訪,sift_homography_scan,reviewed
+20261106_084852,no_visible_revisit,none,,,,,三腳架固定，場景持續入鏡，不構成重訪,sift_homography_scan,reviewed
+20261106_085224,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261106_085301,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261106_085422,no_visible_revisit,none,,,,,SIFT 單應性掃描（每 6 幀取樣、間隔 ≥90 幀、inlier ≥25 且中間曾 <15）無候選,sift_homography_scan,reviewed
+20261106_085453,no_visible_revisit,none,,,,,f198↔f288 有 SIFT 候選，但 f192–300 逐 9 幀檢查時淡紫落葉一直在畫面中（中間 inlier 下降是影子造成），屬持續入鏡,visual+sift_homography,reviewed
+20261106_085611,no_visible_revisit,none,,,,,三腳架固定，場景持續入鏡，不構成重訪,sift_homography_scan,reviewed

@@ -240,6 +240,17 @@ def _pair_geometry(
     return measured
 
 
+def predict_pixels(
+    points: np.ndarray,
+    depth_m: np.ndarray,
+    rotation: np.ndarray,
+    translation: np.ndarray,
+    camera_matrix: np.ndarray,
+) -> np.ndarray:
+    """Project source pixels after ``P1 = rotation @ P0 + translation``."""
+    return _predict(points, depth_m, rotation, translation, camera_matrix)
+
+
 def _predict(
     points: _Points,
     depth_m: _Vector,
@@ -299,6 +310,18 @@ def _temporal(innovations: Sequence[float]) -> float:
     if len(innovations) < 2:
         return 1.0
     return _decay(pstdev(innovations), TEMPORAL_SCALE_PX)
+
+
+def fused_score(
+    spatial: float,
+    deformation: float,
+    temporal: float,
+    persistence: float,
+    depth: float,
+    appearance: float,
+) -> float:
+    """Fused reliability. ``temporal=1`` leaves the time term with nothing to deduct."""
+    return _fuse(spatial, deformation, temporal, persistence, depth, appearance)
 
 
 def _fuse(
