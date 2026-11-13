@@ -35,6 +35,7 @@ from features.loop_vo import (
 )
 from features.match import Frame
 from features.reliability import PredictedMotion
+from features.time_pair import load_stamp_table
 from features.vo import PoseEstimate
 from imu.calibration import motion_imu_to_color
 from simulate.camera import COLOR
@@ -229,7 +230,9 @@ class RecordedFrameTests(unittest.TestCase):
             with (root / "out" / "attempts.csv").open(newline="") as handle:
                 attempts = list(csv.DictReader(handle))
             report = _report_module()
-            visual = report._visual_motion(root, 0, 2)
+            frames = report._frame_rows(root)  # type: ignore[attr-defined]
+            depth_rows = load_stamp_table(root / "depth_timestamps.csv")
+            visual = report._visual_motion(root, frames[0], frames[2], depth_rows)  # type: ignore[attr-defined]
         self.assertEqual(summary.status, "complete")
         assert summary.distance_m is not None
         expected = 12.0 / COLOR.fx
@@ -368,14 +371,24 @@ class RecordedFrameTests(unittest.TestCase):
                 seen.append((start_ns, end_ns))
                 return {"r10": np.eye(3).tolist(), "t10": [0.2, 0.0, 0.0]}
 
-        with patch("features.loop_vo.imu_motion_method", return_value=_Fake()):
-            motion = color_motion((), (), 10, 40)
-            missing = color_motion((), (), 40, 40)
+        def reading(stamp: int, accel_z: float) -> dict[str, object]:
+            return {
+                "timestamp_ns": stamp,
+                "angular_velocity": (0.0, 0.0, 0.0),
+                "linear_acceleration": (0.0, 0.0, accel_z),
+            }
+
+        covered = (reading(0, 0.0), reading(20, 9.8), reading(50, 9.8))
+        with patch("features.motion_support.imu_motion_method", return_value=_Fake()):
+            motion = color_motion(covered, covered, 10, 40)
+            missing = color_motion(covered, covered, 40, 40)
+            early = color_motion(covered, covered, -30, -10)
         assert motion is not None
         _rotation, translation = motion_imu_to_color(np.eye(3), np.array([0.2, 0.0, 0.0]))
         np.testing.assert_allclose(motion.translation, translation)
         self.assertEqual(seen, [(10, 40)])
         self.assertIsNone(missing)
+        self.assertIsNone(early)
 
     def test_cli_defaults_to_off_and_can_select_spatial(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

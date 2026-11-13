@@ -74,6 +74,8 @@ def run_simulation(
         )
     wind_bias.write_report(experiments, out, command)
     return experiments, [motions_for(experiment) for experiment in experiments]
+
+
 REVIEW_FIELDS = (
     "recording",
     "source_frame",
@@ -419,8 +421,18 @@ def real_rows(
         residual: float | None = None
         values: dict[str, float | None] = dict.fromkeys(REAL_SCORES)
         source = ""
-        if found is None:
+        status = (found.get("score_status") or "").strip() if found is not None else ""
+        withheld = status in {
+            "not_tracked",
+            "no_corner",
+            "no_seed",
+            "outside_track",
+            "unscorable",
+        }
+        if found is None or withheld:
             state = "not_scored"
+            if status and status not in reasons:
+                reasons.append(status)
         else:
             source = _shown(sources[review.recording])
             residual = _float(found.get("residual_px", ""))
@@ -787,6 +799,11 @@ def main(argv: list[str] | None = None) -> int:
         default=_REPO / "data" / "recording_labels" / "wind_point_review.csv",
     )
     parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Recompute per-start real-wind scores even when the manifest matches.",
+    )
+    parser.add_argument(
         "--reference",
         type=Path,
         default=_REPO / "out" / "feature" / "reliability" / "wind_motion_bias",
@@ -799,7 +816,9 @@ def main(argv: list[str] | None = None) -> int:
         command += " --out " + shlex.quote(str(out))
     try:
         reviews = read_review(args.review)
-        ensure_real_scores(args.review, args.source_root, args.data, args.real_wind)
+        ensure_real_scores(
+            args.review, args.source_root, args.data, args.real_wind, force=args.force
+        )
         experiments, motions = run_simulation(
             args.source_root, args.data, out / "simulation" / "wind_bias", command
         )
@@ -831,7 +850,7 @@ def main(argv: list[str] | None = None) -> int:
         skipped,
         command,
     )
-    note = regression_note(args.real_wind, args.score_reference)
+    note = regression_note(args.real_wind, args.score_reference, args.review)
     report_path = out / "report.md"
     report_path.write_text(
         report_path.read_text(encoding="utf-8") + "\n" + note + "\n", encoding="utf-8"

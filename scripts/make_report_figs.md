@@ -1,7 +1,11 @@
 # `make_report_figs.py`
 
-This script does exactly one thing: it generates **Fig. 4 — IMU motion vs.
-visual motion** for the report, writing it to `docs/fig4_imu_vs_vo.png`.
+This script generates **Fig. 4 — IMU motion vs. visual motion**.
+
+`docs/fig4_imu_vs_vo.png` is the historical figure. It paired each depth frame
+by the RGB filename index and each IMU row by CSV order. The script now pairs
+depth by `global_timestamp_ns` and IMU rows by `t0_ns`/`t1_ns`, and writes the
+corrected figure to `out/experiments/fig4/fig4_imu_vs_vo.png`.
 
 ## Why only Fig. 4
 

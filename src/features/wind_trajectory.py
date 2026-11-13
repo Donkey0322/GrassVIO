@@ -31,6 +31,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import cv2
 import numpy as np
@@ -40,7 +41,6 @@ from imu.calibration import COLOR_TO_IMU
 from imu.trajectory import (
     ImuPose,
     estimate_bias,
-    integrate_from_rest,
     integrate_interval,
     integrate_orientation,
     integrate_trajectory,
@@ -59,6 +59,7 @@ from .assumed_velocity import (
 )
 from .depth_align import align_depth_to_color
 from .errors import FeatureError
+from .imu_reference import carried_poses
 from .loop_vo import (
     MAX_BRIDGE_NS,
     MAX_DEPTH_GAP_NS,
@@ -92,7 +93,15 @@ from .match_reliability import (
 )
 from .registry import match_method
 from .run_select import choose_recordings, selection_help
+from .segment_policy import (
+    ReferencePolicy,
+    SegmentRow,
+    position_initialization,
+    read_segments,
+    reference_policy,
+)
 from .selection import select_matches
+from .selection_figures import write_estimated_pairs, write_mode_summary, write_selection_figures
 from .vo import estimate_pose, format_float64, rotation_angle_deg
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -412,6 +421,7 @@ def _write_tables(
     summary_rows: list[list[object]] = []
     available = reference.translation_available
     coverage = f"{len(common_pairs)}/{max(0, len(frames) - 1)}"
+    gaps: dict[tuple[str, int, int], tuple[str, str]] = {}
     for frame in frames:
         position_rows.append(_reference_row(frame, reference))
     for mode in RELIABILITY_MODES:
@@ -463,6 +473,10 @@ def _write_tables(
                     step_angles.append(angle_gap)
                     if position_gap is not None:
                         step_positions.append(position_gap)
+            gaps[(mode, attempt.source_index, attempt.target_index)] = (
+                "" if angle_gap is None else format_float64(angle_gap),
+                _position_cell(position_gap, available),
+            )
             step_rows.append(
                 [
                     mode,
@@ -626,6 +640,17 @@ def _write_tables(
         ),
         summary_rows,
     )
+    reason = "" if available else "translation reference unavailable"
+    write_estimated_pairs(
+        output / "pair_poses.csv",
+        chains,
+        estimates,
+        translation_available=available,
+        translation_reason=reason,
+        gaps=gaps,
+    )
+    write_mode_summary(output / "pair_poses.csv", output)
+    write_selection_figures(output, f"{recording} four selections")
 
 
 def _difference(visual: ImuPose, reference: ImuPose) -> tuple[float, float]:
@@ -914,24 +939,8 @@ def carried_reference(
     readings: tuple[tuple[ImuReading, ...], tuple[ImuReading, ...]],
 ) -> MotionReference:
     """Zero velocity at a reviewed stationary frame, then carry it into the clip."""
-    rgb = read_frames(dataset / "rgb_timestamps.csv")
-    by_index = {frame.index: frame for frame in rgb}
-    start = by_index[stationary_start]
-    following = [frame for frame in rgb if frame.index > stationary_end]
-    if not following:
-        raise FeatureError(f"stationary frame {stationary_end} has no following RGB frame")
-    exclusive = following[0].global_timestamp_ns
-    bias = estimate_bias(*readings, start.global_timestamp_ns, exclusive)
+    expressed, bias = carried_poses(dataset, frames, stationary_start, stationary_end, readings)
     clip_stamps = [frame.global_timestamp_ns for frame in frames]
-    if start.global_timestamp_ns >= clip_stamps[0]:
-        raise FeatureError("the stationary interval must start before the evaluated clip")
-    poses = integrate_from_rest(
-        *readings,
-        [start.global_timestamp_ns, *clip_stamps],
-        bias,
-    )
-    origin = poses[clip_stamps[0]]
-    expressed = {stamp: pose_in_frame(origin, poses[stamp]) for stamp in clip_stamps}
     rotations = {
         stamp: np.asarray(pose.rotation, dtype=np.float64).copy()
         for stamp, pose in expressed.items()
@@ -1068,18 +1077,6 @@ def _coverage_lines(
 
 
 @dataclass(frozen=True)
-class SegmentRow:
-    recording: str
-    start_frame: int
-    end_frame: int
-    camera_motion: str
-    camera_detail: str
-    wind: str
-    lighting: str
-    review_state: str
-
-
-@dataclass(frozen=True)
 class ClipSpec:
     recording: str
     start_frame: int
@@ -1109,57 +1106,12 @@ class TakeSpec:
         return self.clips[0].role
 
 
-@dataclass(frozen=True)
-class ReferencePolicy:
-    calibrated: bool
-    stationary_start: int | None
-    stationary_end: int | None
-    translation: bool
-    gyro_reason: str
-    translation_reason: str
-
-
 _WIND_LABELS = {"visible_wind", "no_visible_wind"}
 _LIGHTING = {"stable", "uncertain"}
 PLOT_SELECTION = "off"
 _NO_WIND_COLOR = "#0f766e"
 _WIND_COLOR = "#c2410c"
 _IMU_COLOR = "#334155"
-
-
-def read_segments(path: Path) -> list[SegmentRow]:
-    if not path.is_file():
-        raise FeatureError(f"segment table not found: {path}")
-    rows: list[SegmentRow] = []
-    with path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        expected = (
-            "recording",
-            "start_frame",
-            "end_frame",
-            "camera_motion",
-            "camera_detail",
-            "wind",
-            "lighting",
-            "review_state",
-        )
-        missing = [name for name in expected if name not in (reader.fieldnames or [])]
-        if missing:
-            raise FeatureError(f"{path} is missing columns: {', '.join(missing)}")
-        for row in reader:
-            rows.append(
-                SegmentRow(
-                    row["recording"],
-                    int(row["start_frame"]),
-                    int(row["end_frame"]),
-                    row["camera_motion"],
-                    row["camera_detail"],
-                    row["wind"],
-                    row["lighting"],
-                    row["review_state"],
-                )
-            )
-    return rows
 
 
 def discover_takes(rows: Sequence[SegmentRow]) -> list[TakeSpec]:
@@ -1273,123 +1225,6 @@ def check_clip(rows: Sequence[SegmentRow], clip: ClipSpec) -> SegmentRow:
     return row
 
 
-def reference_policy(
-    rows: Sequence[SegmentRow], recording: str, start_frame: int
-) -> ReferencePolicy:
-    """Use a reviewed stationary interval when one precedes the clip. Do not invent one."""
-    same = [row for row in rows if row.recording == recording and row.end_frame < start_frame]
-    stationary = [
-        row for row in same if row.camera_motion == "stationary" and row.review_state == "reviewed"
-    ]
-    if stationary:
-        chosen = max(stationary, key=lambda row: row.end_frame)
-        return ReferencePolicy(
-            True,
-            chosen.start_frame,
-            chosen.end_frame,
-            True,
-            (
-                f"Gyro bias is estimated on reviewed stationary frames "
-                f"{chosen.start_frame}-{chosen.end_frame} and then held for the evaluated clip."
-            ),
-            (
-                "Translation integrates from rest at reviewed stationary frame "
-                f"{chosen.start_frame}. "
-                "Velocity is carried into the clip and then expressed in the clip-start frame."
-            ),
-        )
-    gyro_reason = (
-        "Uncalibrated gyroscope reference: this recording has no reviewed stationary interval "
-        "before the evaluated start, so the bias is 0."
-    )
-    parts = ["No reviewed stationary start, so translation differences are unavailable."]
-    slow = [
-        row
-        for row in same
-        if row.camera_detail == "handheld_slow" and row.review_state == "reviewed"
-    ]
-    if slow:
-        spans = ", ".join(f"{row.start_frame}-{row.end_frame}" for row in slow)
-        parts.append(
-            f"Frames {spans} are handheld and nearly still (camera_motion=moving) and are "
-            "not treated as a known zero velocity."
-        )
-    if any(row.camera_motion == "moving" and row.review_state == "reviewed" for row in same):
-        parts.append(
-            "The camera was already moving before the evaluated clip, so velocity is not "
-            "reset at the clip start."
-        )
-    else:
-        parts.append("There is no other explainable initial-velocity source.")
-    return ReferencePolicy(False, None, None, False, gyro_reason, " ".join(parts))
-
-
-def position_initialization(
-    rows: Sequence[SegmentRow],
-    recording: str,
-    start_frame: int,
-    gyro: Sequence[ImuReading] | None,
-    first_rgb_ns: int | None,
-) -> tuple[bool, str]:
-    """Decide whether an IMU position path has a documented initial velocity.
-
-    A reviewed ``camera_motion=stationary`` interval before the clip is the only
-    source used here. Samples before the first RGB frame are reported, but a
-    low rate or a handheld nearly-still label is not treated as rest.
-    """
-    policy = reference_policy(rows, recording, start_frame)
-    if policy.translation:
-        return (
-            True,
-            "position_overlay_available = true. "
-            f"{policy.translation_reason} "
-            "The IMU position is integrated from that rest, carried through later frames, "
-            "and expressed in the first evaluated camera frame. "
-            "No transform or scale is fit to the RGB-D path.",
-        )
-    return (
-        False,
-        "position_overlay_available = false. "
-        f"{policy.translation_reason} {_imu_lead_text(gyro, first_rgb_ns)} "
-        f"{_opening_text(rows, recording, start_frame)} "
-        "A low gyroscope reading is not a zero-velocity start. "
-        "Velocity is not set to zero at an already-moving clip, "
-        "and the RGB-D VO path is not used to initialize an IMU position.",
-    )
-
-
-def _imu_lead_text(gyro: Sequence[ImuReading] | None, first_rgb_ns: int | None) -> str:
-    if gyro is None or first_rgb_ns is None or len(gyro) < 2:
-        return "Gyroscope timestamps were not available before the first RGB frame."
-    before = [row for row in gyro if row["timestamp_ns"] < first_rgb_ns]
-    if not before:
-        delta_ms = (gyro[0]["timestamp_ns"] - first_rgb_ns) / 1e6
-        return (
-            "No gyroscope sample exists before the first RGB frame. "
-            f"The first gyro sample is {delta_ms:.1f} ms after that frame."
-        )
-    span_ms = (first_rgb_ns - before[0]["timestamp_ns"]) / 1e6
-    return (
-        f"{len(before)} gyroscope samples span {span_ms:.1f} ms before the first RGB frame. "
-        "They are not a reviewed stationary interval, so they are not a zero-velocity start."
-    )
-
-
-def _opening_text(rows: Sequence[SegmentRow], recording: str, start_frame: int) -> str:
-    covering = [
-        row
-        for row in rows
-        if row.recording == recording and row.start_frame <= start_frame <= row.end_frame
-    ]
-    if not covering:
-        return f"No segment covers frame {start_frame}."
-    row = covering[0]
-    return (
-        f"The segment covering frame {start_frame} is camera_motion={row.camera_motion}, "
-        f"camera_detail={row.camera_detail}, review_state={row.review_state}."
-    )
-
-
 def run_comparisons(
     output: Path,
     extracts: Path,
@@ -1401,6 +1236,7 @@ def run_comparisons(
     *,
     assume_zero_initial_velocity: bool = False,
     reuse_from: Path | None = None,
+    force: bool = False,
 ) -> None:
     """Run each reviewed take as one chain and write the comparison report."""
     rows = read_segments(labels)
@@ -1442,9 +1278,9 @@ def run_comparisons(
                 policy.stationary_end,
                 readings,
             )
-        if _reusable(destination, take, seed):
+        if not force and _reusable(destination, take, seed, policy):
             print(f"reusing {destination}", flush=True)
-        elif canonical is not None and _reusable(canonical, take, seed):
+        elif not force and canonical is not None and _reusable(canonical, take, seed, policy):
             _copy_chain(canonical, destination)
             print(f"reusing {canonical}", flush=True)
         else:
@@ -1458,7 +1294,7 @@ def run_comparisons(
                 gyro_reason=policy.gyro_reason,
                 translation_reason=policy.translation_reason,
             )
-            _write_settings(destination, take, seed)
+            _write_settings(destination, take, seed, policy)
         _check_shared_counts(destination / "steps.csv")
         readings = load_recording_imu(dataset)
         rgb = read_frames(dataset / "rgb_timestamps.csv")
@@ -1492,6 +1328,11 @@ _CHAIN_FILES = (
     "summary.csv",
     "notes.txt",
     "comparison_settings.json",
+    "pair_poses.csv",
+    "mode_summary.csv",
+    "trajectory_modes.svg",
+    "rotation_gap.svg",
+    "components.png",
     "orientation.svg",
     "orientation.csv",
     "trajectory_portions.svg",
@@ -1564,9 +1405,13 @@ def _one_assumed_overlay(
     indexed, labels = _labeled_visual(items)
     expressed = None if assumed is None else express_centers(indexed, assumed.poses)
     if assumed is None or expressed is None or not indexed:
-        reason = text if assumed is None else (
-            "position_overlay_available = false. The visual frames and the IMU integral "
-            "do not share two timestamps."
+        reason = (
+            text
+            if assumed is None
+            else (
+                "position_overlay_available = false. The visual frames and the IMU integral "
+                "do not share two timestamps."
+            )
         )
         (folder / "overlay.txt").write_text(reason + "\n", encoding="utf-8")
         plot.unlink(missing_ok=True)
@@ -1641,9 +1486,7 @@ def _assumed_plot_series(
             continue
         frames = [frame for frame, _ in chosen]
         positions = np.vstack([xyz for _, xyz in chosen])
-        breaks = tuple(
-            frames[index + 1] - frames[index] > 1 for index in range(len(frames) - 1)
-        )
+        breaks = tuple(frames[index + 1] - frames[index] > 1 for index in range(len(frames) - 1))
         series.append(PlotSeries(_vo_position_label(wind), _wind_color(wind), positions, breaks))
     return series
 
@@ -1695,7 +1538,14 @@ def _write_assumed_csv(
             gap = format_float64(position_gap_m(center, imu_by[frame]))
         rows.append(
             _assumed_csv_row(
-                recording, frame, stamp, "rgb_d_vo", center, gap, init_frame, init_timestamp_ns,
+                recording,
+                frame,
+                stamp,
+                "rgb_d_vo",
+                center,
+                gap,
+                init_frame,
+                init_timestamp_ns,
                 coordinate_frame,
             )
         )
@@ -1708,7 +1558,14 @@ def _write_assumed_csv(
         gap = format_float64(position_gap_m(visual_center, center))
         rows.append(
             _assumed_csv_row(
-                recording, frame, stamp, "imu", center, gap, init_frame, init_timestamp_ns,
+                recording,
+                frame,
+                stamp,
+                "imu",
+                center,
+                gap,
+                init_frame,
+                init_timestamp_ns,
                 coordinate_frame,
             )
         )
@@ -1760,12 +1617,22 @@ def _assumed_csv_row(
     ]
 
 
-def _write_settings(destination: Path, take: TakeSpec, seed: int) -> None:
+CHAIN_SCHEMA = 2
+
+
+def _write_settings(destination: Path, take: TakeSpec, seed: int, policy: ReferencePolicy) -> None:
     payload = {
+        "schema": CHAIN_SCHEMA,
         "recording": take.recording,
         "start_frame": take.start_frame,
         "end_frame": take.end_frame,
         "seed": seed,
+        "reference": {
+            "calibrated": policy.calibrated,
+            "stationary_start": policy.stationary_start,
+            "stationary_end": policy.stationary_end,
+            "translation": policy.translation,
+        },
         "clips": [
             [clip.start_frame, clip.end_frame, clip.wind, clip.lighting] for clip in take.clips
         ],
@@ -1775,23 +1642,36 @@ def _write_settings(destination: Path, take: TakeSpec, seed: int) -> None:
     )
 
 
-def _reusable(destination: Path, take: TakeSpec, seed: int) -> bool:
-    """Reuse a chain whose frames and seed match. Do not recompute its poses."""
-    needed = ("trajectory.csv", "steps.csv", "summary.csv")
+def _reusable(destination: Path, take: TakeSpec, seed: int, policy: ReferencePolicy) -> bool:
+    """Reuse a chain only when schema, frames, seed, and reference policy match.
+
+    A folder that only matches the frame range is a historical chain. It is not
+    reused, including when ``--out`` points somewhere else.
+    """
+    needed = ("trajectory.csv", "steps.csv", "summary.csv", "comparison_settings.json")
     if not all((destination / name).is_file() for name in needed):
         return False
-    settings = destination / "comparison_settings.json"
-    if settings.is_file():
-        loaded = json.loads(settings.read_text(encoding="utf-8"))
-        return (
-            loaded.get("recording") == take.recording
-            and loaded.get("start_frame") == take.start_frame
-            and loaded.get("end_frame") == take.end_frame
-            and loaded.get("seed") == seed
-        )
-    rows = _read_csv(destination / "trajectory.csv")
-    frames = [int(row["frame"]) for row in rows if row["mode"] == PLOT_SELECTION]
-    return bool(frames) and frames[0] == take.start_frame and frames[-1] == take.end_frame
+    parsed: object = json.loads(
+        (destination / "comparison_settings.json").read_text(encoding="utf-8")
+    )
+    if not isinstance(parsed, dict):
+        return False
+    loaded = cast("dict[str, object]", parsed)
+    reference_value = loaded.get("reference")
+    if not isinstance(reference_value, dict):
+        return False
+    reference = cast("dict[str, object]", reference_value)
+    return (
+        loaded.get("schema") == CHAIN_SCHEMA
+        and loaded.get("recording") == take.recording
+        and loaded.get("start_frame") == take.start_frame
+        and loaded.get("end_frame") == take.end_frame
+        and loaded.get("seed") == seed
+        and reference.get("calibrated") == policy.calibrated
+        and reference.get("stationary_start") == policy.stationary_start
+        and reference.get("stationary_end") == policy.stationary_end
+        and reference.get("translation") == policy.translation
+    )
 
 
 def _check_shared_counts(path: Path) -> None:
@@ -1995,9 +1875,7 @@ def _write_orientation_csv(
         gyro = imu_by_frame[frame]
         gyro_angle: object = ""
         if _has_rotation(gyro):
-            gyro_angle = format_float64(
-                rotation_angle_deg(_matrix(gyro) @ _matrix(origin_imu).T)
-            )
+            gyro_angle = format_float64(rotation_angle_deg(_matrix(gyro) @ _matrix(origin_imu).T))
         rows.append(
             [
                 frame,
@@ -2181,9 +2059,7 @@ def _take_lines(take: TakeSpec, path: Path, *, assumed: bool = False) -> list[st
             ]
         )
     elif assumed:
-        lines.append(
-            "`orientation.svg` is rotation versus time and is not the position overlay."
-        )
+        lines.append("`orientation.svg` is rotation versus time and is not the position overlay.")
     else:
         lines.append(
             "`trajectory_portions.svg` is the RGB-D path only. "
@@ -2309,11 +2185,7 @@ def _accumulated_gaps(
     shared_frame = -1
     for frame in sorted(frame for frame in by_frame if frame >= origin_frame):
         candidate = imu.get(frame)
-        if (
-            candidate is not None
-            and _has_rotation(by_frame[frame])
-            and _has_rotation(candidate)
-        ):
+        if candidate is not None and _has_rotation(by_frame[frame]) and _has_rotation(candidate):
             origin = by_frame[frame]
             imu_origin = candidate
             shared_frame = frame
@@ -2503,8 +2375,9 @@ def _comparison_main(argv: list[str]) -> int:
             "selection: --list, repeatable --bag ID, or --all. With no selection, an "
             "interactive terminal shows a menu; any other terminal prints the flags and exits.\n"
             "A --bag run writes under <default>/selected unless --out is set.\n"
-            "A custom clip still uses --dataset, --start-frame, --end-frame, and the "
-            "stationary frame flags."
+            "A custom clip uses --dataset, --start-frame, and --end-frame. "
+            "Pass both stationary frame flags together to turn on a translation reference; "
+            "omit both to compare rotation only."
         ),
     )
     default_out = _REPO / "out" / "feature" / "wind_trajectory"
@@ -2530,6 +2403,11 @@ def _comparison_main(argv: list[str]) -> int:
         default=_REPO / "data" / "recording_labels" / "segments.csv",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Recompute poses even when comparison_settings.json matches this schema.",
+    )
     parser.add_argument(
         "--assume-zero-initial-velocity",
         action="store_true",
@@ -2560,9 +2438,7 @@ def _comparison_main(argv: list[str]) -> int:
             partial=bool(args.bag) and not args.all,
             assume=args.assume_zero_initial_velocity,
         )
-        selection = (
-            f"Labels: {args.labels}. Selected: {', '.join(dict.fromkeys(chosen))}."
-        )
+        selection = f"Labels: {args.labels}. Selected: {', '.join(dict.fromkeys(chosen))}."
         if args.assume_zero_initial_velocity:
             selection += (
                 " Initialization: assumed zero initial velocity when no reviewed rest exists."
@@ -2578,6 +2454,7 @@ def _comparison_main(argv: list[str]) -> int:
             selection,
             assume_zero_initial_velocity=args.assume_zero_initial_velocity,
             reuse_from=None if output == default_out else default_out,
+            force=args.force,
         )
     except (FeatureError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -2596,11 +2473,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--start-frame", type=int, required=True)
     parser.add_argument("--end-frame", type=int, required=True)
-    parser.add_argument("--stationary-start-frame", type=int, required=True)
+    parser.add_argument(
+        "--stationary-start-frame",
+        type=int,
+        default=None,
+        help="With --stationary-end-frame, estimate translation from this reviewed rest.",
+    )
     parser.add_argument(
         "--stationary-end-frame",
         type=int,
-        required=True,
+        default=None,
         help="Last frame of the near-still interval. The evaluated start frame is not included.",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)

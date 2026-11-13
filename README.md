@@ -17,7 +17,9 @@ from those products without rerunning the experiment. The current local report i
 
 | Command | Question | Open |
 |---|---|---|
+| `.venv/bin/python scripts/run_experiments.py --list` | Which experiments can be run? | names only |
 | `.venv/bin/python scripts/run_experiments.py --all` | Run the five experiments below, in order. Does not delete `out/`. | each report listed below |
+| `.venv/bin/python scripts/run_experiments.py --report-only --out out/experiments/current` | Index the finished evidence without rerunning pose estimation. | `out/experiments/current/index.md` |
 | `.venv/bin/python -m features.study` | Which descriptor still matches under controlled motion? | `out/feature/combined/analysis.md` |
 | `.venv/bin/python -m features.loop_drift --all` | How far does RGB-D VO drift on a loop, relative to the start and to the gyroscope? | `out/feature/loop_drift/report.md` |
 | `.venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic` | Does the same VO separate an exact return, a near return, and an open path? | `out/feature/loop_drift/synthetic/comparison.csv` |

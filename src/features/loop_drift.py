@@ -44,6 +44,7 @@ from .assumed_velocity import (
 )
 from .errors import FeatureError
 from .extracts import ensure_extract
+from .imu_reference import carried_poses
 from .loop_vo import (
     REASON_BRIDGE,
     PlotMark,
@@ -60,8 +61,8 @@ from .loop_vo import (
 )
 from .match import Frame
 from .run_select import choose_recordings, selection_help
+from .segment_policy import position_initialization, read_segments, reference_policy
 from .vo import format_float64, rotation_angle_deg
-from .wind_trajectory import position_initialization, read_segments, reference_policy
 
 _REPO = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = _REPO / "out" / "feature" / "loop_drift"
@@ -239,8 +240,7 @@ def discover_loops(path: Path) -> list[LoopSpec]:
             specs.append(spec)
     if not specs:
         raise FeatureError(
-            f"{path} has no eligible loop. Add a reviewed return_to_start "
-            "or an assumed_loop row."
+            f"{path} has no eligible loop. Add a reviewed return_to_start or an assumed_loop row."
         )
     return specs
 
@@ -858,9 +858,7 @@ def _write_position_csv(recording: Recording) -> None:
         if pose.index in imu_by_frame:
             gap = format_float64(position_gap_m(center, imu_by_frame[pose.index]))
         rows.append(
-            _position_csv_row(
-                recording, pose.index, pose.timestamp_ns, "rgb_d_vo", center, gap
-            )
+            _position_csv_row(recording, pose.index, pose.timestamp_ns, "rgb_d_vo", center, gap)
         )
     for frame, center in imu_by_frame.items():
         pose = by_pose[frame]
@@ -965,23 +963,21 @@ def write_imu_comparison(
         and policy.stationary_start is not None
         and policy.stationary_end is not None
     ):
-        from .wind_trajectory import carried_reference
-
         located = {pose.index for pose in poses}
         frames = tuple(frame for frame in recording.frames if frame.index in located)
-        reference = carried_reference(
+        expressed, _bias = carried_poses(
             dataset,
             frames,
             policy.stationary_start,
             policy.stationary_end,
             readings,
         )
-        if reference.pose is not None:
+        if expressed:
             positions = np.array(
                 [
                     camera_center(
-                        reference.pose[pose.timestamp_ns].rotation,
-                        reference.pose[pose.timestamp_ns].translation,
+                        expressed[pose.timestamp_ns].rotation,
+                        expressed[pose.timestamp_ns].translation,
                     )
                     for pose in poses
                 ],
@@ -996,8 +992,10 @@ def write_imu_comparison(
         expressed = None if assumed is None else _express_recording(poses, assumed.poses)
         if assumed is None or expressed is None:
             available = False
-            detail = assumed_text if assumed is None else (
-                "The localized frames and the IMU integral do not share two timestamps."
+            detail = (
+                assumed_text
+                if assumed is None
+                else ("The localized frames and the IMU integral do not share two timestamps.")
             )
             reason = f"position_overlay_available = false. {detail}"
         else:
@@ -1152,9 +1150,7 @@ def _gap_sentence(
     return "".join(parts)
 
 
-def _covered_stamps(
-    gyro: Sequence[ImuReading], stamps: Sequence[int]
-) -> tuple[list[int], int]:
+def _covered_stamps(gyro: Sequence[ImuReading], stamps: Sequence[int]) -> tuple[list[int], int]:
     times = [row["timestamp_ns"] for row in gyro]
     if len(times) < 2:
         raise FeatureError("gyro.csv needs at least two samples")
@@ -1615,9 +1611,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         run_all = args.all or (args.assume_zero_initial_velocity and not args.bag)
-        chosen = choose_recordings(
-            tuple(spec.recording for spec in catalog), args.bag, run_all
-        )
+        chosen = choose_recordings(tuple(spec.recording for spec in catalog), args.bag, run_all)
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -1631,9 +1625,7 @@ def main(argv: list[str] | None = None) -> int:
         partial=bool(args.bag) and not args.all,
         assume=args.assume_zero_initial_velocity,
     )
-    selection = (
-        f"Labels: {args.labels}. Selected: {', '.join(spec.recording for spec in specs)}."
-    )
+    selection = f"Labels: {args.labels}. Selected: {', '.join(spec.recording for spec in specs)}."
     if args.assume_zero_initial_velocity:
         selection += " Initialization: assumed zero initial velocity when no reviewed rest exists."
     print(selection)
@@ -1708,9 +1700,7 @@ def main(argv: list[str] | None = None) -> int:
         if synthetic:
             write_synthetic_summary(out / "synthetic_summary.csv", synthetic)
         command = shlex.join([".venv/bin/python", "-m", "features.loop_drift", *arguments])
-        write_report(
-            out / "report.md", recordings, synthetic, args.synthetic, command, selection
-        )
+        write_report(out / "report.md", recordings, synthetic, args.synthetic, command, selection)
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

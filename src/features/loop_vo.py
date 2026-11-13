@@ -41,9 +41,7 @@ from typing import cast
 import cv2
 import numpy as np
 
-from imu.calibration import motion_imu_to_color
 from imu.io import load_imu_csv
-from imu.registry import imu_motion_method
 from imu.types import ImuReading
 from simulate.camera import COLOR
 
@@ -57,6 +55,7 @@ from .match_reliability import (
     filter_scored_matches,
     score_match_pairs,
 )
+from .motion_support import assess_motion
 from .recording_score import MAX_DEPTH_GAP_NS, nearest_stamp
 from .registry import match_method
 from .reliability import PredictedMotion
@@ -1063,15 +1062,13 @@ def color_motion(
     start_ns: int,
     end_ns: int,
 ) -> PredictedMotion | None:
-    """Color-camera motion from ``start_ns`` to ``end_ns``. ``P1 = R P0 + t``."""
-    if end_ns <= start_ns:
-        return None
-    result = imu_motion_method("basic").estimate(gyro, accel, start_ns, end_ns)
-    rotation, translation = motion_imu_to_color(
-        np.asarray(result["r10"], dtype=np.float64),
-        np.asarray(result["t10"], dtype=np.float64),
-    )
-    return PredictedMotion(rotation, translation)
+    """Color-camera motion for scoring, or None when the IMU does not cover the interval.
+
+    A positive duration is not enough. Both sensors need a sample inside
+    ``[start_ns, end_ns]``. The returned value is only for ranking landmarks.
+    Angular evaluation uses :func:`features.motion_support.assess_motion`.
+    """
+    return assess_motion(gyro, accel, start_ns, end_ns).prediction()
 
 
 def _plot_title(

@@ -9,7 +9,9 @@ from ``wind_point_review.csv``.
 from __future__ import annotations
 
 import csv
+import json
 import math
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -24,7 +26,14 @@ from .extracts import ensure_extract
 from .follow import follow_corners
 from .loop_vo import color_motion, load_recording_imu
 from .recording_score import MAX_DEPTH_GAP_NS, nearest_stamp
-from .reliability import NEIGHBORHOOD_PX, PredictedMotion, Sighting, fused_score, score_landmarks
+from .reliability import (
+    NEIGHBORHOOD_PX,
+    LandmarkReliability,
+    PredictedMotion,
+    Sighting,
+    fused_score,
+    score_landmarks,
+)
 from .vo import DEPTH_UNIT_M, bilinear_depth
 
 _FIELDS = (
@@ -40,7 +49,16 @@ _FIELDS = (
     "reliability_time_neutral",
     "reliability",
     "source_depth_m",
+    "track_start",
+    "human_label",
+    "object_id",
+    "include",
+    "exclusion_reason",
+    "eligible",
+    "score_status",
 )
+
+SCORE_SCHEMA = 2
 
 
 def ensure_real_scores(
@@ -48,25 +66,64 @@ def ensure_real_scores(
     source_root: Path,
     data_root: Path,
     real_wind: Path,
+    *,
+    force: bool = False,
 ) -> dict[str, Path]:
-    """Write ``<real_wind>/<recording>/scores.csv`` when a reviewed recording has none."""
+    """Score each ``(recording, track_start)`` on its own corner track.
+
+    An existing ``scores.csv`` is not enough to skip. Reuse requires a manifest
+    for that start frame. The combined ``scores.csv`` is rewritten from those
+    tracks. A previous combined file is copied to ``scores.legacy.csv`` once.
+    """
     rows = _review_rows(review_path)
+    grouped = _by_start(rows)
+    if not grouped and not any(row.track_start is None or row.corner_index is None for row in rows):
+        raise FeatureError("The review table has no point with a corner index and track start.")
     written: dict[str, Path] = {}
-    for recording, points in _by_recording(rows).items():
-        path = real_wind / recording / "scores.csv"
-        written[recording] = path
-        if path.is_file():
-            continue
-        starts = [point.track_start for point in points if point.track_start is not None]
-        first = min(starts)
-        last = max(point.target_frame for point in points)
-        if last <= first:
-            raise FeatureError(
-                f"{review_path}: {recording} track_start {first} is not before "
-                f"target frame {last}."
+    by_recording: dict[str, list[tuple[int, list[ReviewedPoint]]]] = {}
+    for (recording, start), points in grouped.items():
+        by_recording.setdefault(recording, []).append((start, points))
+    for recording, groups in by_recording.items():
+        root = real_wind / recording
+        jobs = [
+            (start, points, root / f"start_{start}", _fingerprint(points))
+            for start, points in groups
+        ]
+        stale = [
+            folder
+            for _start, _points, folder, fingerprint in jobs
+            if force or not _matches(folder, fingerprint)
+        ]
+        if stale:
+            legacy = root / "scores.csv"
+            copy = root / "scores.legacy.csv"
+            if legacy.is_file() and not copy.is_file():
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(legacy, copy)
+        for start, points, folder, fingerprint in jobs:
+            if not force and _matches(folder, fingerprint):
+                continue
+            last = max(point.target_frame for point in points)
+            if last <= start:
+                raise FeatureError(
+                    f"{review_path}: {recording} track_start {start} is not before "
+                    f"target frame {last}."
+                )
+            dataset = ensure_extract(recording, source_root, data_root)
+            write_scores(dataset, points, start, last, folder / "scores.csv")
+            (folder / "manifest.json").write_text(
+                json.dumps(fingerprint, indent=2) + "\n", encoding="utf-8"
             )
-        dataset = ensure_extract(recording, source_root, data_root)
-        write_scores(dataset, points, first, last, path)
+        unseeded = [
+            row
+            for row in rows
+            if row.recording == recording and (row.track_start is None or row.corner_index is None)
+        ]
+        _write_unseeded(root / "unseeded.csv", unseeded)
+        combined = root / "scores.csv"
+        parts = [folder / "scores.csv" for _start, _points, folder, _fingerprint in jobs]
+        _combine_scores(combined, parts)
+        written[recording] = combined
     return written
 
 
@@ -91,9 +148,10 @@ def write_scores(
             )
         motions[seq] = motion
     measured = _with_depth(follow_corners(grays), _depths(dataset, stamps))
-    scored = {(row.track_id, row.frame): row for row in score_landmarks(
-        measured, motions, COLOR.matrix(), NEIGHBORHOOD_PX
-    )}
+    scored = {
+        (row.track_id, row.frame): row
+        for row in score_landmarks(measured, motions, COLOR.matrix(), NEIGHBORHOOD_PX)
+    }
     depth_of = {(item.track_id, item.frame): item.depth_m for item in measured}
     rows: list[dict[str, str]] = []
     seen: set[tuple[str, int, int, int]] = set()
@@ -104,8 +162,10 @@ def write_scores(
                 f"{point.target_frame} is not one frame. The scorer follows adjacent frames."
             )
         if point.corner_index is None or point.track_start is None:
+            rows.append(_point_row(point, None, None, None, "no_corner"))
             continue
         if not first <= point.source_frame <= last:
+            rows.append(_point_row(point, None, None, None, "outside_track"))
             continue
         key = (point.point_id, point.corner_index, point.source_frame, point.target_frame)
         if key in seen:
@@ -113,7 +173,9 @@ def write_scores(
         seen.add(key)
         seq = point.source_frame - first
         score = scored.get((point.corner_index, seq + 1))
+        depth = depth_of.get((point.corner_index, seq))
         if score is None:
+            rows.append(_point_row(point, None, None, depth, "not_tracked"))
             continue
         neutral = fused_score(
             score.spatial,
@@ -123,25 +185,13 @@ def write_scores(
             score.depth,
             score.appearance,
         )
-        depth = depth_of.get((point.corner_index, seq))
-        rows.append(
-            {
-                "point_id": point.point_id,
-                "corner_index": str(point.corner_index),
-                "pipeline": "automatic",
-                "source_image_frame": str(point.source_frame),
-                "target_image_frame": str(point.target_frame),
-                "source_frame": str(point.source_frame),
-                "target_frame": str(point.target_frame),
-                "residual_px": "" if score.residual_px is None else f"{score.residual_px:.3f}",
-                "residual_only": ""
-                if score.residual_only is None
-                else f"{score.residual_only:.6f}",
-                "reliability_time_neutral": f"{neutral:.6f}",
-                "reliability": f"{score.reliability:.6f}",
-                "source_depth_m": "" if depth is None else f"{depth:.4f}",
-            }
-        )
+        if score.residual_px is None:
+            status = "unscorable"
+        elif depth is None or depth <= 0:
+            status = "missing_depth"
+        else:
+            status = "scored"
+        rows.append(_point_row(point, score, neutral, depth, status))
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
@@ -150,8 +200,17 @@ def write_scores(
             writer.writerow([row[name] for name in _FIELDS])
 
 
-def regression_note(fresh_root: Path, reference_root: Path) -> str:
-    """Compare regenerated L03 and static scores with the earlier local tables."""
+def regression_note(
+    fresh_root: Path,
+    reference_root: Path,
+    review_path: Path | None = None,
+) -> str:
+    """Compare regenerated scores with the earlier local tables.
+
+    A moving point is one the review labels ``moving``. The comparison does not
+    treat a point id as moving on its own.
+    """
+    moving: set[str] = set() if review_path is None else _moving_ids(review_path)
     pairs = (
         (
             "20261106_084741",
@@ -172,7 +231,7 @@ def regression_note(fresh_root: Path, reference_root: Path) -> str:
         if not fresh.is_file():
             notes.append(f"{recording}: regenerated scores are missing at {fresh}.")
             continue
-        notes.append(_compare(recording, fresh, reference))
+        notes.append(_compare(recording, fresh, reference, moving))
     return " ".join(notes)
 
 
@@ -185,6 +244,10 @@ class ReviewedPoint:
         target_frame: int,
         corner_index: int | None,
         track_start: int | None,
+        human_label: str = "",
+        include: str = "",
+        exclusion_reason: str = "",
+        object_id: str = "",
     ) -> None:
         self.recording = recording
         self.point_id = point_id
@@ -192,6 +255,10 @@ class ReviewedPoint:
         self.target_frame = target_frame
         self.corner_index = corner_index
         self.track_start = track_start
+        self.human_label = human_label
+        self.include = include
+        self.exclusion_reason = exclusion_reason
+        self.object_id = object_id
 
 
 def _review_rows(path: Path) -> list[ReviewedPoint]:
@@ -228,6 +295,10 @@ def _review_rows(path: Path) -> list[ReviewedPoint]:
                     target,
                     _optional_int(path, line, "corner_index", row.get("corner_index") or ""),
                     _optional_int(path, line, "track_start", row.get("track_start") or ""),
+                    (row.get("human_label") or "").strip(),
+                    (row.get("include") or "").strip(),
+                    (row.get("exclusion_reason") or "").strip(),
+                    (row.get("object_id") or "").strip(),
                 )
             )
     if not rows:
@@ -235,14 +306,12 @@ def _review_rows(path: Path) -> list[ReviewedPoint]:
     return rows
 
 
-def _by_recording(rows: Sequence[ReviewedPoint]) -> dict[str, list[ReviewedPoint]]:
-    grouped: dict[str, list[ReviewedPoint]] = {}
+def _by_start(rows: Sequence[ReviewedPoint]) -> dict[tuple[str, int], list[ReviewedPoint]]:
+    grouped: dict[tuple[str, int], list[ReviewedPoint]] = {}
     for row in rows:
         if row.corner_index is None or row.track_start is None:
             continue
-        grouped.setdefault(row.recording, []).append(row)
-    if not grouped:
-        raise FeatureError("The review table has no point with a corner index and track start.")
+        grouped.setdefault((row.recording, row.track_start), []).append(row)
     return grouped
 
 
@@ -309,7 +378,12 @@ def _with_depth(
     return tuple(measured)
 
 
-def _compare(recording: str, fresh: Path, reference: Path) -> str:
+def _compare(
+    recording: str,
+    fresh: Path,
+    reference: Path,
+    moving_ids: set[str],
+) -> str:
     new_rows = _index_scores(fresh)
     old_rows = _index_scores(reference)
     shared = [key for key in old_rows if key in new_rows and _kept(old_rows[key])]
@@ -324,7 +398,7 @@ def _compare(recording: str, fresh: Path, reference: Path) -> str:
                 continue
             worst = max(worst, abs(old - new))
     moving = [
-        key for key in shared if key[0] == "L03" or old_rows[key].get("role") == "moving_leaf"
+        key for key in shared if key[0] in moving_ids or old_rows[key].get("role") == "moving_leaf"
     ]
     return (
         f"{recording}: {len(shared)} shared scored points, {len(moving)} moving, "
@@ -354,3 +428,103 @@ def _index_scores(path: Path) -> dict[tuple[str, int, int, int], dict[str, str]]
 def _float(text: str) -> float | None:
     text = text.strip()
     return float(text) if text else None
+
+
+def _point_row(
+    point: ReviewedPoint,
+    score: LandmarkReliability | None,
+    neutral: float | None,
+    depth: float | None,
+    status: str,
+) -> dict[str, str]:
+    residual = ""
+    residual_only = ""
+    neutral_text = ""
+    reliability = ""
+    if score is not None:
+        residual = "" if score.residual_px is None else f"{score.residual_px:.3f}"
+        residual_only = "" if score.residual_only is None else f"{score.residual_only:.6f}"
+        reliability = f"{score.reliability:.6f}"
+        if neutral is not None:
+            neutral_text = f"{neutral:.6f}"
+    return {
+        "point_id": point.point_id,
+        "corner_index": "" if point.corner_index is None else str(point.corner_index),
+        "pipeline": "automatic",
+        "source_image_frame": str(point.source_frame),
+        "target_image_frame": str(point.target_frame),
+        "source_frame": str(point.source_frame),
+        "target_frame": str(point.target_frame),
+        "residual_px": residual,
+        "residual_only": residual_only,
+        "reliability_time_neutral": neutral_text,
+        "reliability": reliability,
+        "source_depth_m": "" if depth is None else f"{depth:.4f}",
+        "track_start": "" if point.track_start is None else str(point.track_start),
+        "human_label": point.human_label,
+        "object_id": point.object_id,
+        "include": point.include,
+        "exclusion_reason": point.exclusion_reason,
+        "eligible": "yes" if point.include == "yes" else "no",
+        "score_status": status,
+    }
+
+
+def _fingerprint(points: Sequence[ReviewedPoint]) -> dict[str, object]:
+    ordered = sorted(
+        points,
+        key=lambda point: (point.source_frame, point.point_id, point.corner_index or -1),
+    )
+    return {
+        "schema": SCORE_SCHEMA,
+        "recording": ordered[0].recording,
+        "track_start": ordered[0].track_start,
+        "points": [
+            {
+                "point_id": point.point_id,
+                "corner_index": point.corner_index,
+                "source_frame": point.source_frame,
+                "target_frame": point.target_frame,
+                "human_label": point.human_label,
+                "include": point.include,
+                "exclusion_reason": point.exclusion_reason,
+            }
+            for point in ordered
+        ],
+    }
+
+
+def _matches(folder: Path, fingerprint: dict[str, object]) -> bool:
+    manifest = folder / "manifest.json"
+    scores = folder / "scores.csv"
+    if not manifest.is_file() or not scores.is_file():
+        return False
+    loaded = json.loads(manifest.read_text(encoding="utf-8"))
+    return loaded == fingerprint
+
+
+def _combine_scores(path: Path, parts: Sequence[Path]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(_FIELDS)
+        for part in parts:
+            if not part.is_file():
+                continue
+            with part.open(newline="", encoding="utf-8") as source:
+                for row in csv.DictReader(source):
+                    writer.writerow([row.get(name, "") for name in _FIELDS])
+
+
+def _write_unseeded(path: Path, points: Sequence[ReviewedPoint]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(_FIELDS)
+        for point in points:
+            row = _point_row(point, None, None, None, "no_seed")
+            writer.writerow([row[name] for name in _FIELDS])
+
+
+def _moving_ids(path: Path) -> set[str]:
+    return {point.point_id for point in _review_rows(path) if point.human_label == "moving"}
