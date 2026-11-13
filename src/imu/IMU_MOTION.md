@@ -85,6 +85,20 @@ velocity over from the previous one, so the translation includes the carried
 pair's `t1`. Gravity and the gyro/accelerometer biases are estimated once per
 sequence (at the first pair) from the static window below.
 
+When the recent 0.5 s window is detected as static (mean angular velocity below
+about 1 deg/s, a quiet accelerometer, and gravity-like specific force), `Basic`
+applies a zero-velocity update: it refreshes the gyro and accelerometer biases
+from that window and resets the carried velocity, so stationary stretches do
+not accumulate phantom translation from residual bias.
+
+The carried velocity can also be seeded at the sequence start with `--v0`
+(color frame, m/s); estimate it from the first visual pair(s) with
+`scripts/estimate_initial_velocity.py`. When several static periods are
+observed at sufficiently different attitudes (at least about 3 deg apart),
+`Basic` fits the sequence-frame gravity direction and the accelerometer bias
+jointly by least squares, which also absorbs the accelerometer scale into the
+gravity magnitude.
+
 ## 5. Gravity initialization
 
 `R_wb0` is not directly observable, but roll/pitch come from the mean of a
@@ -94,8 +108,13 @@ static accelerometer window. At rest, with accelerometer bias `b_a`:
 f_b = -g0 + b_a
 ```
 
-`Basic` uses the 0.5 s window before the first frame of a sequence (falling
-back to the first 10 samples) to estimate three things in one shot:
+`Basic` initializes once per sequence. It prefers the 0.5 s window before the
+first frame. When that window is empty (on these recordings the IMU stream
+often starts a few tens of milliseconds after the first RGB frame on the global
+clock), it falls back to the quietest 1 s window of the whole stream and accepts
+that window only when its mean angular velocity is below 3 deg/s; otherwise the
+biases default to zero and gravity to the z axis. From the chosen window it
+estimates three things in one shot:
 
 - gyroscope bias `b_g` as the window's mean angular velocity;
 - body-frame gravity `g0` as the window's mean specific force normalized to
@@ -145,6 +164,7 @@ CLI usage (the dataset is an `extract_bag` output directory containing
 
 ```text
 python -m imu <dataset> --method basic --out imu_motion.csv
+python -m imu <dataset> --method basic --v0 VX VY VZ --out imu_motion.csv
 ```
 
 Each output row is one frame pair: `pair_index`, `t0_ns`, `t1_ns`,

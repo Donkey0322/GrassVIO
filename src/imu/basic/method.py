@@ -76,10 +76,18 @@ class Basic(ImuMotionMethod):
         self._gyro_bias = np.zeros(3)
         self._accel_bias = np.zeros(3)
         self._gravity = np.array([0.0, 0.0, -GRAVITY_MAGNITUDE])
+        self._omega_buffer: list[tuple[int, np.ndarray]] = []
+        self._force_buffer: list[tuple[int, np.ndarray]] = []
+        self._static_observations: list[tuple[np.ndarray, np.ndarray]] = []
+        self._initial_velocity = np.zeros(3)
 
     @property
     def name(self) -> str:
         return "basic"
+
+    def set_initial_velocity(self, velocity: np.ndarray) -> None:
+        """Seed the carried velocity (IMU frame, m/s) at the next sequence start."""
+        self._initial_velocity = np.asarray(velocity, dtype=float).ravel()
 
     def estimate(
         self,
@@ -104,8 +112,44 @@ class Basic(ImuMotionMethod):
                 gyro, gyro_stamps, accel, accel_stamps, t0_ns
             )
             self._seq_rotation = np.eye(3)
-            self._seq_velocity = np.zeros(3)
+            self._seq_velocity = self._initial_velocity.copy()
             self._seq_position = np.zeros(3)
+            self._static_observations = []
+
+        # Zero-velocity update: when the recent window is static, refresh the
+        # biases and reset the carried velocity so stationary stretches do not
+        # accumulate phantom motion from residual bias.
+        self._omega_buffer.extend(
+            (r["timestamp_ns"], np.asarray(r["angular_velocity"], dtype=float))
+            for r in gyro_sel
+        )
+        self._force_buffer.extend(
+            (r["timestamp_ns"], np.asarray(r["linear_acceleration"], dtype=float))
+            for r in accel_sel
+        )
+        cutoff = t1_ns - int(0.5e9)
+        self._omega_buffer = [item for item in self._omega_buffer if item[0] >= cutoff]
+        self._force_buffer = [item for item in self._force_buffer if item[0] >= cutoff]
+        static = self._is_static()
+        if static:
+            self._gyro_bias = 0.8 * self._gyro_bias + 0.2 * np.mean(
+                [value for _, value in self._omega_buffer], axis=0
+            )
+            self._seq_velocity = np.zeros(3)
+            rotation = self._seq_rotation.copy()
+            mean_force = np.mean(
+                [value for _, value in self._force_buffer], axis=0
+            )
+            self._static_observations.append((rotation, mean_force))
+            self._static_observations = self._static_observations[-8:]
+            if len(self._static_observations) < 2:
+                # One observation only: update the accelerometer bias with the
+                # body-frame gravity direction at this attitude.
+                self._accel_bias = 0.8 * self._accel_bias + 0.2 * (
+                    mean_force + rotation.T @ self._gravity
+                )
+            else:
+                self._calibrate_from_static()
 
         delta_theta = self._integrate_rotation(
             gyro, gyro_stamps, t0_ns, t1_ns, self._gyro_bias
@@ -170,6 +214,52 @@ class Basic(ImuMotionMethod):
             "gyro_bias": self._gyro_bias.tolist(),
             "accel_bias": self._accel_bias.tolist(),
         }
+
+    def _is_static(self) -> bool:
+        """True when the recent 0.5 s window looks like a stationary camera."""
+        if len(self._omega_buffer) < 20 or len(self._force_buffer) < 10:
+            return False
+        omega = np.asarray([value for _, value in self._omega_buffer]) - self._gyro_bias
+        force = np.asarray([value for _, value in self._force_buffer]) - self._accel_bias
+        still = float(np.mean(np.linalg.norm(omega, axis=1))) < 0.02
+        quiet = float(force.std(axis=0).max()) < 0.05
+        gravity_like = abs(float(np.linalg.norm(force.mean(axis=0))) - GRAVITY_MAGNITUDE) < 0.02
+        return still and quiet and gravity_like
+
+    def _calibrate_from_static(self) -> None:
+        """Joint least squares over static periods for gravity and accel bias.
+
+        Each static period observes ``f_k = -R_k^T g_seq + b_a`` in the body
+        frame. With two or more periods at different attitudes, the sequence-
+        frame gravity ``g_seq`` and the bias ``b_a`` are both observable
+        (this also absorbs the accelerometer scale into ``g_seq``'s magnitude).
+        """
+        rotations = [rotation for rotation, _ in self._static_observations]
+        max_angle = 0.0
+        for left_index in range(len(rotations)):
+            for right_index in range(left_index + 1, len(rotations)):
+                delta = rotations[left_index] @ rotations[right_index].T
+                cosine = float(np.clip((np.trace(delta) - 1.0) / 2.0, -1.0, 1.0))
+                max_angle = max(max_angle, math.acos(cosine))
+        if max_angle < math.radians(3.0):
+            # Nearly identical attitudes leave gravity and bias unobservable;
+            # fall back to the single-window bias update.
+            rotation, force = self._static_observations[-1]
+            self._accel_bias = 0.8 * self._accel_bias + 0.2 * (
+                force + rotation.T @ self._gravity
+            )
+            return
+        count = len(self._static_observations)
+        design = np.zeros((3 * count, 6))
+        target = np.zeros(3 * count)
+        for index, (rotation, force) in enumerate(self._static_observations):
+            rows = slice(3 * index, 3 * index + 3)
+            design[rows, :3] = rotation.T
+            design[rows, 3:] = -np.eye(3)
+            target[rows] = -force
+        solution, _, _, _ = np.linalg.lstsq(design, target, rcond=None)
+        self._gravity = solution[:3]
+        self._accel_bias = solution[3:]
 
     @staticmethod
     def _bias_vectors(
