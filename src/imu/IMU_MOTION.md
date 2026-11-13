@@ -69,17 +69,21 @@ v_k  = v_{k-1} + a0_k dt_k
 p_k  = p_{k-1} + 0.5 (v_{k-1} + v_k) dt_k   # trapezoidal
 ```
 
-Initial values `v_0 = 0`, `p_0 = 0`. `R0k` rotates vectors from frame `k` back
-to frame 0, propagated from the gyroscope in Section 3. Convert the
-displacement to the relative-transform convention:
+`R0k` rotates vectors from frame `k` back to frame 0, propagated from the
+gyroscope in Section 3. Convert the displacement to the relative-transform
+convention:
 
 ```text
 t10 = -R10 p_n
 ```
 
-`n` is the last accelerometer sample in the interval. Assuming zero velocity at
-the start of each frame pair is a simplification; long intervals or sustained
-acceleration introduce error.
+`n` is the last accelerometer sample in the interval. `Basic` keeps attitude,
+velocity, and position state across consecutive frame pairs: the first pair of
+a sequence starts at `v_0 = 0`, `p_0 = 0`, and every following pair carries
+velocity over from the previous one, so the translation includes the carried
+`v * T` term. The state resets whenever the new `t0` is not the previous
+pair's `t1`. Gravity and the gyro/accelerometer biases are estimated once per
+sequence (at the first pair) from the static window below.
 
 ## 5. Gravity initialization
 
@@ -90,8 +94,8 @@ static accelerometer window. At rest, with accelerometer bias `b_a`:
 f_b = -g0 + b_a
 ```
 
-`Basic` uses the 0.5 s window before `t0` (falling back to the first 10 samples)
-to estimate three things in one shot:
+`Basic` uses the 0.5 s window before the first frame of a sequence (falling
+back to the first 10 samples) to estimate three things in one shot:
 
 - gyroscope bias `b_g` as the window's mean angular velocity;
 - body-frame gravity `g0` as the window's mean specific force normalized to
