@@ -2397,6 +2397,7 @@ def _comparison_main(argv: list[str]) -> int:
         help="Output directory (default: out/feature/wind_trajectory, or .../selected with --bag)",
     )
     parser.add_argument("--extracts", type=Path, default=_REPO / "out" / "source")
+    parser.add_argument("--input", type=Path, default=None, help="Same as --extracts.")
     parser.add_argument("--data", type=Path, default=_REPO / "data")
     parser.add_argument(
         "--labels",
@@ -2464,7 +2465,9 @@ def _comparison_main(argv: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
+    from .cli_select import alias_input
+
+    argv = alias_input(list(sys.argv[1:] if argv is None else argv))
     if "--dataset" not in argv:
         return _comparison_main(argv)
     parser = argparse.ArgumentParser(

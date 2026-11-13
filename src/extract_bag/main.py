@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 from .bag import STRING_TYPE, UINT32_TYPE, load_topics, open_bag, static_topic_value
@@ -211,53 +210,127 @@ def extract(bag_path: Path, output: Path, preview: bool) -> None:
         connection.close()
 
 
-@dataclass(frozen=True)
-class ExtractArgs:
-    bag: Path
-    output: Path | None
-    preview: bool
-
-
-def parse_args(argv: list[str]) -> ExtractArgs:
+def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Extract RGB, depth, gyro, and accel streams from a RealSense rosbag2 .db3 file. "
-            "Timestamps are copied as recorded. Nothing is resampled or interpolated."
+            "Extract RGB, depth, IMU, calibration, and timestamps. "
+            "Samples are copied as recorded. Nothing is resampled or paired."
         )
     )
-    parser.add_argument("bag", type=Path, help="Path to a rosbag2 .db3 file, e.g. data/<id>.db3")
+    parser.add_argument("bag", nargs="?", type=Path, help="One .db3 file or a recording id.")
+    parser.add_argument("--list", action="store_true", help="List bags.")
+    parser.add_argument("--bag", dest="bags", action="append", default=None, help="Recording id.")
+    parser.add_argument("--all", action="store_true", help="Extract every bag.")
+    parser.add_argument("--data", type=Path, default=_REPO / "data", help="Directory of .db3 files")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=_REPO / "out" / "source",
+        help="Output root. Each recording is written to <out>/<id>.",
+    )
     parser.add_argument(
         "--output",
         type=Path,
-        help="Output directory (default: out/source/<bag stem> in the repo). "
-        "Existing frames, timestamp CSVs, and metadata there are replaced.",
+        default=None,
+        help="Exact output directory for one bag. Existing frames there are replaced.",
+    )
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=None,
+        help="One .db3 file, or a directory of .db3 files.",
     )
     parser.add_argument(
         "--preview",
         action="store_true",
-        help="Also write preview.mp4 with ffmpeg. The video is for inspection only.",
+        help="Also write preview.mp4. The video is for inspection only.",
     )
-    namespace = parser.parse_args(argv)
-    bag = namespace.bag
-    output = namespace.output
-    preview_flag = namespace.preview
-    if not isinstance(bag, Path) or not isinstance(preview_flag, bool):
-        raise BagError("invalid command-line arguments")
-    if output is not None and not isinstance(output, Path):
-        raise BagError("invalid output path")
-    return ExtractArgs(bag, output, preview_flag)
+    return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    output = args.output if args.output is not None else default_output(args.bag)
+    if args.list:
+        found = sorted(path.stem for path in args.data.glob("*.db3"))
+        if not found:
+            print(f"No bags in {args.data}")
+            return 0
+        for name in found:
+            print(name)
+        return 0
     try:
-        extract(args.bag, output, args.preview)
-    except BagError as exc:
+        jobs = _extract_jobs(args.bag, args.bags, args.all, args.input, args.data)
+    except (FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 1
-    print(f"extract: {output}")
+        return 2
+    if not jobs:
+        print(
+            "No bag selected. Use --list, --bag ID, --all, or pass a .db3 path.",
+            file=sys.stderr,
+        )
+        return 2
+    if args.output is not None and len(jobs) != 1:
+        print("error: --output names one bag directory. Use --out for several.", file=sys.stderr)
+        return 2
+    for bag in jobs:
+        destination = args.output if args.output is not None else args.out / bag.stem
+        try:
+            extract(bag, destination, args.preview)
+        except BagError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"extract: {destination}")
     return 0
+
+
+def _extract_jobs(
+    positional: Path | None,
+    bags: list[str] | None,
+    run_all: bool,
+    given: Path | None,
+    data: Path,
+) -> list[Path]:
+    if run_all and (bags or positional is not None or given is not None):
+        raise ValueError("Use --all by itself, or name the bags.")
+    if run_all:
+        names = sorted(path.stem for path in data.glob("*.db3"))
+        if not names:
+            raise FileNotFoundError(f"No bags in {data}")
+        return [data / f"{name}.db3" for name in names]
+    selected: list[Path] = []
+    if positional is not None:
+        selected.append(_resolve_bag(data, str(positional)))
+    if bags:
+        selected.extend(_resolve_bag(data, name) for name in bags)
+    if given is not None:
+        if given.is_dir():
+            found = sorted(given.glob("*.db3"))
+            if not found:
+                raise FileNotFoundError(f"No .db3 files in {given}")
+            selected.extend(path.resolve() for path in found)
+        else:
+            selected.append(_resolve_bag(data, str(given)))
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for path in selected:
+        if path not in seen:
+            unique.append(path)
+            seen.add(path)
+    return unique
+
+
+def _resolve_bag(data: Path, name: str) -> Path:
+    path = Path(name)
+    if path.suffix == ".db3" and path.is_file():
+        return path.resolve()
+    candidate = data / f"{Path(name).stem}.db3"
+    if candidate.is_file():
+        return candidate.resolve()
+    if path.is_file():
+        return path.resolve()
+    raise FileNotFoundError(
+        f"No bag for {name!r}. Looked for {candidate}. Run grassvio-extract --list."
+    )
 
 
 def default_output(bag: Path) -> Path:

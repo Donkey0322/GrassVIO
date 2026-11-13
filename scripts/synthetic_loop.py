@@ -81,6 +81,8 @@ def _default_texture(source_root: Path, data_root: Path) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    raw = ["--source-root" if item == "--input" else item for item in raw]
     parser = argparse.ArgumentParser(
         description="Check RGB-D VO and frame-pair verification on known planar routes"
     )
@@ -91,13 +93,20 @@ def main(argv: list[str] | None = None) -> int:
         help="Override the texture in data/experiments/sources.csv",
     )
     parser.add_argument("--source-root", type=Path, default=ROOT / "out" / "source")
+    parser.add_argument("--input", type=Path, default=None, help="Same as --source-root.")
     parser.add_argument("--data", type=Path, default=ROOT / "data")
-    parser.add_argument("--out", type=Path, default=Path("out/feature/synthetic_loop"))
+    public_out = ROOT / "out" / "feature" / "loop_drift" / "synthetic"
+    script_out = Path("out/feature/synthetic_loop")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=public_out if Path(sys.argv[0]).name == "grassvio-simulate-loop" else script_out,
+    )
     parser.add_argument("--max-position-error-m", type=float, default=DEFAULT_MAX_POSITION_ERROR_M)
     parser.add_argument(
         "--max-rotation-error-deg", type=float, default=DEFAULT_MAX_ROTATION_ERROR_DEG
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw)
     try:
         texture_path = args.texture or _default_texture(args.source_root, args.data)
     except FeatureError as exc:

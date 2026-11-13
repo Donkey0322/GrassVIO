@@ -20,6 +20,7 @@ import argparse
 import csv
 import math
 import shlex
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -798,6 +799,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=_REPO / "data" / "recording_labels" / "wind_point_review.csv",
     )
+    parser.add_argument("--list", action="store_true", help="List recordings in the review table.")
+    parser.add_argument("--bag", action="append", default=None, help="Recording id in the review.")
+    parser.add_argument("--all", action="store_true", help="Validate the whole review table.")
+    parser.add_argument(
+        "--input", type=Path, default=None, help="Extract root. Same as --source-root."
+    )
     parser.add_argument(
         "--force",
         action="store_true",
@@ -810,6 +817,32 @@ def main(argv: list[str] | None = None) -> int:
         help="earlier wind_bias output to compare the regenerated tables with",
     )
     args = parser.parse_args(argv)
+    if args.input is not None:
+        args.source_root = args.input
+    if args.list:
+        reviews = read_review(args.review)
+        names = sorted({row.recording for row in reviews})
+        if not names:
+            print(f"No reviewed points in {args.review}")
+        for name in names:
+            print(name)
+        return 0
+    if args.bag:
+        reviews = read_review(args.review)
+        known = {row.recording for row in reviews}
+        missing = [name for name in args.bag if name not in known]
+        if missing:
+            print(
+                "error: not in the review table: "
+                + ", ".join(missing)
+                + ". Run grassvio-reliability-validate --list.",
+                file=sys.stderr,
+            )
+            return 2
+        print(
+            "The validation report covers the whole review table. "
+            "Selected: " + ", ".join(args.bag)
+        )
     out: Path = args.out
     command = ".venv/bin/python -m features.reliability_validation"
     if out != parser.get_default("out"):

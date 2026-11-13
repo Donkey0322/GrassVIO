@@ -61,22 +61,20 @@ def moving_no_wind_clips(rows: Sequence[SegmentRow]) -> tuple[SegmentRow, ...]:
     )
 
 
-def clip_motion(
+def continuous_state(
     dataset: Path,
     frames: Sequence[Frame],
     segments: Sequence[SegmentRow],
-) -> ClipMotion:
-    """IMU rotation and camera-center step for each adjacent pair in ``frames``.
+) -> tuple[dict[int, np.ndarray] | None, dict[int, ImuPose] | None, str]:
+    """Orientation at each frame, and camera poses when a reviewed rest exists.
 
-    ``frames`` are one evaluated clip, in index order. A missing stationary
-    interval or an IMU stream that does not cover that interval leaves
-    translation empty. Rotation still uses the continuous gyro when the gyro
-    covers the clip.
+    Translation stays ``None`` without a reviewed stationary interval before
+    ``frames``. The returned text is the coverage or initialization reason.
+    Rotation is still integrated on the gyro samples that cover the clip.
     """
     if len(frames) < 2:
         raise FeatureError(f"{dataset.name} needs at least two RGB frames")
-    recording = dataset.name
-    policy = reference_policy(segments, recording, frames[0].index)
+    policy = reference_policy(segments, dataset.name, frames[0].index)
     readings = load_recording_imu(dataset)
     poses: dict[int, ImuPose] | None = None
     coverage = ""
@@ -97,6 +95,26 @@ def clip_motion(
     rotations, rotation_note = _rotations(readings, frames, poses, coverage)
     if rotation_note:
         coverage = f"{coverage} {rotation_note}".strip() if coverage else rotation_note
+    return rotations, poses, coverage
+
+
+def clip_motion(
+    dataset: Path,
+    frames: Sequence[Frame],
+    segments: Sequence[SegmentRow],
+) -> ClipMotion:
+    """IMU rotation and camera-center step for each adjacent pair in ``frames``.
+
+    ``frames`` are one evaluated clip, in index order. A missing stationary
+    interval or an IMU stream that does not cover that interval leaves
+    translation empty. Rotation still uses the continuous gyro when the gyro
+    covers the clip.
+    """
+    if len(frames) < 2:
+        raise FeatureError(f"{dataset.name} needs at least two RGB frames")
+    recording = dataset.name
+    policy = reference_policy(segments, recording, frames[0].index)
+    rotations, poses, coverage = continuous_state(dataset, frames, segments)
     steps = tuple(
         _step(left, right, rotations, poses)
         for left, right in zip(frames[:-1], frames[1:], strict=True)

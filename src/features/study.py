@@ -167,6 +167,17 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Folder holding <bag> extracts, for example dataset (default: <out>/source)",
     )
+    parser.add_argument(
+        "--input",
+        type=Path,
+        help="Folder of existing extracts. Same as --extracts.",
+    )
+    parser.add_argument("--list", action="store_true", help="List bags in the data directory.")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Score every bag. This is already the default when --bag is omitted.",
+    )
     parser.add_argument("--root", type=Path, default=_ROOT, help=argparse.SUPPRESS)
     namespace = parser.parse_args(arguments)
     root = namespace.root
@@ -176,7 +187,18 @@ def main(argv: list[str] | None = None) -> int:
     bag_arg = namespace.bag
     data_arg = namespace.data
     out_arg = namespace.out
-    extracts_arg = namespace.extracts
+    extracts_arg = namespace.extracts if namespace.extracts is not None else namespace.input
+    if namespace.list:
+        data = data_arg if isinstance(data_arg, Path) else root / "data"
+        found = sorted(path.stem for path in data.glob("*.db3"))
+        if not found:
+            print(f"No bags in {data}")
+        for name in found:
+            print(name)
+        return 0
+    if namespace.all and bag_arg:
+        print("error: Use either --all or --bag.", file=sys.stderr)
+        return 2
     if not isinstance(root, Path) or not isinstance(frames, int) or not isinstance(jobs, int):
         print("error: invalid arguments", file=sys.stderr)
         return 1

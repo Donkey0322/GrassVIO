@@ -78,10 +78,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description="Generate planar grass frame pairs with known 6-DoF ground truth."
     )
     parser.add_argument(
-        "dataset", type=Path, help="Extracted recording directory, e.g. out/source/<bag>"
+        "dataset",
+        nargs="?",
+        type=Path,
+        help="Extracted recording directory, e.g. out/source/<bag>",
     )
+    parser.add_argument("--list", action="store_true", help="List extracted recordings.")
+    parser.add_argument("--bag", action="append", default=None, help="Recording id.")
+    parser.add_argument("--input", type=Path, default=None, help="One extracted recording.")
+    parser.add_argument("--source", type=Path, default=None, help="Folder of extracts.")
     parser.add_argument(
-        "--out", type=Path, required=True, help="Output directory, e.g. out/simulation/<name>"
+        "--out", type=Path, default=None, help="Output directory, e.g. out/simulation/<name>"
     )
     parser.add_argument("--frame", type=int, default=0, help="Source RGB frame index")
     parser.add_argument("--height", type=float, default=1.0, help="Camera height in meters")
@@ -141,6 +148,30 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    from features.cli_select import REPO, extract_ids, require_extract
+
+    source_root = args.source or (REPO / "out" / "source")
+    if args.list:
+        found = extract_ids(source_root)
+        if not found:
+            print(f"No extracts in {source_root}")
+        for name in found:
+            print(name)
+        return 0
+    dataset = args.dataset or args.input
+    if dataset is None and args.bag:
+        if len(args.bag) != 1:
+            print("error: grassvio-simulate-motion takes one --bag.", file=sys.stderr)
+            return 2
+        try:
+            dataset = require_extract(source_root, args.bag[0])
+        except FileNotFoundError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    if dataset is None or args.out is None:
+        print("error: pass an extracted recording and --out.", file=sys.stderr)
+        return 2
+    args.dataset = dataset
     source = load_rgb_frame(args.dataset, args.frame)
     source_count = _csv_row_count(args.dataset / "rgb_timestamps.csv")
     color_k = scale_intrinsics(COLOR, source.shape[:2])

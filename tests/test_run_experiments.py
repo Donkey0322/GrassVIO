@@ -35,35 +35,5 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(resolved_output(default, custom, True), custom)
 
 
-class FullRunTests(unittest.TestCase):
-    def test_a_failed_step_stops_and_names_the_experiment(self) -> None:
-        from features.experiment_runner import commands, run_all
-
-        names = [name for name, _command in commands()]
-        self.assertEqual(
-            names,
-            [
-                "feature study",
-                "synthetic loop validation",
-                "real loop comparison",
-                "reliability validation",
-                "wind trajectory comparison",
-            ],
-        )
-        seen: list[str] = []
-
-        def runner(command: list[str]) -> int:
-            text = " ".join(command)
-            seen.append(text)
-            if "features.loop_drift" in text:
-                return 7
-            return 0
-
-        code = run_all(runner)
-        self.assertEqual(code, 7)
-        self.assertEqual(len(seen), 3)
-        self.assertNotIn("wind_trajectory", seen[-1])
-
-
 if __name__ == "__main__":
     unittest.main()

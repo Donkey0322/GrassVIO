@@ -58,7 +58,7 @@ def estimate_pairs(
             velocity_imu = COLOR_TO_IMU[:3, :3] @ velocity_color
             setter(velocity_imu)
     estimates: list[tuple[tuple[int, int], ImuMotionResult]] = []
-    for t0, t1 in zip(stamps, stamps[1:]):
+    for t0, t1 in zip(stamps, stamps[1:], strict=False):
         estimates.append(((t0, t1), method.estimate(gyro, accel, t0, t1)))
     return estimates
 
@@ -134,4 +134,3 @@ def main(argv: list[str] | None = None) -> int:
     print(f"frame pairs: {len(estimates)}")
     print(f"wrote: {args.out}")
     return 0
-

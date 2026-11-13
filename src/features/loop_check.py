@@ -121,6 +121,8 @@ class PairGeometry:
     concentrated: bool
     success: bool
     reason: str
+    points: tuple[MatchPair, ...] = ()
+    inlier_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -199,6 +201,7 @@ def verify_geometry(
             concentrated,
             False,
             REASON_MATCHES,
+            points=chosen,
         )
     estimate = estimate_pose(chosen, depth0_mm, camera_matrix, depth1_mm)
     if estimate.rotation is None or estimate.translation is None:
@@ -219,6 +222,8 @@ def verify_geometry(
             concentrated,
             False,
             failure_reason(estimate),
+            points=chosen,
+            inlier_indices=estimate.inlier_indices,
         )
     center = camera_center(estimate.rotation, estimate.translation)
     ratio = estimate.inliers / estimate.with_depth if estimate.with_depth else None
@@ -240,6 +245,8 @@ def verify_geometry(
         True,
         "",
         ratio,
+        points=chosen,
+        inlier_indices=estimate.inlier_indices,
     )
 
 
@@ -365,12 +372,60 @@ def check_recording_pair(dataset: Path, frame_a: int, frame_b: int) -> LoopPairR
 
 
 def write_pair(result: LoopPairResult, output: Path) -> None:
-    """Write ``matches.png`` when a preview exists, plus ``result.csv`` and ``summary.txt``."""
+    """Write the pair summary and the per-point match table.
+
+    ``matches.csv`` stores both frame numbers, image coordinates, and whether
+    RANSAC kept the point. A later plot reads that table and the RGB frames.
+    """
     output.mkdir(parents=True, exist_ok=True)
     if result.preview is not None:
         cv2.imwrite(str(output / "matches.png"), result.preview)
     _write_row(output / "result.csv", _result_row(result))
+    _write_match_table(result, output / "matches.csv")
     (output / "summary.txt").write_text(result.summary() + "\n", encoding="utf-8")
+
+
+def _write_match_table(result: LoopPairResult, path: Path) -> None:
+    geometry = result.geometry
+    points = () if geometry is None else geometry.points
+    kept = set(() if geometry is None else geometry.inlier_indices)
+    image_a = ""
+    image_b = ""
+    if result.filename_a:
+        image_a = str((result.dataset / "rgb" / result.filename_a).resolve())
+    if result.filename_b:
+        image_b = str((result.dataset / "rgb" / result.filename_b).resolve())
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "method",
+                "source_frame",
+                "target_frame",
+                "x_a",
+                "y_a",
+                "x_b",
+                "y_b",
+                "inlier",
+                "image_a",
+                "image_b",
+            ]
+        )
+        for index, point in enumerate(points):
+            writer.writerow(
+                [
+                    METHOD,
+                    result.frame_a,
+                    result.frame_b,
+                    point["x_a"],
+                    point["y_a"],
+                    point["x_b"],
+                    point["y_b"],
+                    "1" if index in kept else "0",
+                    image_a,
+                    image_b,
+                ]
+            )
 
 
 def write_label_table(
@@ -445,6 +500,13 @@ def write_label_table(
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if "--dataset" in raw:
+        return _direct_pair(raw)
+    return _labeled_pairs(raw)
+
+
+def _direct_pair(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description="Verify two RGB frames from one recording with SIFT and RGB-D geometry"
     )
@@ -466,6 +528,80 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _labeled_pairs(argv: list[str]) -> int:
+    from .cli_select import REPO
+    from .extracts import ensure_extract
+    from .loop_drift import discover_loops, format_loop_list
+    from .run_select import choose_recordings, selection_help
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Register a labeled revisit directly from revisits.csv. "
+            "This is one pair, not the drift of an accumulated trajectory."
+        )
+    )
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--bag", action="append", default=None)
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--input", type=Path, default=REPO / "out" / "source")
+    parser.add_argument("--data", type=Path, default=REPO / "data")
+    parser.add_argument(
+        "--labels", type=Path, default=REPO / "data" / "recording_labels" / "revisits.csv"
+    )
+    parser.add_argument("--out", type=Path, default=REPO / "out" / "feature" / "loop_pair")
+    args = parser.parse_args(argv)
+    try:
+        catalog = discover_loops(args.labels)
+    except FeatureError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.list:
+        print(format_loop_list(catalog))
+        print(f"Labels: {args.labels}")
+        return 0
+    try:
+        chosen = choose_recordings(tuple(spec.recording for spec in catalog), args.bag, args.all)
+    except FeatureError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if chosen is None:
+        print(selection_help("grassvio-loop-pair"))
+        return 2
+    args.out.mkdir(parents=True, exist_ok=True)
+    for spec in catalog:
+        if spec.recording not in chosen:
+            continue
+        try:
+            dataset = ensure_extract(spec.recording, args.input, args.data)
+        except FeatureError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        located = [
+            target
+            for target in spec.targets
+            if target.first_frame is not None and target.frame is not None
+        ]
+        if not located:
+            print(
+                f"{spec.recording}: no located revisit frame, so there is no direct pair. "
+                f"{spec.note}"
+            )
+            continue
+        for target in located:
+            assert target.first_frame is not None
+            assert target.frame is not None
+            try:
+                result = check_recording_pair(dataset, target.first_frame, target.frame)
+            except FeatureError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            destination = args.out / spec.recording / f"{target.first_frame}_{target.frame}"
+            write_pair(result, destination)
+            print(result.summary())
+            print(f"wrote {destination}")
+    return 0
+
+
 def _geometry(
     sift_points_a: int | None,
     sift_points_b: int | None,
@@ -484,6 +620,8 @@ def _geometry(
     success: bool,
     reason: str,
     inlier_ratio: float | None = None,
+    points: tuple[MatchPair, ...] = (),
+    inlier_indices: tuple[int, ...] = (),
 ) -> PairGeometry:
     return PairGeometry(
         sift_points_a,
@@ -504,6 +642,8 @@ def _geometry(
         concentrated,
         success,
         reason,
+        points,
+        inlier_indices,
     )
 
 

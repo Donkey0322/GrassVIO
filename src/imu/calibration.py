@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import numpy as np
 
-
 COLOR_TO_IMU = np.array(
     [
         [9.99999523e-01, 5.25172618e-06, -9.78047843e-04, 0.02881676],
@@ -50,5 +49,3 @@ def motion_imu_to_color(
     r_cam = rotation @ r10 @ rotation.T
     t_cam = rotation @ t10 + (np.eye(3) - r_cam) @ translation
     return r_cam, t_cam
-
-

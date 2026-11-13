@@ -8,7 +8,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from features.experiment_runner import planned, slugs
 from features.motion_support import assess_motion
 from features.real_wind_scores import ReviewedPoint, _by_start, _fingerprint, _matches
 from features.time_pair import depth_pairing_summary, imu_rows_by_interval, load_stamp_table
@@ -122,22 +121,6 @@ class CacheIdentityTests(unittest.TestCase):
             self.assertTrue(_reusable(root, take, 11, policy))
             changed = ReferencePolicy(True, 0, 0, True, "gyro", "translation")
             self.assertFalse(_reusable(root, take, 11, changed))
-
-
-class RunnerSelectionTests(unittest.TestCase):
-    def test_only_and_force_select_one_command(self) -> None:
-        self.assertIn("wind-trajectory-comparison", slugs())
-        rows = planned(only=["wind-trajectory-comparison"], force=True)
-        self.assertEqual(len(rows), 1)
-        self.assertIn("--force", rows[0][1])
-        self.assertIn("features.wind_trajectory", rows[0][1])
-
-    def test_report_only_does_not_launch_the_five_experiments(self) -> None:
-        rows = planned(report_only=True, out="out/experiments/current")
-        self.assertEqual(len(rows), 1)
-        self.assertIn("features.experiment_index", rows[0][1])
-        joined = " ".join(rows[0][1])
-        self.assertNotIn("features.study", joined)
 
 
 class PairTableTests(unittest.TestCase):

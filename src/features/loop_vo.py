@@ -894,7 +894,12 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Chain RGB-D poses for one extracted recording.")
-    parser.add_argument("--dataset", type=Path, required=True, help="Extracted recording directory")
+    parser.add_argument("--dataset", type=Path, default=None, help="Extracted recording directory")
+    parser.add_argument("--list", action="store_true", help="List extracted recordings.")
+    parser.add_argument("--bag", action="append", default=None, help="Recording id.")
+    parser.add_argument("--all", action="store_true", help="Run every extracted recording.")
+    parser.add_argument("--input", type=Path, default=None, help="One extracted recording.")
+    parser.add_argument("--source", type=Path, default=None, help="Folder of extracts.")
     parser.add_argument("--out", type=Path, default=None, help="Output directory")
     parser.add_argument("--stride", type=int, default=1, help="Keep every Nth RGB frame")
     parser.add_argument("--frames", type=int, default=0, help="First N RGB frames; 0 means all")
@@ -920,7 +925,7 @@ def main(argv: list[str] | None = None) -> int:
         "--reliability",
         choices=RELIABILITY_MODES,
         default="off",
-        help="off keeps every ratio-tested pair. The other modes keep 90% of scored pairs.",
+        help="off keeps every ratio-tested pair. The other modes keep 90 percent of scored pairs.",
     )
     parser.add_argument(
         "--seed",
@@ -938,7 +943,56 @@ def main(argv: list[str] | None = None) -> int:
     if args.seed < 0:
         print("error: --seed must be >= 0", file=sys.stderr)
         return 1
-    dataset = args.dataset
+    from .cli_select import REPO, extract_ids, selected_extracts
+
+    source = args.source or (REPO / "out" / "source")
+    if args.list:
+        found = extract_ids(source)
+        if not found:
+            print(f"No extracts in {source}")
+        for name in found:
+            print(name)
+        return 0
+    given = args.dataset or args.input
+    if given is None and (args.bag or args.all):
+        try:
+            datasets = selected_extracts(None, args.bag, args.all, source)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        for dataset in datasets:
+            forwarded = [
+                "--dataset",
+                str(dataset),
+                "--stride",
+                str(args.stride),
+                "--frames",
+                str(args.frames),
+                "--method",
+                str(args.method),
+                "--max-depth-gap-ms",
+                f"{args.max_depth_gap_ms:g}",
+                "--max-bridge-ms",
+                f"{args.max_bridge_ms:g}",
+                "--reliability",
+                str(args.reliability),
+                "--seed",
+                str(args.seed),
+            ]
+            if args.out is not None:
+                destination = args.out / dataset.name if len(datasets) > 1 else args.out
+                forwarded.extend(["--out", str(destination)])
+            code = main(forwarded)
+            if code != 0:
+                return code
+        return 0
+    if given is None:
+        print(
+            "No recording selected. Use --dataset, --input, --bag, --all, or --list.",
+            file=sys.stderr,
+        )
+        return 2
+    dataset = given
     output = args.out or Path("out/feature/loop_vo") / dataset.name
     command_argv = [
         ".venv/bin/python",

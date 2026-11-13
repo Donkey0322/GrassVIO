@@ -1521,7 +1521,9 @@ def _vector(value: tuple[float, float, float] | None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    arguments = sys.argv[1:] if argv is None else argv
+    from .cli_select import alias_input
+
+    arguments = alias_input(list(sys.argv[1:] if argv is None else argv))
     parser = argparse.ArgumentParser(
         prog="python -m features.loop_drift",
         description=(
@@ -1561,6 +1563,7 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_SOURCE,
         help="Folder of <bag> extracts (default: out/source)",
     )
+    parser.add_argument("--input", type=Path, default=None, help="Same as --extracts.")
     parser.add_argument(
         "--data", type=Path, default=DEFAULT_DATA, help="Folder of <bag>.db3 (default: data)"
     )

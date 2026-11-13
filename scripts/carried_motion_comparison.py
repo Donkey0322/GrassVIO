@@ -18,10 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
@@ -36,7 +32,7 @@ from features.depth_align import align_depth_to_color  # noqa: E402
 from features.errors import FeatureError  # noqa: E402
 from features.loop_vo import read_frames  # noqa: E402
 from features.match import Frame, read_gray  # noqa: E402
-from features.registry import METHOD_COLORS, METHOD_NAMES, match_method  # noqa: E402
+from features.registry import METHOD_NAMES, match_method  # noqa: E402
 from features.segment_policy import SegmentRow, read_segments  # noqa: E402
 from features.selection import select_matches  # noqa: E402
 from features.time_pair import depth_row_for_rgb, load_stamp_table  # noqa: E402
@@ -84,14 +80,19 @@ def _frames(dataset: Path, start: int, end: int) -> tuple[Frame, ...]:
     return tuple(selected)
 
 
-def _jobs(rows: list[SegmentRow], source: Path) -> list[Job]:
+def _jobs(
+    rows: list[SegmentRow],
+    source: Path,
+    extra_recordings: tuple[str, ...] = (EXPLICIT,),
+) -> list[Job]:
     chosen: list[tuple[SegmentRow, str]] = [
         (row, "reviewed moving camera, no visible wind") for row in moving_no_wind_clips(rows)
     ]
-    explicit = [row for row in rows if row.recording == EXPLICIT]
-    if not explicit:
-        raise FeatureError(f"{EXPLICIT} is not in the segment table")
-    chosen.extend((row, "explicit check") for row in explicit)
+    for recording in extra_recordings:
+        explicit = [row for row in rows if row.recording == recording]
+        if not explicit:
+            raise FeatureError(f"{recording} is not in the segment table")
+        chosen.extend((row, "explicit check") for row in explicit)
     jobs: list[Job] = []
     for row, reason in chosen:
         dataset = source / row.recording
@@ -240,63 +241,6 @@ def _pose_clip(
     return rows, counts
 
 
-def _figure(dataset_name: str, job: Job, rows: list[dict[str, str]], output: Path) -> None:
-    methods = tuple(method for method in METHOD_NAMES)
-    fig, axes = plt.subplots(
-        len(methods), 2, figsize=(11, 2.3 * len(methods)), sharex=True, squeeze=False
-    )
-    for row_index, method in enumerate(methods):
-        kept = [
-            row for row in rows if row["method"] == method and row["visual_status"] == "success"
-        ]
-        index = [int(row["pair_index"]) for row in kept]
-        visual_rotation = [float(row["visual_rotation_deg"]) for row in kept]
-        visual_translation = [float(row["visual_translation_mm"]) for row in kept]
-        imu_index = [int(row["pair_index"]) for row in kept if row["imu_rotation_deg"]]
-        imu_rotation = [float(row["imu_rotation_deg"]) for row in kept if row["imu_rotation_deg"]]
-        color = METHOD_COLORS[method]
-        axes[row_index, 0].plot(imu_index, imu_rotation, "o-", ms=3, color="#2563eb", label="IMU")
-        axes[row_index, 0].plot(index, visual_rotation, "s-", ms=3, color=color, label=method)
-        axes[row_index, 0].set_ylabel("deg")
-        axes[row_index, 0].set_title(f"{method} rotation magnitude")
-        axes[row_index, 0].legend(fontsize=8)
-        imu_translation = [
-            (int(row["pair_index"]), float(row["imu_translation_mm"]))
-            for row in kept
-            if row["imu_translation_mm"]
-        ]
-        if imu_translation:
-            axes[row_index, 1].plot(
-                [item[0] for item in imu_translation],
-                [item[1] for item in imu_translation],
-                "o-",
-                ms=3,
-                color="#2563eb",
-                label="IMU",
-            )
-        axes[row_index, 1].plot(index, visual_translation, "s-", ms=3, color=color, label=method)
-        axes[row_index, 1].set_ylabel("mm")
-        title = f"{method} translation"
-        if not job.motion.translation_available:
-            title += " (IMU unavailable)"
-        axes[row_index, 1].set_title(title)
-    axes[-1, 0].set_xlabel("frame pair index")
-    axes[-1, 1].set_xlabel("frame pair index")
-    if job.motion.translation_available:
-        note = "carried IMU translation"
-    else:
-        note = "IMU translation unavailable"
-    fig.suptitle(
-        f"{dataset_name} frames {job.row.start_frame}-{job.row.end_frame}: {note}. "
-        f"Nearest depth, RANSAC {RANSAC_PX:g} px",
-        y=1.01,
-    )
-    fig.tight_layout()
-    fig.savefig(output, dpi=160, bbox_inches="tight")
-    plt.close(fig)
-    print(f"wrote {output}")
-
-
 def _report(path: Path, jobs: list[Job], posed: dict[tuple[str, int, int], dict[str, int]]) -> None:
     usable = [job for job in jobs if job.motion.translation_available]
     lines = [
@@ -394,9 +338,26 @@ def _report(path: Path, jobs: list[Job], posed: dict[tuple[str, int, int], dict[
     print(f"wrote {path}")
 
 
-def run(source: Path, labels: Path, output: Path) -> None:
+def run(
+    source: Path,
+    labels: Path,
+    output: Path,
+    extra_recordings: tuple[str, ...] = (EXPLICIT,),
+    only_recordings: tuple[str, ...] | None = None,
+) -> None:
     output.mkdir(parents=True, exist_ok=True)
-    jobs = _jobs(read_segments(labels), source)
+    jobs = _jobs(read_segments(labels), source, extra_recordings)
+    if only_recordings is not None:
+        wanted = set(only_recordings)
+        present = {job.row.recording for job in jobs}
+        missing = sorted(wanted - present)
+        if missing:
+            raise FeatureError(
+                "No reviewed moving, no-visible-wind clip for "
+                + ", ".join(missing)
+                + ". Run grassvio-rgbd-compare-imu --list."
+            )
+        jobs = [job for job in jobs if job.row.recording in wanted]
     _write_qualification(output / "qualification.csv", jobs)
     posed: dict[tuple[str, int, int], dict[str, int]] = {}
     pairs_path = output / "pairs.csv"
@@ -411,8 +372,6 @@ def run(source: Path, labels: Path, output: Path) -> None:
             writer.writerows(rows)
             handle.flush()
             posed[(job.row.recording, job.row.start_frame, job.row.end_frame)] = counts
-            figure = output / f"{job.row.recording}_{job.row.start_frame}_{job.row.end_frame}.png"
-            _figure(job.row.recording, job, rows, figure)
     (output / "commands.sh").write_text(
         "#!/bin/sh\n"
         f"cd {REPO}\n"
@@ -421,11 +380,23 @@ def run(source: Path, labels: Path, output: Path) -> None:
         encoding="utf-8",
     )
     _report(output / "report.md", jobs, posed)
+    from plot_motion import plot_directory
+
+    plot_directory(output)
     print(f"wrote {pairs_path}")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=(
+            "Compare per-pair RGB-D and continuous-IMU rotation and translation "
+            "on reviewed walks with no visible wind."
+        )
+    )
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--bag", action="append", default=None)
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--input", type=Path, default=None, help="Extract root. Same as --source.")
     parser.add_argument("--source", type=Path, default=REPO / "out" / "source")
     parser.add_argument(
         "--labels",
@@ -434,9 +405,53 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out", type=Path, default=REPO / "out" / "feature" / "motion_carried")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    run(args.source, args.labels, args.out)
+    source = args.input or args.source
+    clips = moving_no_wind_clips(read_segments(args.labels))
+    if args.list:
+        if not clips:
+            print(f"No reviewed moving, no-visible-wind clips in {args.labels}")
+        seen: set[str] = set()
+        for clip in clips:
+            if clip.recording in seen:
+                continue
+            seen.add(clip.recording)
+            print(
+                f"{clip.recording}  frames {clip.start_frame}-{clip.end_frame}  "
+                f"{clip.camera_motion}  {clip.wind}"
+            )
+        return 0
+    if args.all and args.bag:
+        print("error: Use either --all or --bag.", file=sys.stderr)
+        return 2
+    if not args.all and not args.bag:
+        print(
+            "No recording selected. Use --list, --bag ID, or --all.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        run(
+            source,
+            args.labels,
+            args.out,
+            extra_recordings=(),
+            only_recordings=None if args.all else tuple(args.bag),
+        )
+    except FeatureError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=REPO / "out" / "source")
+    parser.add_argument(
+        "--labels",
+        type=Path,
+        default=REPO / "data" / "recording_labels" / "segments.csv",
+    )
+    parser.add_argument("--out", type=Path, default=REPO / "out" / "feature" / "motion_carried")
+    direct = parser.parse_args()
+    run(direct.source, direct.labels, direct.out)
+

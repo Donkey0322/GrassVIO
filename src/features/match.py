@@ -18,7 +18,7 @@ import numpy as np
 from .consistency import ShiftAgreement, agree_on_shift
 from .errors import FeatureError
 from .registry import MATCHERS, match_method
-from .types import MatchResult
+from .types import MatchPair, MatchResult
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -115,6 +115,17 @@ def preview_matches(
         raise FeatureError(f"could not write {preview}")
     if not cv2.imwrite(str(followed_preview), _draw(image_a, image_b, followed)):
         raise FeatureError(f"could not write {followed_preview}")
+    table = folder / f"{method}_{stem_a}_{stem_b}_matches.csv"
+    _write_match_table(
+        table,
+        result["matches"],
+        {id(pair) for pair in agreement.followed},
+        dataset / "rgb" / frame_a.filename,
+        dataset / "rgb" / frame_b.filename,
+        method,
+        frame_a.index,
+        frame_b.index,
+    )
     return MatchPreview(
         points_a=len(result["points_a"]),
         points_b=len(result["points_b"]),
@@ -124,6 +135,55 @@ def preview_matches(
         preview=preview,
         followed_preview=followed_preview,
     )
+
+
+def _write_match_table(
+    path: Path,
+    matches: list[MatchPair],
+    followed_ids: set[int],
+    image_a: Path,
+    image_b: Path,
+    method: str,
+    frame_a: int,
+    frame_b: int,
+) -> None:
+    """Coordinates for a later redraw. ``inlier`` stays blank; this step has no pose."""
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=(
+                "method",
+                "pair_index",
+                "source_frame",
+                "target_frame",
+                "x_a",
+                "y_a",
+                "x_b",
+                "y_b",
+                "inlier",
+                "followed_shift",
+                "image_a",
+                "image_b",
+            ),
+        )
+        writer.writeheader()
+        for pair in matches:
+            writer.writerow(
+                {
+                    "method": method,
+                    "pair_index": frame_a,
+                    "source_frame": frame_a,
+                    "target_frame": frame_b,
+                    "x_a": f"{float(pair['x_a']):.3f}",
+                    "y_a": f"{float(pair['y_a']):.3f}",
+                    "x_b": f"{float(pair['x_b']):.3f}",
+                    "y_b": f"{float(pair['y_b']):.3f}",
+                    "inlier": "",
+                    "followed_shift": "1" if id(pair) in followed_ids else "0",
+                    "image_a": str(image_a.resolve()),
+                    "image_b": str(image_b.resolve()),
+                }
+            )
 
 
 def _draw(image_a: np.ndarray, image_b: np.ndarray, result: MatchResult) -> np.ndarray:
@@ -171,13 +231,19 @@ def parse_args(argv: list[str]) -> PreviewArgs:
         action="store_true",
         help="Score every consecutive pair and write a table. Does not draw each pair.",
     )
+    parser.add_argument("--list", action="store_true", help="List extracted recordings.")
+    parser.add_argument("--bag", action="append", default=None, help="Recording id.")
+    parser.add_argument("--all", action="store_true", help="Match every extracted recording.")
+    parser.add_argument("--input", type=Path, default=None, help="One extracted recording.")
+    parser.add_argument("--source", type=Path, default=None, help="Folder of extracts.")
+    parser.add_argument("--out", type=Path, default=None, help="Same as --output.")
     namespace = parser.parse_args(argv)
     dataset = namespace.dataset
     method = namespace.method
     index_a = namespace.a
     index_b = namespace.b
     sequence = namespace.sequence
-    output = namespace.output
+    output = namespace.output or namespace.out
     if (
         not isinstance(dataset, Path)
         or not isinstance(method, str)
@@ -192,8 +258,68 @@ def parse_args(argv: list[str]) -> PreviewArgs:
     return PreviewArgs(dataset, method, index_a, index_b, sequence, output)
 
 
+def _alias_out(argv: list[str]) -> list[str]:
+    if "--output" in argv:
+        return argv
+    return ["--output" if item == "--out" else item for item in argv]
+
+
+def _selected_matches(argv: list[str]) -> int:
+    from .cli_select import REPO, extract_ids, selected_extracts
+
+    parser = argparse.ArgumentParser(description="Match two RGB frames.")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--bag", action="append", default=None)
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--input", type=Path, default=None)
+    parser.add_argument("--source", type=Path, default=REPO / "out" / "source")
+    parser.add_argument("--a", type=int, default=None)
+    parser.add_argument("--b", type=int, default=None)
+    parser.add_argument("--method", default="orb")
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--sequence", action="store_true")
+    args, _unknown = parser.parse_known_args(argv)
+    if args.list:
+        found = extract_ids(args.source)
+        if not found:
+            print(f"No extracts in {args.source}")
+        for name in found:
+            print(name)
+        return 0
+    if not args.sequence and (args.a is None or args.b is None):
+        print("error: pass --a and --b, or pass --sequence", file=sys.stderr)
+        return 2
+    try:
+        datasets = selected_extracts(args.input, args.bag, args.all, args.source)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not datasets:
+        print(
+            "No recording selected. Use --list, --bag ID, --all, or --input DIR.",
+            file=sys.stderr,
+        )
+        return 2
+    for dataset in datasets:
+        forwarded = [str(dataset), "--method", str(args.method)]
+        if args.sequence:
+            forwarded.append("--sequence")
+        else:
+            forwarded.extend(["--a", str(args.a), "--b", str(args.b)])
+        if args.output is not None:
+            destination = args.output / dataset.name if len(datasets) > 1 else args.output
+            forwarded.extend(["--output", str(destination)])
+        code = main(forwarded)
+        if code != 0:
+            return code
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    raw = _alias_out(list(sys.argv[1:] if argv is None else argv))
+    if any(flag in raw for flag in ("--list", "--bag", "--all", "--input")):
+        return _selected_matches(raw)
+    args = parse_args(raw)
     if args.sequence:
         return _report_sequence(args)
     if args.index_a is None or args.index_b is None:

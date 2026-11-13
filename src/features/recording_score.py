@@ -419,8 +419,15 @@ def _tile(value: tuple[int, int] | None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .cli_select import REPO, extract_ids, selected_extracts
+
     parser = argparse.ArgumentParser(description="Score tracked points in one extracted recording.")
-    parser.add_argument("dataset", type=Path, help="Extracted recording directory")
+    parser.add_argument("dataset", nargs="?", type=Path, help="Extracted recording directory")
+    parser.add_argument("--list", action="store_true", help="List extracted recordings.")
+    parser.add_argument("--bag", action="append", default=None, help="Recording id.")
+    parser.add_argument("--all", action="store_true", help="Score every extracted recording.")
+    parser.add_argument("--input", type=Path, default=None, help="One extracted recording.")
+    parser.add_argument("--source", type=Path, default=REPO / "out" / "source")
     parser.add_argument("--out", type=Path, default=None, help="Directory for the CSV files")
     parser.add_argument("--frames", type=int, default=0, help="First N RGB frames; 0 means all")
     parser.add_argument(
@@ -429,7 +436,40 @@ def main(argv: list[str] | None = None) -> int:
         default="none",
         help="Optical-flow preprocessing. none keeps the grayscale image.",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.list:
+        found = extract_ids(args.source)
+        if not found:
+            print(f"No extracts in {args.source}")
+        for name in found:
+            print(name)
+        return 0
+    given = args.dataset or args.input
+    if given is None and (args.bag or args.all):
+        try:
+            datasets = selected_extracts(None, args.bag, args.all, args.source)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        for dataset in datasets:
+            forwarded = [
+                str(dataset),
+                "--frames",
+                str(args.frames),
+                "--preprocess",
+                args.preprocess,
+            ]
+            if args.out is not None:
+                destination = args.out / dataset.name if len(datasets) > 1 else args.out
+                forwarded.extend(["--out", str(destination)])
+            code = main(forwarded)
+            if code != 0:
+                return code
+        return 0
+    if given is None:
+        print("No recording selected. Use a dataset path, --input, --bag, --all, or --list.")
+        return 2
+    args.dataset = given
     from simulate.camera import COLOR
 
     try:

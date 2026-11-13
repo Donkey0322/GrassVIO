@@ -1,3 +1,6 @@
+# Numpy reductions are partially unknown under the installed stubs.
+# pyright: reportUnknownMemberType=false
+
 """Reference ``Basic`` inter-frame motion method.
 
 Implements the overview 1.2.4 recipe documented in ``src/imu/IMU_MOTION.md``:

@@ -38,13 +38,13 @@ sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from make_report_figs import (  # noqa: E402
-    COLOR_K,
     _load_matrix,
     _load_vec,
     align_depth_to_color,
 )
 
 from features.match import read_gray  # noqa: E402
+from features.pair_pose import pose_match_list  # noqa: E402
 from features.registry import METHOD_COLORS, METHOD_NAMES, match_method  # noqa: E402
 from features.selection import select_matches  # noqa: E402
 from features.time_pair import (  # noqa: E402
@@ -354,7 +354,7 @@ def pose_matches(
     ransac_px: float,
 ) -> VisualPose:
     """Pose one match list. Depth is already aligned onto the color image."""
-    estimate = estimate_pose(matches, depth, COLOR_K, ransac_px=ransac_px)
+    estimate = pose_match_list(matches, depth, ransac_px)
     status = "success" if estimate.rotation is not None else "pose_failed"
     return VisualPose(
         status,

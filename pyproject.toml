@@ -8,8 +8,39 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["imageio-ffmpeg", "opencv-python-headless<5", "scipy"]
 
+[project.scripts]
+grassvio-help = "grassvio_help:main"
+grassvio-extract = "extract_bag.main:main"
+grassvio-rgb-match = "features.match:main"
+grassvio-rgb-benchmark = "features.study:main"
+grassvio-rgbd-pose = "features.pair_pose:main"
+grassvio-reliability-score = "features.recording_score:main"
+grassvio-reliability-validate = "features.reliability_validation:main"
+grassvio-imu-pair = "imu.cli:pair_main"
+grassvio-imu-trajectory = "imu.cli:trajectory_main"
+grassvio-rgbd-compare-imu = "scripts.carried_motion_comparison:main"
+grassvio-trajectory-vo = "features.loop_vo:main"
+grassvio-loop-pair = "features.loop_check:main"
+grassvio-loop-drift = "features.loop_drift:main"
+grassvio-wind-trajectory = "features.wind_trajectory:main"
+grassvio-simulate-motion = "simulate.__main__:main"
+grassvio-simulate-loop = "scripts.synthetic_loop:main"
+grassvio-plot-matches = "scripts.plot_matches:main"
+grassvio-plot-motion = "scripts.plot_motion:main"
+grassvio-plot-trajectory = "scripts.plot_trajectory:main"
+grassvio-plot-reliability = "scripts.plot_reliability:main"
+
+[tool.setuptools]
+py-modules = ["grassvio_help"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+scripts = "scripts"
+
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["src", "."]
+include = ["extract_bag*", "features*", "imu*", "simulate*", "scripts"]
+exclude = ["tests*"]
 
 [tool.ruff]
 line-length = 100

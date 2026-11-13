@@ -220,7 +220,19 @@ def write_image_stream(
     return summary, timestamps, global_ns
 
 
-def write_preview(rgb_dir: Path, output: Path, fps: float, digits: int) -> None:
+def write_preview(
+    rgb_dir: Path,
+    output: Path,
+    fps: float,
+    digits: int,
+    *,
+    start_number: int = 0,
+    frame_count: int | None = None,
+) -> None:
+    """Write an inspection video. ``start_number`` and ``frame_count`` select original frame names.
+
+    The default reads every numbered frame from 0, which is the full extract preview.
+    """
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         raise BagError("ffmpeg was not found on PATH. Omit --preview, or install ffmpeg.")
@@ -233,12 +245,14 @@ def write_preview(rgb_dir: Path, output: Path, fps: float, digits: int) -> None:
         "error",
         "-framerate",
         f"{fps:.6f}",
+        "-start_number",
+        str(start_number),
         "-i",
         pattern,
-        "-pix_fmt",
-        "yuv420p",
-        str(output),
     ]
+    if frame_count is not None:
+        command.extend(["-frames:v", str(frame_count)])
+    command.extend(["-pix_fmt", "yuv420p", str(output)])
     result = subprocess.run(command, check=False)
     if result.returncode != 0:
         raise BagError(f"ffmpeg failed while writing {output}")

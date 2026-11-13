@@ -43,6 +43,8 @@ class PoseEstimate:
     median_reprojection_px: float | None
     median_depth_check_m: float | None
     depth_check_count: int | None = None
+    # Indices into the match list. Empty when the pose did not solve.
+    inlier_indices: tuple[int, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -146,6 +148,7 @@ def estimate_pose(
         float(np.median(reprojection)),
         depth_check,
         depth_count,
+        tuple(int(index) for index in valid[keep]),
     )
 
 

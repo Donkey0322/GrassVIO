@@ -15,16 +15,31 @@ The pipeline stops at evidence: figures, tables, and `analysis.md`. A report can
 from those products without rerunning the experiment. The current local report is
 `out/feature/report.md`; like the rest of `out/`, it is ignored by Git.
 
+Run `grassvio-help` after `sh scripts/bootstrap_venv.sh`. Each command has its own `--help`.
+`python preview` plays a recording. The older `python -m ...` entry points still run the same functions.
+
 | Command | Question | Open |
 |---|---|---|
-| `.venv/bin/python scripts/run_experiments.py --list` | Which experiments can be run? | names only |
-| `.venv/bin/python scripts/run_experiments.py --all` | Run the five experiments below, in order. Does not delete `out/`. | each report listed below |
-| `.venv/bin/python scripts/run_experiments.py --report-only --out out/experiments/current` | Index the finished evidence without rerunning pose estimation. | `out/experiments/current/index.md` |
-| `.venv/bin/python -m features.study` | Which descriptor still matches under controlled motion? | `out/feature/combined/analysis.md` |
-| `.venv/bin/python -m features.loop_drift --all` | How far does RGB-D VO drift on a loop, relative to the start and to the gyroscope? | `out/feature/loop_drift/report.md` |
-| `.venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic` | Does the same VO separate an exact return, a near return, and an open path? | `out/feature/loop_drift/synthetic/comparison.csv` |
-| `.venv/bin/python -m features.reliability_validation` | Does the landmark score separate wind-moved points from still points when the camera is fixed? | `out/feature/reliability_validation/report.md` |
-| `.venv/bin/python -m features.wind_trajectory --all` | On a walking take, how does feature selection change the difference from the IMU, with and without visible wind? | `out/feature/wind_trajectory/report.md` |
+| `python preview` | What does this recording, or one labeled segment, look like? | `out/previews/<recording>/` |
+| `grassvio-extract` | What are the RGB, depth, IMU, calibration, and timestamps? | `out/source/<recording>/` |
+| `grassvio-rgb-match` | Which points pass Lowe's ratio test between two frames? | `out/feature/match/<recording>/` |
+| `grassvio-rgb-benchmark` | Which descriptor still matches under controlled motion? | `out/feature/combined/analysis.md` |
+| `grassvio-rgbd-pose` | What is the per-pair RGB-D pose? | `out/feature/rgbd_pose/<recording>/pairs.csv` |
+| `grassvio-reliability-score` | What score does each tracked point get? | `out/feature/reliability/<recording>/` |
+| `grassvio-reliability-validate` | Does the score separate wind-moved points when the camera is fixed? | `out/feature/reliability_validation/report.md` |
+| `grassvio-imu-pair` | What per-pair Basic motion does the residual use? | `out/feature/imu_pair/<recording>/` |
+| `grassvio-imu-trajectory` | What does continuous IMU integration give, and is position available? | `out/feature/imu_trajectory/<recording>/` |
+| `grassvio-rgbd-compare-imu` | On a reviewed moving clip with no visible wind, how do RGB-D and IMU differ? | `out/feature/motion_carried/` |
+| `grassvio-trajectory-vo` | Where does chained RGB-D VO put the camera? | `out/feature/loop_vo/<recording>/` |
+| `grassvio-loop-pair` | What is the direct pose between a labeled revisit and its start? | `out/feature/loop_pair/<recording>/` |
+| `grassvio-loop-drift` | How far does accumulated VO drift at the revisit and the last frame? | `out/feature/loop_drift/report.md` |
+| `grassvio-wind-trajectory` | How does feature selection change the path with and without visible wind? | `out/feature/wind_trajectory/report.md` |
+| `grassvio-simulate-motion` | What does a known planar motion look like? | the directory passed to `--out` |
+| `grassvio-simulate-loop` | Does VO separate an exact return, a near return, and an open path? | `out/feature/loop_drift/synthetic/comparison.csv` |
+| `grassvio-plot-matches` | Redraw saved matches. | next to `--input` |
+| `grassvio-plot-motion` | Redraw rotation and translation from `pairs.csv`. | next to `--input` |
+| `grassvio-plot-trajectory` | Redraw a loop or wind path from saved tables. | next to `--input` |
+| `grassvio-plot-reliability` | Redraw a saved score table. | next to `--input` |
 
 ## Quick start
 
@@ -36,18 +51,19 @@ never committed.
 sh scripts/bootstrap_venv.sh
 ```
 
-**1. Extract one recording** (optionally with an MP4 preview):
+**1. Extract one recording** (optionally with an MP4 inside the extract):
 
 ```bash
-.venv/bin/python -m extract_bag data/20260926_102608b.db3 --preview
+grassvio-extract --bag 20260926_102608b
 ```
 
-This writes `out/source/20260926_102608b/`. Drop `--preview` to skip `preview.mp4`.
+This writes `out/source/20260926_102608b/`. Add `--preview` to also write `preview.mp4` there.
+To watch the recording without treating that file as the study preview, use `python preview`.
 
 **2. Feature smoke test on one recording with a few frames:**
 
 ```bash
-.venv/bin/python -m features.study --bag 20260926_102608b --frames 3
+grassvio-rgb-benchmark --bag 20260926_102608b --frames 3
 ```
 
 This runs extraction (if needed), simulation, scoring, and both reports for that recording only,
@@ -57,7 +73,7 @@ the full study, and the command prints the exact paths when it finishes.
 **3. Full feature study over every `data/*.db3`:**
 
 ```bash
-.venv/bin/python -m features.study
+grassvio-rgb-benchmark --all
 ```
 
 The full study writes `out/feature/axis/analysis.md`, `out/feature/combined/analysis.md`, and
@@ -155,15 +171,15 @@ Changing a frame number in that file changes the evaluation; the recording ids a
 in Python.
 
 ```bash
-.venv/bin/python -m features.loop_drift --list
-.venv/bin/python -m features.loop_drift --bag 20261026_172644
-.venv/bin/python -m features.loop_drift --all
+grassvio-loop-drift --list
+grassvio-loop-drift --bag 20261026_172644
+grassvio-loop-drift --all
 # Opt-in IMU position overlay. A reviewed stationary start is still preferred.
 # This writes under out/feature/loop_drift/assumed_zero_velocity/ and leaves the
 # default report unchanged.
 .venv/bin/python -m features.loop_drift --assume-zero-initial-velocity
 # Synthetic exact / near / open routes. The texture frame is data/experiments/sources.csv.
-.venv/bin/python scripts/synthetic_loop.py --out out/feature/loop_drift/synthetic
+grassvio-simulate-loop --out out/feature/loop_drift/synthetic
 ```
 
 `--bag` can be repeated. Its summary is written to `out/feature/loop_drift/selected/` and lists
@@ -217,7 +233,7 @@ term set to 1, and the full `reliability`.
 
 ```bash
 # About 2 seconds; reruns features.wind_bias and rebuilds every table below
-.venv/bin/python -m features.reliability_validation
+grassvio-reliability-validate
 ```
 
 Inputs, all tracked except the raw bags:
@@ -266,9 +282,9 @@ not eligible stay out of the chain and are not colored. `--list` prints the curr
 ranges. Adding a reviewed row changes that list without editing Python.
 
 ```bash
-.venv/bin/python -m features.wind_trajectory --list
-.venv/bin/python -m features.wind_trajectory --bag 20261106_085224
-.venv/bin/python -m features.wind_trajectory --all
+grassvio-wind-trajectory --list
+grassvio-wind-trajectory --bag 20261106_085224
+grassvio-wind-trajectory --all
 # Opt-in IMU position overlay, one figure per recording. The default report is left in place.
 .venv/bin/python -m features.wind_trajectory --assume-zero-initial-velocity
 ```
@@ -317,18 +333,20 @@ Outputs in `out/feature/wind_trajectory/`:
 
 ## Full run
 
-```bash
-.venv/bin/python scripts/run_experiments.py --all
-```
+Run the pieces you need. There is no central runner.
 
-Order: feature study, synthetic loop validation, real loop comparison, reliability validation,
-wind trajectory comparison. The command stops at the first failure and prints that experiment's
-name. It never deletes or renames `out/`. `.venv/bin/python scripts/run_experiments.py --dry-run`
-prints the five commands.
+```bash
+grassvio-rgb-benchmark --all
+grassvio-simulate-loop
+grassvio-loop-drift --all
+grassvio-reliability-validate --all
+grassvio-wind-trajectory --all
+```
 
 Required inputs are the bags in `data/*.db3`, the label tables in `data/recording_labels/`, and
 `data/experiments/sources.csv`. Results are written under `out/`. A missing bag, a missing label
-file, or a label row with a non-integer frame stops that experiment with the path and the row.
+file, or a label row with a non-integer frame stops that command with the path and the row.
+`grassvio-help` lists every command. Plot commands read the tables those commands already wrote.
 
 ## Experiment
 
@@ -413,7 +431,7 @@ diagnostics.
 To inspect one bag independently:
 
 ```bash
-.venv/bin/python -m extract_bag data/20260926_102608b.db3 --preview
+grassvio-extract data/20260926_102608b.db3 --preview
 ```
 
 The default output is `out/source/<bag>/`; pass `--output DIR` to write elsewhere.
@@ -503,9 +521,14 @@ sh scripts/bootstrap_venv.sh
 source .venv/bin/activate
 ```
 
-The script installs the project in editable mode plus Ruff and Pyright. In Cursor, select
-`.venv/bin/python` as the workspace interpreter. Ruff uses a 100-character line length and
-Pyright runs in strict mode.
+The script installs the project in editable mode plus Ruff and Pyright, which registers the
+`grassvio-*` commands in `.venv/bin`. In Cursor, select `.venv/bin/python` as the workspace
+interpreter. Ruff uses a 100-character line length and Pyright runs in strict mode.
+
+Easy Complete 2.6 completes a command name from the login-shell `PATH`, and loads flag specs
+only from its application bundle. Activating `.venv` in the current terminal does not add it
+to that login `PATH`. `grassvio-help --completions` writes specs in the bundle's format to
+`completions/easy-complete/`. See that folder's README for the install limit.
 
 Before handing off a code change:
 
