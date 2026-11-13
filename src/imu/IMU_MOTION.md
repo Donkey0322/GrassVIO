@@ -84,14 +84,26 @@ acceleration introduce error.
 ## 5. Gravity initialization
 
 `R_wb0` is not directly observable, but roll/pitch come from the mean of a
-static accelerometer window. At rest:
+static accelerometer window. At rest, with accelerometer bias `b_a`:
 
 ```text
-f_b = -g0   =>   g0 = -mean(f_b)
+f_b = -g0 + b_a
 ```
 
-`Basic` uses the 0.5 s window before `t0` by default, falling back to the first
-10 samples. Yaw is unobservable and gyroscope integration drifts.
+`Basic` uses the 0.5 s window before `t0` (falling back to the first 10 samples)
+to estimate three things in one shot:
+
+- gyroscope bias `b_g` as the window's mean angular velocity;
+- body-frame gravity `g0` as the window's mean specific force normalized to
+  9.80665 m/s^2 (the magnitude is known; only the direction is estimated, so
+  the bias is not absorbed into gravity);
+- accelerometer bias `b_a` as the residual between the observed mean specific
+  force and `-g0`.
+
+The biases are subtracted before integration. A single static observation
+cannot separate the horizontal accelerometer bias from the gravity direction;
+`Basic` assigns that ambiguity to gravity, which is harmless for the motion
+estimate. Yaw is unobservable and gyroscope integration still drifts.
 
 ## 6. Extrinsics and lever arm
 
@@ -210,7 +222,7 @@ distance rather than `R, t`. Use `src/imu` for the proper `R10, t10` estimate.
 7. **Uncertainty**: step 1.2.5 needs per-pair noise/covariance. Vision can use
    the spread (MAD) of matched 3D displacements; IMU can use accelerometer and
    gyroscope noise/covariances. The two must use a consistent weighting.
-8. **Bias**: subtract IMU gyro/accel bias (`Basic` only approximates gravity
-   removal with a static mean, not a full bias estimate); vision has no such
-   concept.
+8. **Bias**: `Basic` estimates gyro and accelerometer bias from the static
+   window and subtracts them before integration. Bias that drifts over time is
+   not tracked (that needs the VIO back end); vision has no such concept.
 

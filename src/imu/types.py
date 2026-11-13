@@ -31,4 +31,6 @@ class ImuMotionResult(TypedDict):
     gyro_samples: int
     accel_samples: int
     gravity: list[float]
+    gyro_bias: list[float]
+    accel_bias: list[float]
 

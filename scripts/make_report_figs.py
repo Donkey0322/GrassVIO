@@ -269,7 +269,7 @@ def fig4(
     axes[1, 1].set_title("IMU vs visual translation residual")
 
     fig.suptitle(
-        f"IMU vs visual motion on physical recording 20260926_155419 "
+        f"IMU vs visual motion on physical recording {recording.name} "
         f"({len(pair_indices)} pairs with a pose)",
         y=1.01,
     )

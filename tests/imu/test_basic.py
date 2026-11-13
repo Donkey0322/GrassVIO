@@ -68,6 +68,28 @@ class BasicTest(unittest.TestCase):
         np.testing.assert_allclose(result["r10"], self._rodrigues(omega), atol=1e-6)
         np.testing.assert_allclose(result["t10"], [0.0, 0.0, 0.0], atol=1e-6)
 
+    def test_accel_bias_is_compensated(self) -> None:
+        bias = np.array([0.05, -0.02, 0.01])
+        accel: list[ImuReading] = []
+        gyro: list[ImuReading] = []
+        acceleration = np.array([1.0, 0.0, 0.0])
+        for index in range(500):
+            stamp = self.t0 - 500_000_000 + index * self.dt_ns
+            force = -self.gravity + bias
+            accel.append(_reading(stamp, (0.0, 0.0, 0.0), tuple(force)))
+        for index in range(self.rate_hz + 1):
+            stamp = self.t0 + index * self.dt_ns
+            force = acceleration - self.gravity + bias
+            accel.append(_reading(stamp, (0.0, 0.0, 0.0), tuple(force)))
+            gyro.append(_reading(stamp, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
+        result = Basic().estimate(gyro, accel, self.t0, self.t0 + 1_000_000_000)
+        np.testing.assert_allclose(result["r10"], np.eye(3), atol=1e-12)
+        np.testing.assert_allclose(result["t10"], [-0.5, 0.0, 0.0], atol=1e-6)
+        # The estimate absorbs the bias into gravity/accel bias so that the
+        # corrected specific force is -gravity at rest, with |gravity| = g.
+        gravity = np.asarray(result["gravity"], dtype=float)
+        np.testing.assert_allclose(np.linalg.norm(gravity), 9.80665, atol=1e-6)
+
     @staticmethod
     def _rodrigues(rotation_vector: np.ndarray) -> np.ndarray:
         angle = float(np.linalg.norm(rotation_vector))
