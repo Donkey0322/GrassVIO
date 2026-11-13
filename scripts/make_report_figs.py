@@ -119,6 +119,7 @@ def _visual_motion(
     dataset: Path,
     index_a: int,
     index_b: int,
+    method: str = "orb",
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Two-frame pose from the feature front end.
 
@@ -141,7 +142,7 @@ def _visual_motion(
     if image_a is None or image_b is None or depth_a is None:
         return None
     depth_a = align_depth_to_color(depth_a)
-    matched = match_method("orb", image_a, image_b)
+    matched = match_method(method, image_a, image_b)
     kept = select_matches(matched["matches"]).ratio_kept
     estimate = estimate_pose(kept, depth_a, COLOR_K)
     if not estimate.ok or estimate.rotation is None or estimate.translation is None:
@@ -154,7 +155,7 @@ def _rotation_vector_deg(rotation: np.ndarray) -> np.ndarray:
     return np.degrees(np.asarray(rvec, dtype=np.float64).ravel())
 
 
-def _compare_pairs(recording: Path) -> dict[str, np.ndarray]:
+def _compare_pairs(recording: Path, method: str) -> dict[str, np.ndarray]:
     sys.path.insert(0, str(SRC))
     from imu.calibration import motion_imu_to_color
 
@@ -178,7 +179,7 @@ def _compare_pairs(recording: Path) -> dict[str, np.ndarray]:
         r_imu, t_imu = motion_imu_to_color(
             _load_matrix(row, "r10_"), _load_vec(row, "t10_")
         )
-        visual = _visual_motion(recording, pair_index, pair_index + 1)
+        visual = _visual_motion(recording, pair_index, pair_index + 1, method)
         if visual is None:
             continue
         r_vo, t_vo = visual
@@ -198,17 +199,21 @@ def _compare_pairs(recording: Path) -> dict[str, np.ndarray]:
     return compared
 
 
-def _plot_components(compared: dict[str, np.ndarray], output: Path) -> None:
+def _plot_components(
+    compared: dict[str, np.ndarray],
+    output: Path,
+    method: str,
+) -> None:
     index = compared["index"]
     names = ("x", "y", "z")
     fig, axes = plt.subplots(2, 3, figsize=(12, 6.2), sharex=True)
     for axis, name in enumerate(names):
         axes[0, axis].plot(index, compared["imu_rvec"][:, axis], "o-", ms=3, label="IMU")
-        axes[0, axis].plot(index, compared["vo_rvec"][:, axis], "s-", ms=3, label="visual (ORB)")
+        axes[0, axis].plot(index, compared["vo_rvec"][:, axis], "s-", ms=3, label=f"visual ({method.upper()})")
         axes[0, axis].set_title(f"Rotation {name}")
         axes[0, axis].set_ylabel("deg")
         axes[1, axis].plot(index, compared["imu_t"][:, axis], "o-", ms=3, label="IMU")
-        axes[1, axis].plot(index, compared["vo_t"][:, axis], "s-", ms=3, label="visual (ORB)")
+        axes[1, axis].plot(index, compared["vo_t"][:, axis], "s-", ms=3, label=f"visual ({method.upper()})")
         axes[1, axis].set_title(f"Translation {name}")
         axes[1, axis].set_ylabel("m")
         axes[1, axis].set_xlabel("frame pair index")
@@ -231,9 +236,10 @@ def _plot_components(compared: dict[str, np.ndarray], output: Path) -> None:
 def fig4(
     dataset: Path | None = None,
     output: Path | None = None,
+    method: str = "orb",
 ) -> None:
     recording = dataset or (REPO / "dataset" / "20260926_155419")
-    compared = _compare_pairs(recording)
+    compared = _compare_pairs(recording, method)
     pair_indices = compared["index"]
     imu_angle = compared["imu_angle"]
     vo_angle = compared["vo_angle"]
@@ -245,14 +251,14 @@ def fig4(
 
     fig, axes = plt.subplots(2, 2, figsize=(11, 6.5))
     axes[0, 0].plot(pair_indices, imu_angle, "o-", ms=3, label="IMU")
-    axes[0, 0].plot(pair_indices, vo_angle, "s-", ms=3, label="visual (ORB)")
+    axes[0, 0].plot(pair_indices, vo_angle, "s-", ms=3, label=f"visual ({method.upper()})")
     axes[0, 0].set_xlabel("frame pair index")
     axes[0, 0].set_ylabel("rotation angle (deg)")
     axes[0, 0].set_title("Rotation magnitude")
     axes[0, 0].legend(fontsize=8)
 
     axes[0, 1].plot(pair_indices, imu_trans, "o-", ms=3, label="IMU")
-    axes[0, 1].plot(pair_indices, vo_trans, "s-", ms=3, label="visual (ORB)")
+    axes[0, 1].plot(pair_indices, vo_trans, "s-", ms=3, label=f"visual ({method.upper()})")
     axes[0, 1].set_xlabel("frame pair index")
     axes[0, 1].set_ylabel("translation magnitude (m)")
     axes[0, 1].set_title("Translation magnitude")
@@ -269,7 +275,7 @@ def fig4(
     axes[1, 1].set_title("IMU vs visual translation residual")
 
     fig.suptitle(
-        f"IMU vs visual motion on physical recording 20260926_155419 "
+        f"IMU vs visual motion on physical recording {recording.name} "
         f"({len(pair_indices)} pairs with a pose)",
         y=1.01,
     )
@@ -284,16 +290,19 @@ def fig4(
             f"median angular residual {np.median(residual_angle):.3f} deg; "
             f"median translation residual {np.median(residual_trans):.4f} m"
         )
-    component_path = output_path.with_name("fig4_components.png")
-    _plot_components(compared, component_path)
+    component_path = output_path.with_stem(
+        output_path.stem.replace("fig4_imu_vs_vo", "fig4_components")
+    )
+    _plot_components(compared, component_path, method)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", type=Path, default=REPO / "dataset" / "20260926_155419")
     parser.add_argument("--out", type=Path, default=DOCS / "fig4_imu_vs_vo.png")
+    parser.add_argument("--method", default="orb", choices=["orb", "sift", "hog", "bfm"])
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    fig4(args.dataset, args.out)
+    fig4(args.dataset, args.out, args.method)
     return 0
 
 

@@ -8,6 +8,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
+from .calibration import COLOR_TO_IMU
 from .errors import ImuError
 from .io import load_frame_timestamps, load_imu_csv
 from .registry import METHODS, imu_motion_method
@@ -32,11 +35,13 @@ class MotionArgs:
     dataset: Path
     method: str
     out: Path
+    initial_velocity: list[float] | None
 
 
 def estimate_pairs(
     dataset: Path,
     method_name: str,
+    initial_velocity_color: list[float] | None = None,
 ) -> list[tuple[tuple[int, int], ImuMotionResult]]:
     gyro = load_imu_csv(dataset / "gyro.csv", "gyro")
     accel = load_imu_csv(dataset / "accel.csv", "accel")
@@ -44,6 +49,14 @@ def estimate_pairs(
     if len(stamps) < 2:
         raise ImuError("rgb_timestamps.csv must contain at least two frames")
     method = imu_motion_method(method_name)
+    setter = getattr(method, "set_initial_velocity", None)
+    if setter is not None:
+        if initial_velocity_color is None:
+            setter(np.zeros(3))
+        else:
+            velocity_color = np.asarray(initial_velocity_color, dtype=float)
+            velocity_imu = COLOR_TO_IMU[:3, :3] @ velocity_color
+            setter(velocity_imu)
     estimates: list[tuple[tuple[int, int], ImuMotionResult]] = []
     for t0, t1 in zip(stamps, stamps[1:]):
         estimates.append(((t0, t1), method.estimate(gyro, accel, t0, t1)))
@@ -91,19 +104,28 @@ def parse_args(argv: list[str]) -> MotionArgs:
         default=Path("imu_motion.csv"),
         help="Output CSV (default: imu_motion.csv)",
     )
+    parser.add_argument(
+        "--v0",
+        type=float,
+        nargs=3,
+        default=None,
+        metavar=("VX", "VY", "VZ"),
+        help="Initial camera velocity in m/s, color frame (default: zero)",
+    )
     namespace = parser.parse_args(argv)
     dataset = namespace.dataset
     method = namespace.method
     out = namespace.out
+    initial_velocity = namespace.v0
     if not isinstance(dataset, Path) or not isinstance(method, str) or not isinstance(out, Path):
         raise ImuError("invalid command-line arguments")
-    return MotionArgs(dataset, method, out)
+    return MotionArgs(dataset, method, out, initial_velocity)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        estimates = estimate_pairs(args.dataset, args.method)
+        estimates = estimate_pairs(args.dataset, args.method, args.initial_velocity)
     except (ImuError, FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
