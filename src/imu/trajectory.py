@@ -2,8 +2,9 @@
 
 The per-pair ``basic`` prediction used to score matches resets velocity at
 every frame. This integrator does not. Gyro bias and the initial specific
-force come from the stationary interval, velocity starts at zero on the first
-requested stamp, and later stamps keep that velocity.
+force come from the stationary interval. Position starts at zero on the first
+requested stamp. Velocity starts at zero there unless an initial velocity is
+supplied, and later stamps keep that velocity.
 """
 
 # Numpy interpolation and reduction overloads are partially unknown.
@@ -118,15 +119,18 @@ def integrate_from_rest(
     accel: Sequence[ImuReading],
     stamps: Sequence[int],
     bias: ImuBias,
+    initial_velocity_m_s: np.ndarray | None = None,
 ) -> dict[int, ImuPose]:
-    """Integrate from a known rest instant at ``stamps[0]``.
+    """Integrate from ``stamps[0]``.
 
-    Velocity and position start at zero there. ``bias`` is used as given and
-    is not estimated from ``stamps``. Later stamps keep the velocity.
+    Position starts at zero. Velocity starts at ``initial_velocity_m_s`` in the
+    IMU frame at ``stamps[0]``, or at zero when that argument is omitted. The
+    vector is applied once; later samples carry the integrated velocity.
+    ``bias`` is used as given and is not estimated from ``stamps``.
     """
     _check_stamps(stamps)
     prepared = _prepare(gyro, accel, stamps[0], stamps[0], stamps[-1])
-    return _integrate(prepared, bias, stamps)
+    return _integrate(prepared, bias, stamps, initial_velocity_m_s)
 
 
 def pose_in_frame(origin: ImuPose, pose: ImuPose) -> ImuPose:
@@ -226,10 +230,23 @@ def _bias(signals: _Signals, window_start: int) -> ImuBias:
     )
 
 
+def _initial_velocity(value: np.ndarray | None) -> np.ndarray:
+    if value is None:
+        return np.zeros(3, dtype=np.float64)
+    try:
+        velocity = np.asarray(value, dtype=np.float64).reshape(3)
+    except ValueError as exc:
+        raise ValueError("initial velocity must be three finite numbers in m/s") from exc
+    if not np.all(np.isfinite(velocity)):
+        raise ValueError("initial velocity must be three finite numbers in m/s")
+    return velocity
+
+
 def _integrate(
     signals: _Signals,
     bias: ImuBias,
     stamps: Sequence[int],
+    initial_velocity_m_s: np.ndarray | None = None,
 ) -> dict[int, ImuPose]:
     origin = stamps[0]
     relative = [stamp - origin for stamp in stamps]
@@ -248,7 +265,7 @@ def _integrate(
     # body_to_start maps the current IMU axes into the axes at ``origin``.
     # Gyro rate is expressed in the current body axes, so the update is on the right.
     body_to_start = np.eye(3, dtype=np.float64)
-    velocity = np.zeros(3, dtype=np.float64)
+    velocity = _initial_velocity(initial_velocity_m_s)
     position = np.zeros(3, dtype=np.float64)
     poses = {origin: _color_pose(body_to_start, position)}
     intervals = zip(times[1:], np.diff(times), angular_rates, forces, strict=True)

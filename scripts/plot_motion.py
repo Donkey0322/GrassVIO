@@ -99,7 +99,7 @@ def plot_clip(
     methods = [method for method in METHOD_NAMES if any(row["method"] == method for row in rows)]
     if not methods:
         methods = sorted({row["method"] for row in rows})
-    unavailable = any(row.get("imu_translation") == "unavailable" for row in rows)
+    has_translation = any(row.get("imu_translation_mm") for row in rows)
     fig, axes = plt.subplots(
         len(methods), 2, figsize=(11, 2.3 * max(len(methods), 1)), sharex=True, squeeze=False
     )
@@ -145,7 +145,7 @@ def plot_clip(
                 "o-",
                 ms=3,
                 color="#2563eb",
-                label="IMU",
+                label=_imu_translation_legend(kept),
             )
         translation_index = [
             int(row["pair_index"]) for row in kept if row.get("visual_translation_mm")
@@ -155,18 +155,120 @@ def plot_clip(
         )
         axes[row_index, 1].set_ylabel("mm")
         title = f"{method} translation"
-        if unavailable and not imu_translation:
+        if not has_translation:
             title += " (IMU translation unavailable)"
         axes[row_index, 1].set_title(title)
         axes[row_index, 1].legend(fontsize=8)
     axes[-1, 0].set_xlabel("frame pair index")
     axes[-1, 1].set_xlabel("frame pair index")
-    note = "IMU translation unavailable" if unavailable else "IMU translation available"
+    note = "IMU translation available" if has_translation else "IMU translation unavailable"
     fig.suptitle(f"{recording} frames {start}-{end}: {note}", y=1.01)
     fig.tight_layout()
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=160, bbox_inches="tight")
     plt.close(fig)
+
+
+def plot_initial_velocity_comparison(zero_dir: Path, rgbd_dir: Path, output: Path) -> None:
+    """Fig. 6 layout with RGB-D, zero-velocity IMU, and RGB-D-velocity IMU steps."""
+    zero_rows = _load_rows(zero_dir)
+    rgbd_rows = _load_rows(rgbd_dir)
+    recording = rgbd_rows[0]["recording"]
+    start = rgbd_rows[0]["start_frame"]
+    end = rgbd_rows[0]["end_frame"]
+    methods = [
+        method for method in METHOD_NAMES if any(row["method"] == method for row in rgbd_rows)
+    ]
+    if not methods:
+        raise ValueError(f"{rgbd_dir} has no descriptor rows")
+    fig, axes = plt.subplots(
+        len(methods),
+        2,
+        figsize=(12.5, 2.5 * len(methods)),
+        sharex=True,
+        squeeze=False,
+    )
+    zero_legend = _imu_translation_legend(zero_rows)
+    rgbd_legend = _imu_translation_legend(rgbd_rows)
+    for row_index, method in enumerate(methods):
+        rgbd_kept = [
+            row
+            for row in rgbd_rows
+            if row["method"] == method and row.get("visual_status") == "success"
+        ]
+        zero_kept = [
+            row
+            for row in zero_rows
+            if row["method"] == method and row.get("visual_status") == "success"
+        ]
+        color = METHOD_COLORS.get(method, "#111827")
+        rotation_index, rotation = _numeric_series(rgbd_kept, "visual_rotation_deg")
+        imu_rotation_index, imu_rotation = _numeric_series(rgbd_kept, "imu_rotation_deg")
+        if imu_rotation:
+            axes[row_index, 0].plot(
+                imu_rotation_index, imu_rotation, "o-", ms=3, color="#2563eb", label="IMU"
+            )
+        axes[row_index, 0].plot(rotation_index, rotation, "s-", ms=3, color=color, label=method)
+        axes[row_index, 0].set_ylabel("deg")
+        axes[row_index, 0].set_title(f"{method} rotation")
+        axes[row_index, 0].legend(fontsize=8)
+        visual_index, visual = _numeric_series(rgbd_kept, "visual_translation_mm")
+        zero_index, zero_mm = _numeric_series(zero_kept, "imu_translation_mm")
+        rgbd_index, rgbd_mm = _numeric_series(rgbd_kept, "imu_translation_mm")
+        axes[row_index, 1].plot(visual_index, visual, "s-", ms=3, color=color, label=method)
+        if zero_mm:
+            axes[row_index, 1].plot(
+                zero_index, zero_mm, "o-", ms=3, color="#2563eb", label=zero_legend
+            )
+        if rgbd_mm:
+            axes[row_index, 1].plot(
+                rgbd_index, rgbd_mm, "^-", ms=3, color="#ea580c", label=rgbd_legend
+            )
+        axes[row_index, 1].set_ylabel("mm")
+        axes[row_index, 1].set_title(f"{method} translation")
+        axes[row_index, 1].legend(fontsize=7)
+    axes[-1, 0].set_xlabel("frame pair index")
+    axes[-1, 1].set_xlabel("frame pair index")
+    fig.suptitle(
+        f"{recording} frames {start}-{end}: "
+        "RGB-D, zero initial velocity, and RGB-D initial velocity",
+        y=1.01,
+    )
+    fig.tight_layout()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _load_rows(path: Path) -> list[dict[str, str]]:
+    table = _table(path)
+    if not table.is_file():
+        raise ValueError(f"no pairs.csv at {table}")
+    with table.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    if not rows:
+        raise ValueError(f"{table} has no pair rows")
+    return rows
+
+
+def _numeric_series(rows: list[dict[str, str]], column: str) -> tuple[list[int], list[float]]:
+    index: list[int] = []
+    values: list[float] = []
+    for row in rows:
+        text = row.get(column, "")
+        if not text:
+            continue
+        index.append(int(row["pair_index"]))
+        values.append(float(text))
+    return index, values
+
+
+def _imu_translation_legend(rows: list[dict[str, str]]) -> str:
+    for row in rows:
+        legend = row.get("imu_translation_legend", "")
+        if legend:
+            return legend
+    return "IMU"
 
 
 def _table(path: Path) -> Path:

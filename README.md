@@ -219,6 +219,36 @@ the start, labeled revisit, and last frame marked. `orientation.svg` stays rotat
 time. `--all` and `--bag` still select the recordings. `--bag` writes under
 `assumed_zero_velocity/selected/` unless `--out` is set.
 
+Redraw the closed-loop overview from those saved tables. This does not rerun VO or the IMU
+integral. The left panel draws RGB-D VO and the IMU estimate in one equal-scale x–z view and
+marks the IMU end. The right panel is the same RGB-D path, with the common start, the labeled
+revisit, and the last frame. The footer is the 3D position difference at the labeled revisit,
+from the x, y, and z values of that frame. If either path has no coordinate there, the footer
+says `unavailable`. Without IMU positions the RGB-D panel is still written, and the figure
+states why the IMU path is missing.
+
+```bash
+grassvio-plot-trajectory --loop-overview \
+  --input out/feature/loop_drift/assumed_zero_velocity/<recording>
+```
+
+The figure is `<recording>/trajectory_overview.png` next to the input, or under `--out`.
+`--labels` selects `revisits.csv` the same way as the other trajectory figures. Omitting
+`--loop-overview` keeps the existing SVG redraw.
+
+`--initial-velocity zero` is the same initialization as `--assume-zero-initial-velocity`.
+`--initial-velocity rgbd` estimates one SIFT velocity on the first RGB frame covered by
+both gyro and accelerometer and the next RGB frame, then carries that velocity. A failed
+pose is reported and is not replaced by zero. Pass `--compare-with` to draw both IMU paths
+with the shared RGB-D trajectory:
+
+```bash
+grassvio-plot-trajectory --loop-overview \
+  --input out/feature/loop_drift/assumed_zero_velocity/<recording> \
+  --compare-with out/feature/loop_drift/rgbd_initial_velocity/<recording> \
+  --out out/feature/loop_drift/velocity_comparison
+```
+
 A trajectory is reused when its `vo_settings.json` matches; `--force` reruns VO, and `--bag ID`
 limits the run to one recording. Real recordings have no exact ground truth: the report gives
 estimated poses relative to the start, not errors. `assumed_loop` labels stay labeled as

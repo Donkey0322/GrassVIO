@@ -39,12 +39,14 @@ from .assumed_velocity import (
     assumed_output,
     express_centers,
     integrate_assumed_zero,
+    integrate_carried,
     position_gap_m,
     uses_assumed_zero,
 )
 from .errors import FeatureError
 from .extracts import ensure_extract
 from .imu_reference import carried_poses
+from .initial_velocity import RGBD_IMU_LEGEND, RGBD_METHOD, estimate_rgbd_initial_velocity
 from .loop_vo import (
     REASON_BRIDGE,
     PlotMark,
@@ -610,6 +612,9 @@ class Recording:
     imu_note: str = ""
     position_overlay_available: bool = False
     position_overlay_reason: str = ""
+    initial_velocity_m_s: tuple[float, float, float] | None = None
+    velocity_pair: tuple[int, int] | None = None
+    velocity_dt_s: float | None = None
 
 
 def vo_command(dataset: Path, output: Path) -> str:
@@ -881,9 +886,23 @@ def _write_position_csv(recording: Recording) -> None:
                 "init_timestamp_ns",
                 "coordinate_frame",
                 "position_gap_m",
+                "initial_vx_m_s",
+                "initial_vy_m_s",
+                "initial_vz_m_s",
+                "velocity_source_pair",
+                "velocity_dt_s",
             ]
         )
         writer.writerows(rows)
+
+
+def _velocity_cell(
+    velocity: tuple[float, float, float] | None,
+    axis: int,
+) -> str:
+    if velocity is None:
+        return ""
+    return format_float64(velocity[axis])
 
 
 def _position_csv_row(
@@ -907,6 +926,13 @@ def _position_csv_row(
         "" if recording.init_timestamp_ns is None else recording.init_timestamp_ns,
         "" if recording.coordinate_frame is None else recording.coordinate_frame,
         gap,
+        _velocity_cell(recording.initial_velocity_m_s, 0),
+        _velocity_cell(recording.initial_velocity_m_s, 1),
+        _velocity_cell(recording.initial_velocity_m_s, 2),
+        ""
+        if recording.velocity_pair is None
+        else (f"{recording.velocity_pair[0]}-{recording.velocity_pair[1]}"),
+        "" if recording.velocity_dt_s is None else format_float64(recording.velocity_dt_s),
     ]
 
 
@@ -915,7 +941,7 @@ def write_imu_comparison(
     dataset: Path,
     segments_path: Path,
     *,
-    assume_zero_initial_velocity: bool = False,
+    velocity_mode: str | None = None,
 ) -> Recording:
     """Add the gyro comparison. Draw an IMU position line only when one was estimated."""
     rows = read_segments(segments_path)
@@ -956,6 +982,9 @@ def write_imu_comparison(
     init_timestamp_ns = None
     coordinate_frame = None
     imu_legend = "IMU position estimate"
+    initial_velocity: tuple[float, float, float] | None = None
+    velocity_pair: tuple[int, int] | None = None
+    velocity_dt: float | None = None
     uncovered = [pose.index for pose in poses if pose.timestamp_ns not in rotations]
     if (
         not uncovered
@@ -985,7 +1014,66 @@ def write_imu_comparison(
             )
             initialization = "reviewed_stationary"
             init_frame = policy.stationary_start
-    elif uses_assumed_zero(policy.translation, assume_zero_initial_velocity):
+    elif velocity_mode == "rgbd" and not policy.translation:
+        estimate = estimate_rgbd_initial_velocity(
+            dataset, recording.frames, readings[0], readings[1]
+        )
+        assumed, assumed_text = integrate_carried(
+            recording.frames,
+            readings[0],
+            readings[1],
+            initial_velocity_m_s=estimate.velocity_m_s,
+        )
+        if assumed is None:
+            raise FeatureError(f"{assumed_text} RGB-D initial velocity was not replaced with zero.")
+        if assumed.frame != estimate.source_frame:
+            raise FeatureError(
+                f"The RGB-D velocity was estimated on frames "
+                f"{estimate.source_frame}→{estimate.target_frame}, "
+                f"but integration starts at frame {assumed.frame}. "
+                "RGB-D initial velocity was not replaced with zero."
+            )
+        expressed = _express_recording(poses, assumed.poses)
+        successor = next(
+            frame for frame in recording.frames if frame.index == estimate.target_frame
+        )
+        if expressed is None:
+            raise FeatureError(
+                "The localized frames and the IMU integral do not share two timestamps. "
+                "RGB-D initial velocity was not replaced with zero."
+            )
+        if successor.global_timestamp_ns not in assumed.poses:
+            raise FeatureError(
+                f"Frames {estimate.source_frame}→{estimate.target_frame} are not both "
+                "inside the IMU integral. RGB-D initial velocity was not replaced with zero."
+            )
+        coordinate_frame, comparison_centers, imu_frames, positions = expressed
+        available = True
+        initialization = RGBD_METHOD
+        init_frame = assumed.frame
+        init_timestamp_ns = assumed.timestamp_ns
+        imu_legend = RGBD_IMU_LEGEND
+        initial_velocity = (
+            float(estimate.velocity_m_s[0]),
+            float(estimate.velocity_m_s[1]),
+            float(estimate.velocity_m_s[2]),
+        )
+        velocity_pair = (estimate.source_frame, estimate.target_frame)
+        velocity_dt = estimate.dt_s
+        wanted = [poses[-1].index]
+        for target in recording.spec.targets:
+            if target.frame is not None:
+                wanted.append(target.frame)
+        reason = (
+            assumed_text
+            + " "
+            + estimate.text
+            + " The zero-velocity integral uses this same IMU start, gravity estimate, "
+            "and bias. Positions stay in the first common camera frame. "
+            "The revisit frame is not used to align them."
+            + _gap_sentence(poses, comparison_centers, imu_frames, positions, wanted)
+        )
+    elif uses_assumed_zero(policy.translation, velocity_mode == "zero"):
         assumed, assumed_text = integrate_assumed_zero(
             recording.frames, readings[0], readings[1], enabled=True
         )
@@ -1005,6 +1093,7 @@ def write_imu_comparison(
             init_frame = assumed.frame
             init_timestamp_ns = assumed.timestamp_ns
             imu_legend = ASSUMED_IMU_LEGEND
+            initial_velocity = (0.0, 0.0, 0.0)
             wanted = [poses[-1].index]
             for target in recording.spec.targets:
                 if target.frame is not None:
@@ -1083,7 +1172,7 @@ def write_imu_comparison(
                     gyro_cell,
                 ]
             )
-    if initialization == ASSUMED_METHOD:
+    if initialization in {ASSUMED_METHOD, RGBD_METHOD}:
         note = f"{policy.gyro_reason} {reason}"
     else:
         note = f"{policy.gyro_reason} {policy.translation_reason}"
@@ -1117,6 +1206,9 @@ def write_imu_comparison(
         imu_note=note,
         position_overlay_available=available and positions is not None,
         position_overlay_reason=reason,
+        initial_velocity_m_s=initial_velocity,
+        velocity_pair=velocity_pair,
+        velocity_dt_s=velocity_dt,
     )
 
 
@@ -1278,7 +1370,10 @@ def write_report(
         "- The gyroscope comparison in `orientation.svg` is rotation versus time.",
         "  An IMU position path is drawn in `trajectory_comparison.svg` when a reviewed",
         "  stationary interval supplies the initial velocity, or when this run was started",
-        "  with `--assume-zero-initial-velocity`. Without either,",
+        "  with `--initial-velocity zero` or `--assume-zero-initial-velocity`.",
+        "  `--initial-velocity rgbd` uses one SIFT pose on the first covered frame pair",
+        "  instead, and does not fall back to zero when that pose fails. Without a",
+        "  reviewed rest and without one of these flags,",
         "  `position_overlay_available = false` and the marked plot is RGB-D VO only.",
         "  A position gap is the distance between the two estimates under the stated",
         "  initialization. It is not a ground-truth error.",
@@ -1388,6 +1483,21 @@ def _recording_section(recording: Recording) -> list[str]:
         f"bridge limit exceeded {end.bridge_exceeded} times."
     )
     lines.append(f"- IMU: {recording.imu_note}")
+    if (
+        recording.initialization == RGBD_METHOD
+        and recording.initial_velocity_m_s is not None
+        and recording.velocity_pair is not None
+        and recording.velocity_dt_s is not None
+    ):
+        vector = ", ".join(format_float64(item) for item in recording.initial_velocity_m_s)
+        source, target = recording.velocity_pair
+        lines.append(
+            f"- Initial velocity [{vector}] m/s from frames {source}→{target}, "
+            f"dt={format_float64(recording.velocity_dt_s)} s. "
+            "This is the average velocity of that first interval, used as the velocity "
+            "at its start. The RGB-D path and both IMU initializations stay in the first "
+            "common camera frame. The revisit frame is not used to align them."
+        )
     lines.append(f"- {recording.position_overlay_reason}")
     if recording.position_overlay_available:
         lines.append(
@@ -1520,6 +1630,25 @@ def _vector(value: tuple[float, float, float] | None) -> str:
     return f"({value[0]:+.3f}, {value[1]:+.3f}, {value[2]:+.3f})"
 
 
+def _initial_velocity_mode(args: argparse.Namespace) -> tuple[str | None, str | None]:
+    chosen = args.initial_velocity
+    if args.assume_zero_initial_velocity and chosen == "rgbd":
+        return None, (
+            "--assume-zero-initial-velocity selects zero initial velocity and "
+            "conflicts with --initial-velocity rgbd."
+        )
+    if args.assume_zero_initial_velocity and chosen is None:
+        chosen = "zero"
+    return chosen, None
+
+
+def _velocity_output(explicit: Path | None, mode: str | None, partial: bool) -> Path:
+    if explicit is not None or mode != "rgbd":
+        return assumed_output(DEFAULT_OUT, explicit, partial, mode == "zero")
+    base = DEFAULT_OUT / "rgbd_initial_velocity"
+    return base / "selected" if partial else base
+
+
 def main(argv: list[str] | None = None) -> int:
     from .cli_select import alias_input
 
@@ -1594,12 +1723,27 @@ def main(argv: list[str] | None = None) -> int:
         "--assume-zero-initial-velocity",
         action="store_true",
         help=(
-            "When no reviewed stationary interval exists, set IMU velocity to zero once "
-            "at the first covered RGB frame and draw the position overlay. "
+            "Alias of --initial-velocity zero. When no reviewed stationary interval "
+            "exists, set IMU velocity to zero once at the first covered RGB frame. "
             "Writes under out/feature/loop_drift/assumed_zero_velocity unless --out is set."
         ),
     )
+    parser.add_argument(
+        "--initial-velocity",
+        choices=("zero", "rgbd"),
+        default=None,
+        help=(
+            "zero sets the carried velocity to zero once. rgbd estimates one velocity "
+            "from the SIFT RGB-D pose of the first covered frame pair and does not "
+            "fall back to zero if that pose fails. Omitting both velocity flags keeps "
+            "the reviewed-rest check."
+        ),
+    )
     args = parser.parse_args(arguments)
+    velocity_mode, mode_error = _initial_velocity_mode(args)
+    if mode_error is not None:
+        print(f"error: {mode_error}", file=sys.stderr)
+        return 2
     if args.jobs < 1:
         print("error: --jobs must be >= 1", file=sys.stderr)
         return 1
@@ -1613,7 +1757,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Labels: {args.labels}")
         return 0
     try:
-        run_all = args.all or (args.assume_zero_initial_velocity and not args.bag)
+        run_all = args.all or (velocity_mode is not None and not args.bag)
         chosen = choose_recordings(tuple(spec.recording for spec in catalog), args.bag, run_all)
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1622,15 +1766,19 @@ def main(argv: list[str] | None = None) -> int:
         print(selection_help("python -m features.loop_drift"))
         return 2
     specs = [spec for spec in catalog if spec.recording in chosen]
-    out = assumed_output(
-        DEFAULT_OUT,
+    out = _velocity_output(
         args.out,
+        velocity_mode,
         partial=bool(args.bag) and not args.all,
-        assume=args.assume_zero_initial_velocity,
     )
     selection = f"Labels: {args.labels}. Selected: {', '.join(spec.recording for spec in specs)}."
-    if args.assume_zero_initial_velocity:
+    if velocity_mode == "zero":
         selection += " Initialization: assumed zero initial velocity when no reviewed rest exists."
+    elif velocity_mode == "rgbd":
+        selection += (
+            " Initialization: RGB-D initial velocity from the first covered frame pair "
+            "when no reviewed rest exists. A failed pose is reported and is not replaced by zero."
+        )
     print(selection)
     try:
         labels = {
@@ -1672,7 +1820,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 datasets[spec.recording],
                 args.segments,
-                assume_zero_initial_velocity=args.assume_zero_initial_velocity,
+                velocity_mode=velocity_mode,
             )
             for spec in specs
         ]

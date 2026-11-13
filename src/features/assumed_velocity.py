@@ -9,6 +9,7 @@ first common camera frame; the integral is not restarted.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +40,7 @@ class ZeroVelocityInit:
     accel_samples: int
     specific_force_m_s2: np.ndarray
     poses: dict[int, ImuPose]
+    initial_velocity_m_s: np.ndarray
     text: str
 
 
@@ -57,6 +59,15 @@ def assumed_output(default: Path, explicit: Path | None, partial: bool, assume: 
     return base
 
 
+def earliest_covered_frame(
+    frames: Sequence[Frame],
+    gyro: Sequence[ImuReading],
+    accel: Sequence[ImuReading],
+) -> Frame | None:
+    """First RGB frame whose timestamp lies inside both IMU streams."""
+    return _earliest_covered_frame(frames, gyro, accel)
+
+
 def integrate_assumed_zero(
     frames: Sequence[Frame],
     gyro: Sequence[ImuReading],
@@ -67,6 +78,36 @@ def integrate_assumed_zero(
     """Integrate from one zero-velocity RGB frame, or refuse when the flag is off."""
     if not enabled:
         return None, "Assumed zero initial velocity was not requested."
+    return _integrate_carried(frames, gyro, accel, None)
+
+
+def integrate_carried(
+    frames: Sequence[Frame],
+    gyro: Sequence[ImuReading],
+    accel: Sequence[ImuReading],
+    *,
+    initial_velocity_m_s: np.ndarray,
+) -> tuple[ZeroVelocityInit | None, str]:
+    """Same coverage, gravity, and bias as the zero-velocity path, with one velocity.
+
+    The vector is in the IMU frame at the first covered RGB timestamp. It is set
+    once. Later velocity is whatever the integral produces.
+    """
+    try:
+        velocity = np.asarray(initial_velocity_m_s, dtype=np.float64).reshape(3)
+    except ValueError:
+        return None, "Initial velocity must be three finite numbers in m/s."
+    if not all(math.isfinite(float(item)) for item in velocity):
+        return None, "Initial velocity must be three finite numbers in m/s."
+    return _integrate_carried(frames, gyro, accel, velocity)
+
+
+def _integrate_carried(
+    frames: Sequence[Frame],
+    gyro: Sequence[ImuReading],
+    accel: Sequence[ImuReading],
+    initial_velocity_m_s: np.ndarray | None,
+) -> tuple[ZeroVelocityInit | None, str]:
     init = _earliest_covered_frame(frames, gyro, accel)
     if init is None:
         return None, (
@@ -89,10 +130,20 @@ def integrate_assumed_zero(
         )
     bias = ImuBias(np.zeros(3, dtype=np.float64), force, 0, sample_count)
     try:
-        poses = integrate_from_rest(gyro, accel, stamps, bias)
+        poses = integrate_from_rest(gyro, accel, stamps, bias, initial_velocity_m_s)
     except ValueError as exc:
-        return None, f"Assumed IMU integration failed: {exc}"
-    text = _init_text(init, sample_count, gravity_end, force)
+        label = (
+            "Assumed IMU integration failed"
+            if initial_velocity_m_s is None
+            else ("IMU integration failed")
+        )
+        return None, f"{label}: {exc}"
+    if initial_velocity_m_s is None:
+        stored = np.zeros(3, dtype=np.float64)
+        text = _init_text(init, sample_count, gravity_end, force)
+    else:
+        stored = np.asarray(initial_velocity_m_s, dtype=np.float64).reshape(3)
+        text = _carried_text(init, sample_count, gravity_end, force, stored)
     return (
         ZeroVelocityInit(
             init.index,
@@ -102,6 +153,7 @@ def integrate_assumed_zero(
             sample_count,
             force,
             poses,
+            stored,
             text,
         ),
         text,
@@ -204,6 +256,37 @@ def _heuristic_gravity(
         return None
     stacked = np.array([row["linear_acceleration"] for row in chosen], dtype=np.float64)
     return np.asarray(stacked.mean(axis=0), dtype=np.float64), len(chosen), end_ns
+
+
+def _carried_text(
+    frame: Frame,
+    samples: int,
+    gravity_end_ns: int,
+    force: np.ndarray,
+    velocity: np.ndarray,
+) -> str:
+    force_text = ", ".join(format_float64(float(item)) for item in force)
+    velocity_text = ", ".join(format_float64(float(item)) for item in velocity)
+    return (
+        "position_overlay_available = true. "
+        f"Initialization: initial velocity at frame {frame.index}, "
+        f"timestamp {frame.global_timestamp_ns}. "
+        f"The velocity vector in the initialization IMU frame is [{velocity_text}] m/s. "
+        "It is the average velocity of the first inter-frame interval, used as the "
+        "velocity at the start of that interval. This approximates the starting velocity. "
+        "The vector is set once and then integrated continuously. It is not reset at a "
+        "clip start or a wind boundary. "
+        "Gyro bias is [0, 0, 0] rad/s because no reviewed stationary interval supplied one. "
+        f"Initial specific force is the mean of {samples} accelerometer samples from "
+        f"{frame.global_timestamp_ns} to {gravity_end_ns} "
+        f"({GRAVITY_WINDOW_S:g} s after initialization): [{force_text}] m/s^2. "
+        "The camera is not known to be still in that window, so this gravity estimate "
+        "is a heuristic. Camera–IMU rotation uses imu.calibration.COLOR_TO_IMU. "
+        "The plotted IMU and RGB-D positions share the first common camera frame. "
+        "No rotation, translation, or scale is fit between them. "
+        "The position gap is the distance between those two estimates under these "
+        "assumptions. It is not a ground-truth error."
+    )
 
 
 def _init_text(frame: Frame, samples: int, gravity_end_ns: int, force: np.ndarray) -> str:

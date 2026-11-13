@@ -216,7 +216,19 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         "grassvio-plot-trajectory",
         "Redraw a loop or wind trajectory from its saved tables.",
-        (("--input", "A trajectory directory."), ("--out", "Output directory.")),
+        (
+            ("--input", "A trajectory directory."),
+            ("--out", "Output directory."),
+            ("--labels", "revisits.csv for a loop, or segments.csv for wind."),
+            (
+                "--loop-overview",
+                "Write trajectory_overview.png from a saved loop result.",
+            ),
+            (
+                "--compare-with",
+                "Second loop result. With --loop-overview, overlay both IMU initializations.",
+            ),
+        ),
     ),
     Command(
         "grassvio-plot-reliability",

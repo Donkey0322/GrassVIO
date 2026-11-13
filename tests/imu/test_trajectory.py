@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from imu.calibration import motion_imu_to_color
+from imu.calibration import motion_color_to_imu, motion_imu_to_color
 from imu.trajectory import (
     ImuBias,
     center_displacement_m,
@@ -129,6 +129,38 @@ class ImuTrajectoryTest(unittest.TestCase):
         start, end = 1_000_000_000, 1_033_000_000
         poses = integrate_from_rest(samples, samples, [start, end], bias)
         self.assertLess(center_displacement_m(poses[start], poses[end]), 1e-6)
+
+    def test_initial_velocity_is_set_once_and_then_carried(self) -> None:
+        rest = (0.0, 0.0, 9.81)
+        samples = [
+            reading(index / 100, (0.0, 0.0, 0.0), (1.0, 0.0, 9.81)) for index in range(0, 201)
+        ]
+        bias = ImuBias(np.zeros(3), np.array(rest), 2, 2)
+        stamps = [0, 1_000_000_000, 1_033_000_000]
+        moving = integrate_from_rest(
+            samples,
+            samples,
+            stamps,
+            bias,
+            initial_velocity_m_s=np.array([0.2, 0.0, 0.0]),
+        )
+        # Constant 1 m/s^2 and 0.2 m/s: the second step uses about 1.2 m/s,
+        # which a reset back to 0.2 m/s would miss.
+        second = center_displacement_m(moving[1_000_000_000], moving[1_033_000_000])
+        self.assertAlmostEqual(second, 1.2 * 0.033 + 0.5 * 0.033**2, delta=0.002)
+        self.assertGreater(second, 0.03)
+
+    def test_color_rotation_about_the_imu_is_not_imu_translation(self) -> None:
+        rotation = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+        camera_rotation, camera_translation = motion_imu_to_color(rotation, np.zeros(3))
+        self.assertGreater(float(np.linalg.norm(camera_translation)), 1e-4)
+        recovered_rotation, recovered_translation = motion_color_to_imu(
+            camera_rotation, camera_translation
+        )
+        np.testing.assert_allclose(recovered_rotation, rotation, atol=1e-8)
+        np.testing.assert_allclose(recovered_translation, np.zeros(3), atol=1e-8)
+        center = -recovered_rotation.T @ recovered_translation
+        np.testing.assert_allclose(center, np.zeros(3), atol=1e-8)
 
     def test_missing_sensor_coverage_is_rejected(self) -> None:
         row = reading(1.0, (0.0, 0.0, 0.0), (0.0, 0.0, 9.81))

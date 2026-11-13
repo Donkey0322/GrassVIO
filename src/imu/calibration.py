@@ -49,3 +49,22 @@ def motion_imu_to_color(
     r_cam = rotation @ r10 @ rotation.T
     t_cam = rotation @ t10 + (np.eye(3) - r_cam) @ translation
     return r_cam, t_cam
+
+
+def motion_color_to_imu(
+    r_ba: np.ndarray,
+    t_ba: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Express a color-camera motion in the IMU frame.
+
+    Given ``P_b = R_ba @ P_a + t_ba`` in the color frame, return ``(R_imu, t_imu)``
+    with the same convention in the IMU frame. The camera–IMU lever arm is
+    removed, so that offset is not treated as IMU translation when the camera rotates.
+    """
+    rotation = COLOR_TO_IMU[:3, :3]
+    translation = COLOR_TO_IMU[:3, 3]
+    r_ba = np.asarray(r_ba, dtype=float)
+    t_ba = np.asarray(t_ba, dtype=float).reshape(3)
+    r_imu = rotation @ r_ba @ rotation.T
+    t_imu = rotation @ t_ba + (np.eye(3) - r_imu) @ translation
+    return r_imu, t_imu

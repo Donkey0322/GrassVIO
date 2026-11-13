@@ -13,6 +13,7 @@ from features.assumed_velocity import (
     assumed_output,
     carried_pose,
     integrate_assumed_zero,
+    integrate_carried,
     uses_assumed_zero,
 )
 from features.loop_drift import (
@@ -71,6 +72,21 @@ class AssumedVelocityTests(unittest.TestCase):
         self.assertEqual(ready.timestamp_ns, 0)
         self.assertIn("heuristic", text)
         self.assertIn("not a ground-truth error", text)
+        same, _same_text = integrate_carried(frames, gyro, accel, initial_velocity_m_s=np.zeros(3))
+        moved, moved_text = integrate_carried(
+            frames, gyro, accel, initial_velocity_m_s=np.array([0.2, 0.0, 0.0])
+        )
+        assert same is not None and moved is not None
+        self.assertEqual(same.frame, ready.frame)
+        self.assertEqual(same.timestamp_ns, ready.timestamp_ns)
+        np.testing.assert_allclose(same.specific_force_m_s2, ready.specific_force_m_s2)
+        for stamp, pose in ready.poses.items():
+            np.testing.assert_allclose(same.poses[stamp].translation, pose.translation, atol=1e-9)
+        self.assertIn("average velocity", moved_text)
+        self.assertIn("approximates the starting velocity", moved_text)
+        later = max(ready.poses)
+        gap = abs(float(moved.poses[later].translation[0] - ready.poses[later].translation[0]))
+        self.assertGreater(gap, 0.05)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             poses = (
