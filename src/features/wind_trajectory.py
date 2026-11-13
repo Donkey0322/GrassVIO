@@ -1617,7 +1617,8 @@ def _assumed_csv_row(
     ]
 
 
-CHAIN_SCHEMA = 2
+# 3: per-pair Basic scoring uses R10 as the transpose of body-to-start.
+CHAIN_SCHEMA = 3
 
 
 def _write_settings(destination: Path, take: TakeSpec, seed: int, policy: ReferencePolicy) -> None:
@@ -2023,7 +2024,7 @@ def _take_lines(take: TakeSpec, path: Path, *, assumed: bool = False) -> list[st
     lines = [
         f"### {take.recording} frames {take.start_frame}-{take.end_frame}",
         "",
-        f"Directory: `{relative if assumed else 'out/feature/wind_trajectory/' + relative}`.",
+        f"Directory: `{relative}`.",
         (
             f"Gyroscope reference: {first['gyro_reference']}. "
             f"Translation reference: {first['translation_reference']}. "

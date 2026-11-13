@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+import cv2
 import numpy as np
 
 from imu.basic import Basic
@@ -65,8 +66,56 @@ class BasicTest(unittest.TestCase):
             accel.append(_reading(stamp, (0.0, 0.0, 0.0), tuple(force)))
             gyro.append(_reading(stamp, tuple(omega), (0.0, 0.0, 0.0)))
         result = Basic().estimate(gyro, accel, self.t0, self.t0 + 1_000_000_000)
-        np.testing.assert_allclose(result["r10"], self._rodrigues(omega), atol=1e-6)
-        np.testing.assert_allclose(result["t10"], [0.0, 0.0, 0.0], atol=1e-6)
+        # Integrated gyro maps body to start. The pose export is the transpose.
+        self._assert_pose(result, -omega, np.zeros(3))
+
+    def test_signed_rotation_perpendicular_to_gravity(self) -> None:
+        """A rotation about x must keep its sign. The old export fails this test."""
+        omega = np.array([0.4, 0.0, 0.0])
+        accel = self._gravity_window()
+        gyro: list[ImuReading] = []
+        for index in range(self.rate_hz + 1):
+            stamp = self.t0 + index * self.dt_ns
+            elapsed = (stamp - self.t0) / 1e9
+            rotation = self._rodrigues(omega * elapsed)
+            force = -rotation.T @ self.gravity
+            accel.append(_reading(stamp, (0.0, 0.0, 0.0), tuple(float(v) for v in force)))
+            gyro.append(_reading(stamp, tuple(float(v) for v in omega), (0.0, 0.0, 0.0)))
+        result = Basic().estimate(gyro, accel, self.t0, self.t0 + 1_000_000_000)
+        self._assert_pose(result, -omega, np.zeros(3))
+
+    def test_combined_rotation_and_known_camera_center(self) -> None:
+        omega = np.array([0.3, 0.0, 0.0])
+        acceleration = np.array([0.0, 0.2, 0.0])
+        duration = 1.0
+        accel = self._gravity_window()
+        gyro: list[ImuReading] = []
+        for index in range(self.rate_hz + 1):
+            stamp = self.t0 + index * self.dt_ns
+            elapsed = (stamp - self.t0) / 1e9
+            rotation = self._rodrigues(omega * elapsed)
+            force = rotation.T @ (acceleration - self.gravity)
+            accel.append(_reading(stamp, (0.0, 0.0, 0.0), tuple(float(v) for v in force)))
+            gyro.append(_reading(stamp, tuple(float(v) for v in omega), (0.0, 0.0, 0.0)))
+        result = Basic().estimate(gyro, accel, self.t0, self.t0 + int(duration * 1e9))
+        position = 0.5 * acceleration * duration**2
+        self._assert_pose(result, -omega * duration, -self._rodrigues(-omega * duration) @ position)
+        rotation = np.asarray(result["r10"], dtype=float)
+        translation = np.asarray(result["t10"], dtype=float)
+        center = -rotation.T @ translation
+        np.testing.assert_allclose(center, position, atol=1e-4)
+
+    def _assert_pose(
+        self,
+        result: dict[str, object],
+        rotation_vector: np.ndarray,
+        translation: np.ndarray,
+    ) -> None:
+        rotation = np.asarray(result["r10"], dtype=float)
+        found, _ = cv2.Rodrigues(rotation)
+        np.testing.assert_allclose(rotation, self._rodrigues(rotation_vector), atol=1e-5)
+        np.testing.assert_allclose(found.ravel(), rotation_vector, atol=1e-5)
+        np.testing.assert_allclose(np.asarray(result["t10"], dtype=float), translation, atol=1e-4)
 
     def test_accel_bias_is_compensated(self) -> None:
         bias = np.array([0.05, -0.02, 0.01])
@@ -108,4 +157,3 @@ class BasicTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

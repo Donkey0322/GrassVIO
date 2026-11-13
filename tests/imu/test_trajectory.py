@@ -8,6 +8,8 @@ import numpy as np
 
 from imu.calibration import motion_imu_to_color
 from imu.trajectory import (
+    ImuBias,
+    center_displacement_m,
     estimate_bias,
     integrate_from_rest,
     integrate_orientation,
@@ -101,6 +103,32 @@ class ImuTrajectoryTest(unittest.TestCase):
         # an integration that begins on the step, by a few millimeters here.
         np.testing.assert_allclose(relative.translation, direct.translation, atol=1e-2)
         self.assertGreater(abs(float(relative.translation[0])), 0.4)
+
+    def test_carried_speed_moves_6_6_mm_in_33_ms(self) -> None:
+        """0.2 m/s with no linear acceleration displaces the camera 6.6 mm in 33 ms."""
+        rest = (0.0, 0.0, 9.81)
+        drive = (0.2, 0.0, 9.81)
+        samples = [reading(index / 100, (0.0, 0.0, 0.0), drive) for index in range(0, 101)]
+        samples.append(reading(1.0 + 1e-6, (0.0, 0.0, 0.0), rest))
+        samples.append(reading(1.033, (0.0, 0.0, 0.0), rest))
+        bias = ImuBias(np.zeros(3), np.array(rest), 2, 2)
+        poses = integrate_from_rest(
+            samples,
+            samples,
+            [0, 1_000_000_000, 1_033_000_000],
+            bias,
+        )
+        moved = center_displacement_m(poses[1_000_000_000], poses[1_033_000_000])
+        self.assertAlmostEqual(moved * 1000.0, 6.6, delta=0.01)
+
+    def test_stationary_interval_does_not_move_the_camera(self) -> None:
+        samples = [
+            reading(index / 200, (0.0, 0.0, 0.0), (0.0, 0.0, 9.81)) for index in range(0, 401)
+        ]
+        bias = estimate_bias(samples, samples, 0, 1_000_000_000)
+        start, end = 1_000_000_000, 1_033_000_000
+        poses = integrate_from_rest(samples, samples, [start, end], bias)
+        self.assertLess(center_displacement_m(poses[start], poses[end]), 1e-6)
 
     def test_missing_sensor_coverage_is_rejected(self) -> None:
         row = reading(1.0, (0.0, 0.0, 0.0), (0.0, 0.0, 9.81))

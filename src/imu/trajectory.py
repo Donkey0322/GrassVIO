@@ -139,6 +139,18 @@ def pose_in_frame(origin: ImuPose, pose: ImuPose) -> ImuPose:
     )
 
 
+def camera_center_m(pose: ImuPose) -> np.ndarray:
+    """Camera origin, in meters, in the frame of ``pose``."""
+    rotation = np.asarray(pose.rotation, dtype=np.float64)
+    translation = np.asarray(pose.translation, dtype=np.float64).reshape(3)
+    return -rotation.T @ translation
+
+
+def center_displacement_m(previous: ImuPose, current: ImuPose) -> float:
+    """Distance the camera center moved between two poses in one common frame."""
+    return float(np.linalg.norm(camera_center_m(current) - camera_center_m(previous)))
+
+
 def integrate_interval(
     gyro: Sequence[ImuReading],
     accel: Sequence[ImuReading],

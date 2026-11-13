@@ -19,8 +19,10 @@ Run with the project virtualenv::
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -37,8 +39,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from make_report_figs import (  # noqa: E402
     COLOR_K,
-    _frame_rows,
-    _imu_rows,
     _load_matrix,
     _load_vec,
     align_depth_to_color,
@@ -47,7 +47,15 @@ from make_report_figs import (  # noqa: E402
 from features.match import read_gray  # noqa: E402
 from features.registry import METHOD_COLORS, METHOD_NAMES, match_method  # noqa: E402
 from features.selection import select_matches  # noqa: E402
-from features.vo import estimate_pose  # noqa: E402
+from features.time_pair import (  # noqa: E402
+    depth_row_for_rgb,
+    imu_rows_by_interval,
+    load_stamp_table,
+)
+from features.types import MatchPair  # noqa: E402
+from features.vo import estimate_pose, rotation_angle_deg  # noqa: E402
+from imu.calibration import motion_imu_to_color  # noqa: E402
+from imu.main import estimate_pairs, write_csv  # noqa: E402
 from simulate.camera import COLOR  # noqa: E402
 
 RANSAC_THRESHOLDS_PX = (1.0, 2.0, 4.0, 8.0)
@@ -167,54 +175,264 @@ def simulated_figure(
         )
 
 
+@dataclass(frozen=True)
+class PreparedPair:
+    """One RGB pair after timestamp pairing. ``skip`` is empty when it can be posed."""
+
+    index: int
+    source_name: str
+    target_name: str
+    t0_ns: int
+    t1_ns: int
+    depth: np.ndarray | None
+    skip: str
+    imu_rotation: np.ndarray | None
+    imu_translation: np.ndarray | None
+
+
+@dataclass(frozen=True)
+class VisualPose:
+    status: str
+    ratio_matches: int
+    with_depth: int
+    inliers: int
+    rotation: np.ndarray | None
+    translation: np.ndarray | None
+
+    @property
+    def inlier_rate(self) -> float | None:
+        if self.status != "success" or self.with_depth == 0:
+            return None
+        return self.inliers / self.with_depth
+
+
+def write_fresh_imu(dataset: Path, path: Path) -> list[dict[str, str]]:
+    """Integrate the current Basic method from gyro and accel.
+
+    This does not read ``imu_motion.csv``. A file already at ``path`` is replaced.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_csv(path, estimate_pairs(dataset, "basic"))
+    path.with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "generator": "imu.basic.Basic",
+                "inputs": ["gyro.csv", "accel.csv", "rgb_timestamps.csv"],
+                "ignored": "imu_motion.csv",
+                "convention": "P1 = R10 @ P0 + t10",
+                "r10": "transpose of the body-to-start gyro rotation",
+                "t10": "-R10 @ position, position in the start frame",
+                "initial_velocity_m_s": [0.0, 0.0, 0.0],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(f"wrote {path}")
+    return load_stamp_table(path)
+
+
+def legacy_imu_rows(dataset: Path) -> list[dict[str, str]]:
+    """Read a stored ``imu_motion.csv``. Callers must label it as the old convention."""
+    path = dataset / "imu_motion.csv"
+    if not path.is_file():
+        raise FileNotFoundError(f"legacy IMU file not found: {path}")
+    return load_stamp_table(path)
+
+
+def _aligned_depth(cache: dict[str, np.ndarray | None], path: Path) -> np.ndarray | None:
+    key = str(path)
+    if key not in cache:
+        raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        cache[key] = None if raw is None else align_depth_to_color(raw)
+    return cache[key]
+
+
+def _depth_for_source(
+    dataset: Path,
+    source: dict[str, str],
+    depth_rows: list[dict[str, str]],
+    depth_mode: str,
+    cache: dict[str, np.ndarray | None],
+) -> tuple[np.ndarray | None, str]:
+    if depth_mode == "filename":
+        image = _aligned_depth(cache, dataset / "depth" / source["filename"])
+        return (image, "") if image is not None else (None, "missing_depth")
+    if depth_mode != "nearest":
+        raise ValueError(f"unknown depth pairing {depth_mode!r}")
+    partner = depth_row_for_rgb(depth_rows, int(source["global_timestamp_ns"]))
+    if partner is None:
+        return None, "depth_gap"
+    image = _aligned_depth(cache, dataset / "depth" / partner[0]["filename"])
+    return (image, "") if image is not None else (None, "missing_depth")
+
+
+def prepare_pairs(
+    dataset: Path,
+    imu_rows: list[dict[str, str]],
+    depth_mode: str = "nearest",
+) -> list[PreparedPair]:
+    """Pair each RGB step with depth and with the IMU row for both endpoints."""
+    frames = load_stamp_table(dataset / "rgb_timestamps.csv")
+    depth_rows = load_stamp_table(dataset / "depth_timestamps.csv")
+    imu_by_time = imu_rows_by_interval(imu_rows)
+    cache: dict[str, np.ndarray | None] = {}
+    prepared: list[PreparedPair] = []
+    for index in range(len(frames) - 1):
+        source = frames[index]
+        target = frames[index + 1]
+        t0_ns = int(source["global_timestamp_ns"])
+        t1_ns = int(target["global_timestamp_ns"])
+        row = imu_by_time.get((t0_ns, t1_ns))
+        skip = ""
+        rotation: np.ndarray | None = None
+        translation: np.ndarray | None = None
+        if row is None:
+            skip = "no_imu_interval"
+        elif int(row["gyro_samples"]) == 0 or int(row["accel_samples"]) == 0:
+            skip = "no_imu_coverage"
+        else:
+            rotation_imu, translation_imu = motion_imu_to_color(
+                _load_matrix(row, "r10_"), _load_vec(row, "t10_")
+            )
+            rotation = np.asarray(rotation_imu, dtype=np.float64)
+            translation = np.asarray(translation_imu, dtype=np.float64).ravel()
+        depth: np.ndarray | None = None
+        if not skip:
+            depth, skip = _depth_for_source(dataset, source, depth_rows, depth_mode, cache)
+        prepared.append(
+            PreparedPair(
+                index,
+                source["filename"],
+                target["filename"],
+                t0_ns,
+                t1_ns,
+                depth,
+                skip,
+                rotation,
+                translation,
+            )
+        )
+    return prepared
+
+
+def skip_counts(pairs: list[PreparedPair]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for pair in pairs:
+        if pair.skip:
+            counts[pair.skip] = counts.get(pair.skip, 0) + 1
+    return counts
+
+
+def write_skips(path: Path, pairs: list[PreparedPair]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle, fieldnames=("pair_index", "t0_ns", "t1_ns", "source", "target", "reason")
+        )
+        writer.writeheader()
+        for pair in pairs:
+            if not pair.skip:
+                continue
+            writer.writerow(
+                {
+                    "pair_index": pair.index,
+                    "t0_ns": pair.t0_ns,
+                    "t1_ns": pair.t1_ns,
+                    "source": pair.source_name,
+                    "target": pair.target_name,
+                    "reason": pair.skip,
+                }
+            )
+    print(f"wrote {path}")
+
+
+def pose_matches(
+    matches: tuple[MatchPair, ...],
+    depth: np.ndarray,
+    ransac_px: float,
+) -> VisualPose:
+    """Pose one match list. Depth is already aligned onto the color image."""
+    estimate = estimate_pose(matches, depth, COLOR_K, ransac_px=ransac_px)
+    status = "success" if estimate.rotation is not None else "pose_failed"
+    return VisualPose(
+        status,
+        estimate.matches,
+        estimate.with_depth,
+        estimate.inliers,
+        None if estimate.rotation is None else np.asarray(estimate.rotation, dtype=np.float64),
+        None
+        if estimate.translation is None
+        else np.asarray(estimate.translation, dtype=np.float64).ravel(),
+    )
+
+
+def match_pair(dataset: Path, pair: PreparedPair, method: str) -> tuple[MatchPair, ...]:
+    image_a = read_gray(dataset / "rgb" / pair.source_name)
+    image_b = read_gray(dataset / "rgb" / pair.target_name)
+    return select_matches(match_method(method, image_a, image_b)["matches"]).ratio_kept
+
+
 def _physical_series(
-    dataset: Path, method: str, ransac_px: float
+    dataset: Path,
+    method: str,
+    ransac_px: float,
+    imu_rows: list[dict[str, str]],
+    depth_mode: str = "nearest",
 ) -> tuple[list[int], list[np.ndarray], list[np.ndarray]]:
-    frames = _frame_rows(dataset)
-    rows = _imu_rows(dataset)
     indices: list[int] = []
     rvecs: list[np.ndarray] = []
-    ts: list[np.ndarray] = []
-    for pair_index, row in enumerate(rows):
-        if int(row["gyro_samples"]) == 0 or int(row["accel_samples"]) == 0:
+    translations: list[np.ndarray] = []
+    for pair in prepare_pairs(dataset, imu_rows, depth_mode):
+        if pair.skip or pair.depth is None:
             continue
-        image_a = read_gray(dataset / "rgb" / frames[pair_index]["filename"])
-        image_b = read_gray(dataset / "rgb" / frames[pair_index + 1]["filename"])
-        depth_a = cv2.imread(
-            str(dataset / "depth" / frames[pair_index]["filename"]), cv2.IMREAD_UNCHANGED
-        )
-        if depth_a is None:
+        pose = pose_matches(match_pair(dataset, pair, method), pair.depth, ransac_px)
+        if pose.rotation is None or pose.translation is None:
             continue
-        matched = match_method(method, image_a, image_b)
-        kept = select_matches(matched["matches"]).ratio_kept
-        estimate = estimate_pose(kept, align_depth_to_color(depth_a), COLOR_K, ransac_px=ransac_px)
-        if estimate.rotation is None or estimate.translation is None:
-            continue
-        indices.append(pair_index)
-        rvecs.append(_rotation_vector_deg(estimate.rotation))
-        ts.append(np.asarray(estimate.translation).ravel())
-    return indices, rvecs, ts
+        indices.append(pair.index)
+        rvecs.append(_rotation_vector_deg(pose.rotation))
+        translations.append(pose.translation)
+    return indices, rvecs, translations
 
 
-def _imu_reference(dataset: Path) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    from imu.calibration import motion_imu_to_color
-
+def _imu_reference(
+    imu_rows: list[dict[str, str]],
+    frames: list[dict[str, str]],
+) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """Color-frame IMU motion keyed by RGB pair index, matched on both timestamps."""
+    by_time = imu_rows_by_interval(imu_rows)
     reference: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-    for pair_index, row in enumerate(_imu_rows(dataset)):
-        if int(row["gyro_samples"]) == 0 or int(row["accel_samples"]) == 0:
+    for index in range(len(frames) - 1):
+        key = (
+            int(frames[index]["global_timestamp_ns"]),
+            int(frames[index + 1]["global_timestamp_ns"]),
+        )
+        row = by_time.get(key)
+        if row is None or int(row["gyro_samples"]) == 0 or int(row["accel_samples"]) == 0:
             continue
-        r_imu, t_imu = motion_imu_to_color(_load_matrix(row, "r10_"), _load_vec(row, "t10_"))
-        reference[pair_index] = (_rotation_vector_deg(r_imu), np.asarray(t_imu).ravel())
+        rotation, translation = motion_imu_to_color(
+            _load_matrix(row, "r10_"), _load_vec(row, "t10_")
+        )
+        reference[index] = (
+            _rotation_vector_deg(rotation),
+            np.asarray(translation, dtype=np.float64).ravel(),
+        )
     return reference
 
 
-def sensitivity_figure(dataset: Path, output: Path) -> None:
+def sensitivity_figure(
+    dataset: Path,
+    output: Path,
+    imu_rows: list[dict[str, str]],
+) -> None:
     """Jitter and IMU agreement for each descriptor and RANSAC threshold.
 
     Jitter is the median absolute change between consecutive pairs. On a clip
     with smooth camera motion a stable estimator keeps it small.
     """
-    reference = _imu_reference(dataset)
+    frames = load_stamp_table(dataset / "rgb_timestamps.csv")
+    reference = _imu_reference(imu_rows, frames)
     posed: dict[str, list[int]] = {method: [] for method in METHOD_NAMES}
     jitter_t: dict[str, list[float]] = {method: [] for method in METHOD_NAMES}
     jitter_r: dict[str, list[float]] = {method: [] for method in METHOD_NAMES}
@@ -223,7 +441,7 @@ def sensitivity_figure(dataset: Path, output: Path) -> None:
 
     for method in METHOD_NAMES:
         for ransac_px in RANSAC_THRESHOLDS_PX:
-            indices, rvecs, ts = _physical_series(dataset, method, ransac_px)
+            indices, rvecs, ts = _physical_series(dataset, method, ransac_px, imu_rows, "nearest")
             posed[method].append(len(indices))
             if len(indices) < 3:
                 jitter_t[method].append(np.nan)
@@ -248,7 +466,7 @@ def sensitivity_figure(dataset: Path, output: Path) -> None:
         ("Gap to IMU, rotation", gap_r, "deg"),
     )
     fig, axes = plt.subplots(2, 2, figsize=(10, 6.4), sharex=True)
-    for axis, (title, values, unit) in zip(axes.ravel(), panels):
+    for axis, (title, values, unit) in zip(axes.ravel(), panels, strict=True):
         for method in METHOD_NAMES:
             axis.plot(x, values[method], "o-", ms=4, color=METHOD_COLORS[method], label=method)
         axis.set_title(title)
@@ -277,41 +495,71 @@ def overlap_figure(
     output: Path,
     ransac_px: float = 2.0,
     methods: tuple[str, ...] = METHOD_NAMES,
+    imu_rows: list[dict[str, str]] | None = None,
 ) -> None:
-    """One row per descriptor: IMU and that descriptor on the same axes.
+    """One row per descriptor: magnitudes plus a direction-sensitive rotation panel.
 
-    Rotation is the angle of the rotation vector. Translation is its length.
-    The RANSAC threshold is the study default, 2 px. Columns share a y-axis
-    so the rows can be compared.
+    Depth is the frame nearest in ``global_timestamp_ns``, aligned onto RGB once.
+    IMU rows are the current Basic integration unless ``imu_rows`` is passed.
+    The third column is the angle of ``R_visual @ R_imu.T``. It stays large when
+    the two rotations are transposes of each other, even if their angles match.
     """
-    reference = _imu_reference(dataset)
+    if imu_rows is None:
+        imu_rows = write_fresh_imu(dataset, output.with_name("imu_motion_basic.csv"))
+    prepared = prepare_pairs(dataset, imu_rows, "nearest")
+    write_skips(output.with_name("skipped_pairs.csv"), prepared)
+    counts = skip_counts(prepared)
+    if counts:
+        summary = ", ".join(f"{name} {count}" for name, count in sorted(counts.items()))
+        print(f"skipped pairs: {summary}")
+    else:
+        print("skipped pairs: 0")
     fig, axes = plt.subplots(
-        len(methods), 2, figsize=(11, 2.4 * len(methods)), sharex=True, sharey="col"
+        len(methods), 3, figsize=(14, 2.4 * len(methods)), sharex=True, sharey="col"
     )
     if len(methods) == 1:
         axes = np.asarray([axes])
     for row, method in enumerate(methods):
-        indices, rvecs, ts = _physical_series(dataset, method, ransac_px)
+        indices: list[int] = []
+        visual_angle: list[float] = []
+        visual_trans: list[float] = []
+        imu_angle: list[float] = []
+        imu_trans: list[float] = []
+        discrepancy: list[float] = []
+        for pair in prepared:
+            if pair.skip or pair.depth is None:
+                continue
+            if pair.imu_rotation is None or pair.imu_translation is None:
+                continue
+            pose = pose_matches(match_pair(dataset, pair, method), pair.depth, ransac_px)
+            if pose.rotation is None or pose.translation is None:
+                continue
+            indices.append(pair.index)
+            visual_angle.append(float(np.linalg.norm(_rotation_vector_deg(pose.rotation))))
+            visual_trans.append(float(np.linalg.norm(pose.translation)))
+            imu_angle.append(float(np.linalg.norm(_rotation_vector_deg(pair.imu_rotation))))
+            imu_trans.append(float(np.linalg.norm(pair.imu_translation)))
+            discrepancy.append(rotation_angle_deg(pose.rotation @ pair.imu_rotation.T))
         index = np.asarray(indices)
-        visual_angle = np.linalg.norm(np.asarray(rvecs), axis=1)
-        visual_trans = np.linalg.norm(np.asarray(ts), axis=1)
-        imu_angle = np.asarray([float(np.linalg.norm(reference[i][0])) for i in indices])
-        imu_trans = np.asarray([float(np.linalg.norm(reference[i][1])) for i in indices])
         color = METHOD_COLORS[method]
         axes[row, 0].plot(index, imu_angle, "o-", ms=3, color="#2563eb", label="IMU")
         axes[row, 0].plot(index, visual_angle, "s-", ms=3, color=color, label=method)
         axes[row, 0].set_ylabel("deg")
-        axes[row, 0].set_title(f"{method} rotation")
-        axes[row, 1].plot(index, imu_trans, "o-", ms=3, color="#2563eb", label="IMU")
-        axes[row, 1].plot(index, visual_trans, "s-", ms=3, color=color, label=method)
-        axes[row, 1].set_ylabel("m")
-        axes[row, 1].set_title(f"{method} translation")
+        axes[row, 0].set_title(f"{method} rotation magnitude")
+        axes[row, 1].plot(index, discrepancy, "s-", ms=3, color=color, label=method)
+        axes[row, 1].set_ylabel("deg")
+        axes[row, 1].set_title(f"{method} rotation discrepancy")
+        axes[row, 2].plot(index, imu_trans, "o-", ms=3, color="#2563eb", label="IMU")
+        axes[row, 2].plot(index, visual_trans, "s-", ms=3, color=color, label=method)
+        axes[row, 2].set_ylabel("m")
+        axes[row, 2].set_title(f"{method} translation")
         axes[row, 0].legend(fontsize=8)
         print(f"{method}: posed {len(indices)}")
-    axes[-1, 0].set_xlabel("frame pair index")
-    axes[-1, 1].set_xlabel("frame pair index")
+    for column in range(3):
+        axes[-1, column].set_xlabel("frame pair index")
     fig.suptitle(
-        f"IMU vs each descriptor on {dataset.name} (RANSAC {ransac_px:g} px)",
+        f"IMU vs each descriptor on {dataset.name} "
+        f"(nearest depth, fresh Basic, RANSAC {ransac_px:g} px)",
         y=1.01,
     )
     fig.tight_layout()
@@ -334,6 +582,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     dataset = args.dataset or (REPO / "out" / "source" / args.recording)
     args.out.mkdir(parents=True, exist_ok=True)
+    physical = args.only in (None, "sensitivity", "overlap", "overlap-no-orb")
+    imu_rows = write_fresh_imu(dataset, args.out / "imu_motion_basic.csv") if physical else None
     if args.only in (None, "simulated"):
         simulated_figure(args.recording, args.out / "motion_simulated_raw.png")
     if args.only in (None, "simulated-no-orb"):
@@ -342,15 +592,16 @@ def main(argv: list[str] | None = None) -> int:
             args.out / "motion_simulated_no_orb.png",
             methods=tuple(method for method in METHOD_NAMES if method != "orb"),
         )
-    if args.only in (None, "sensitivity"):
-        sensitivity_figure(dataset, args.out / "motion_sensitivity.png")
-    if args.only in (None, "overlap"):
-        overlap_figure(dataset, args.out / "motion_overlap.png")
-    if args.only in (None, "overlap-no-orb"):
+    if imu_rows is not None and args.only in (None, "sensitivity"):
+        sensitivity_figure(dataset, args.out / "motion_sensitivity.png", imu_rows)
+    if imu_rows is not None and args.only in (None, "overlap"):
+        overlap_figure(dataset, args.out / "motion_overlap.png", imu_rows=imu_rows)
+    if imu_rows is not None and args.only in (None, "overlap-no-orb"):
         overlap_figure(
             dataset,
             args.out / "motion_overlap_no_orb.png",
             methods=tuple(method for method in METHOD_NAMES if method != "orb"),
+            imu_rows=imu_rows,
         )
     return 0
 

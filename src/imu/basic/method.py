@@ -184,7 +184,7 @@ class Basic(ImuMotionMethod):
 
         # Integrate translation over [t0, t1] with the carried initial velocity.
         times = [t0_ns] + [r["timestamp_ns"] for r in accel_sel] + [t1_ns]
-        for start, end in zip(times[:-1], times[1:]):
+        for start, end in zip(times[:-1], times[1:], strict=True):
             if end <= start:
                 continue
             midpoint = 0.5 * (start + end)
@@ -196,6 +196,9 @@ class Basic(ImuMotionMethod):
             position = position + 0.5 * (velocity + new_velocity) * dt
             velocity = new_velocity
 
+        # ``position`` is the IMU-origin displacement in the start frame.
+        # ``P1 = R10 @ P0 + t10`` needs the opposite gyro direction.
+        r10 = r_start_from_body.T
         t10 = -r10 @ position
 
         # Transport the pair-local state back into the sequence frame.
@@ -378,8 +381,7 @@ class Basic(ImuMotionMethod):
         times.append(float(t1_ns))
         if right_index > 0:
             values.append(
-                np.asarray(gyro[right_index - 1]["angular_velocity"], dtype=float)
-                - gyro_bias
+                np.asarray(gyro[right_index - 1]["angular_velocity"], dtype=float) - gyro_bias
             )
         else:
             values.append(
@@ -387,7 +389,7 @@ class Basic(ImuMotionMethod):
             )
         total = np.zeros(3)
         for start, end, left, right in zip(
-            times[:-1], times[1:], values[:-1], values[1:]
+            times[:-1], times[1:], values[:-1], values[1:], strict=True
         ):
             total = total + 0.5 * (left + right) * ((end - start) / 1e9)
         return total

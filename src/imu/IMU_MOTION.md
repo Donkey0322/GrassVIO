@@ -51,13 +51,22 @@ Rodrigues' formula:
 ```text
 Delta_theta = sum_k omega_k * dt_k
 
-R10 = Exp([Delta_theta]x)
-    = I + (sin theta / theta) [Delta_theta]x
-        + ((1 - cos theta) / theta^2) [Delta_theta]x^2
+R0k = Exp([Delta_theta]x)
 ```
 
-`theta = |Delta_theta|` and `[Delta_theta]x` is the skew-symmetric matrix of
-the rotation vector. `_exp_so3` in `src/imu/basic/method.py` implements this.
+`R0k` maps the body axes at time `k` into the start axes. That is the rotation
+applied to a specific-force sample before gravity is added. `_exp_so3` in
+`src/imu/basic/method.py` implements the exponential.
+
+The vision convention is the opposite direction. A point at rest satisfies
+`P1 = R10 P0 + t10`, so the exported rotation is the transpose:
+
+```text
+R10 = R0n^T
+```
+
+`n` is the end of the interval. `R10` and `R0n` have the same angle and
+opposite rotation vectors.
 
 ## 4. Translation: gravity compensation + double integration
 
@@ -75,6 +84,7 @@ convention:
 
 ```text
 t10 = -R10 p_n
+    = -R0n^T p_n
 ```
 
 `n` is the last accelerometer sample in the interval. `Basic` keeps attitude,
@@ -98,6 +108,10 @@ observed at sufficiently different attitudes (at least about 3 deg apart),
 `Basic` fits the sequence-frame gravity direction and the accelerometer bias
 jointly by least squares, which also absorbs the accelerometer scale into the
 gravity magnitude.
+
+The camera-center displacement in the start frame is `-R10^T t10`, which
+equals `p_n`. A real-clip translation comparison is agreement with this Basic
+estimate, not with an independent speed measurement.
 
 ## 5. Gravity initialization
 

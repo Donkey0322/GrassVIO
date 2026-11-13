@@ -58,7 +58,8 @@ _FIELDS = (
     "score_status",
 )
 
-SCORE_SCHEMA = 2
+# 3: Basic R10 is the start-to-body point transform, not body-to-start.
+SCORE_SCHEMA = 3
 
 
 def ensure_real_scores(
