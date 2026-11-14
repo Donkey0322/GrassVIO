@@ -103,7 +103,14 @@ def _forward(
     gyro_bias: np.ndarray,
     initial_velocity: np.ndarray,
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Re-integrate the sequence; returns per-pair (R10, t10) in the IMU frame."""
+    """Re-integrate the sequence; returns per-pair (R10, t10) in the IMU frame.
+
+    Attitude is accumulated body-to-start, ``r_seq <- r_seq @ exp(delta)``.
+    The exported pose follows ``P_next = R10 @ P_prev + t10``, so
+    ``R10 = exp(delta).T`` and ``t10 = -R10 @ position``. Velocity is
+    integrated in the pair-start frame and mapped back with that same
+    ``r_seq``; the updated attitude would rotate it a second time.
+    """
     omega = gyro_omega - gyro_bias
     force = accel_force - accel_bias
     r_seq = np.eye(3)
@@ -111,8 +118,8 @@ def _forward(
     output: list[tuple[np.ndarray, np.ndarray]] = []
     for start, end in zip(frame_stamps[:-1], frame_stamps[1:]):
         delta = _integrate_rotation(gyro_stamps, omega, start, end)
-        r10 = _exp_so3(delta)
-        r1 = r_seq @ r10
+        r_start_from_body = _exp_so3(delta)
+        r1 = r_seq @ r_start_from_body
         gravity_local = r_seq.T @ gravity
         velocity = r_seq.T @ v_seq
         position = np.zeros(3)
@@ -151,11 +158,37 @@ def _forward(
             position = position + 0.5 * (velocity + new_velocity) * dt
             velocity = new_velocity
 
+        r10 = r_start_from_body.T
         t10 = -r10 @ position
         output.append((r10, t10))
-        v_seq = r1 @ velocity
+        v_seq = r_seq @ velocity
         r_seq = r1
     return output
+
+
+def reintegrate(
+    gyro_stamps: np.ndarray,
+    gyro_omega: np.ndarray,
+    accel_stamps: np.ndarray,
+    accel_force: np.ndarray,
+    frame_stamps: np.ndarray,
+    gravity: np.ndarray,
+    accel_bias: np.ndarray,
+    gyro_bias: np.ndarray,
+    initial_velocity: np.ndarray,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Re-integrate one fitted parameter set. Poses stay in the IMU frame."""
+    return _forward(
+        gyro_stamps,
+        gyro_omega,
+        accel_stamps,
+        accel_force,
+        frame_stamps,
+        gravity,
+        accel_bias,
+        gyro_bias,
+        initial_velocity,
+    )
 
 
 def _pack(gravity, accel_bias, gyro_bias, initial_velocity) -> np.ndarray:

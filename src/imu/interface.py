@@ -14,7 +14,7 @@ class ImuMotionMethod(ABC):
     ``gyro`` and ``accel`` are sorted by ``timestamp_ns`` and should cover at
     least ``[t0_ns, t1_ns]``. Readings are expressed in the IMU body frame.
     Add a new method by subclassing this, putting the class in
-    ``src/imu/<name>/``, and registering an instance in ``registry.py``.
+    ``src/imu/<name>/``, and registering the class in ``registry.py``.
     """
 
     @property

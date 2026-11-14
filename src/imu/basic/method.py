@@ -157,9 +157,9 @@ class Basic(ImuMotionMethod):
         delta_theta = self._integrate_rotation(
             gyro, gyro_stamps, t0_ns, t1_ns, self._gyro_bias
         )
-        r10 = _exp_so3(delta_theta)
+        r_start_from_body = _exp_so3(delta_theta)
         r_seq0 = self._seq_rotation
-        r_seq1 = r_seq0 @ r10
+        r_seq1 = r_seq0 @ r_start_from_body
         gravity_local = r_seq0.T @ self._gravity
         velocity = r_seq0.T @ self._seq_velocity
         position = np.zeros(3)
@@ -204,9 +204,11 @@ class Basic(ImuMotionMethod):
         r10 = r_start_from_body.T
         t10 = -r10 @ position
 
-        # Transport the pair-local state back into the sequence frame.
-        self._seq_velocity = r_seq1 @ velocity
-        self._seq_position = self._seq_position + r_seq1 @ position
+        # velocity and position are in the pair-start frame. r_seq0 maps
+        # that frame into the sequence frame; r_seq1 would rotate this
+        # interval a second time. The exported r10 stays the transpose.
+        self._seq_velocity = r_seq0 @ velocity
+        self._seq_position = self._seq_position + r_seq0 @ position
         self._seq_rotation = r_seq1
         self._last_t1 = t1_ns
 
@@ -286,8 +288,7 @@ class Basic(ImuMotionMethod):
         accel_window = list(accel[accel_left:accel_right])
 
         quiet = Basic._quietest_window(gyro_stamps, gyro)
-        quiet_ok = quiet is not None and quiet[2] <= STATIC_GYRO_RAD_S
-        if not gyro_window and quiet_ok:
+        if not gyro_window and quiet is not None and quiet[2] <= STATIC_GYRO_RAD_S:
             quiet_left = bisect.bisect_left(gyro_stamps, quiet[0])
             quiet_right = bisect.bisect_left(gyro_stamps, quiet[1])
             gyro_window = list(gyro[quiet_left:quiet_right])

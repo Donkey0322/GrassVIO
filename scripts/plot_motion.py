@@ -120,6 +120,7 @@ def plot_clip(
             if row.get("imu_rotation_deg")
         ]
         color = METHOD_COLORS.get(method, "#111827")
+        legend = _imu_translation_legend(kept)
         if imu_rotation:
             axes[row_index, 0].plot(
                 [item[0] for item in imu_rotation],
@@ -127,7 +128,7 @@ def plot_clip(
                 "o-",
                 ms=3,
                 color="#2563eb",
-                label="IMU",
+                label=legend,
             )
         axes[row_index, 0].plot(index, visual_rotation, "s-", ms=3, color=color, label=method)
         axes[row_index, 0].set_ylabel("deg")
@@ -145,7 +146,7 @@ def plot_clip(
                 "o-",
                 ms=3,
                 color="#2563eb",
-                label=_imu_translation_legend(kept),
+                label=legend,
             )
         translation_index = [
             int(row["pair_index"]) for row in kept if row.get("visual_translation_mm")
@@ -161,7 +162,11 @@ def plot_clip(
         axes[row_index, 1].legend(fontsize=8)
     axes[-1, 0].set_xlabel("frame pair index")
     axes[-1, 1].set_xlabel("frame pair index")
-    note = "IMU translation available" if has_translation else "IMU translation unavailable"
+    series_legend = _imu_translation_legend(rows)
+    if series_legend != "IMU":
+        note = series_legend
+    else:
+        note = "IMU translation available" if has_translation else "IMU translation unavailable"
     fig.suptitle(f"{recording} frames {start}-{end}: {note}", y=1.01)
     fig.tight_layout()
     output.parent.mkdir(parents=True, exist_ok=True)

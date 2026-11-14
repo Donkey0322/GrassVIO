@@ -936,6 +936,12 @@ def _position_csv_row(
     ]
 
 
+def _with_alignment(note: str, aligned_sentence: str) -> str:
+    if not aligned_sentence:
+        return note
+    return f"{note} {aligned_sentence}"
+
+
 def write_imu_comparison(
     recording: Recording,
     dataset: Path,
@@ -944,6 +950,11 @@ def write_imu_comparison(
     velocity_mode: str | None = None,
 ) -> Recording:
     """Add the gyro comparison. Draw an IMU position line only when one was estimated."""
+    aligned_sentence = ""
+    if velocity_mode is None:
+        from imu.aligned_motion import write_aligned_trajectory
+
+        aligned_sentence = write_aligned_trajectory(dataset, recording.folder)
     rows = read_segments(segments_path)
     readings = load_recording_imu(dataset)
     start = recording.frames[0].index if recording.frames else 0
@@ -961,14 +972,20 @@ def write_imu_comparison(
             recording,
             position_overlay_available=False,
             position_overlay_reason=reason,
-            imu_note="Fewer than two localized frames, so no gyroscope comparison was written.",
+            imu_note=_with_alignment(
+                "Fewer than two localized frames, so no gyroscope comparison was written.",
+                aligned_sentence,
+            ),
         )
     if readings is None:
         return replace(
             recording,
             position_overlay_available=False,
             position_overlay_reason=reason,
-            imu_note="gyro.csv or accel.csv is missing, so no gyroscope comparison was written.",
+            imu_note=_with_alignment(
+                "gyro.csv or accel.csv is missing, so no gyroscope comparison was written.",
+                aligned_sentence,
+            ),
         )
     stamps = [pose.timestamp_ns for pose in poses]
     covered, first_gyro_ns = _covered_stamps(readings[0], stamps)
@@ -1203,7 +1220,7 @@ def write_imu_comparison(
         init_frame=init_frame,
         init_timestamp_ns=init_timestamp_ns,
         coordinate_frame=coordinate_frame,
-        imu_note=note,
+        imu_note=_with_alignment(note, aligned_sentence),
         position_overlay_available=available and positions is not None,
         position_overlay_reason=reason,
         initial_velocity_m_s=initial_velocity,
@@ -1733,10 +1750,10 @@ def main(argv: list[str] | None = None) -> int:
         choices=("zero", "rgbd"),
         default=None,
         help=(
-            "zero sets the carried velocity to zero once. rgbd estimates one velocity "
-            "from the SIFT RGB-D pose of the first covered frame pair and does not "
-            "fall back to zero if that pose fails. Omitting both velocity flags keeps "
-            "the reviewed-rest check."
+            "Older experiments. zero sets the carried velocity to zero once. rgbd "
+            "estimates one velocity from the first covered SIFT pair and does not fall "
+            "back to zero. Omitting both flags writes aligned_centers.csv from Julius "
+            "visual-inertial alignment. The reviewed-rest overlay is unchanged."
         ),
     )
     args = parser.parse_args(arguments)
@@ -1778,6 +1795,12 @@ def main(argv: list[str] | None = None) -> int:
         selection += (
             " Initialization: RGB-D initial velocity from the first covered frame pair "
             "when no reviewed rest exists. A failed pose is reported and is not replaced by zero."
+        )
+    else:
+        selection += (
+            " Julius alignment fits initial velocity, gravity, and bias to the whole-sequence "
+            "SIFT poses. aligned_centers.csv is that comparison. "
+            "--initial-velocity zero and rgbd remain explicit older experiments."
         )
     print(selection)
     try:
@@ -1860,6 +1883,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  report:    {out / 'report.md'}")
     if synthetic:
         print(f"  synthetic: {out / 'synthetic_summary.csv'}")
+    for recording in recordings:
+        centers = recording.folder / "aligned_centers.csv"
+        if centers.is_file():
+            print(f"  aligned:   {centers}")
     for plot in plots:
         print(f"  plot:      {plot}")
     for overlay in overlays:

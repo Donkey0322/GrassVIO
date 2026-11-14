@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from imu.basic import Basic
+from imu.registry import imu_motion_method
 from imu.types import ImuReading
 
 
@@ -52,6 +53,19 @@ class BasicTest(unittest.TestCase):
         np.testing.assert_allclose(result["r10"], np.eye(3), atol=1e-12)
         # 0.5 * a * t^2 in +x, so the frame-0 origin sits at -0.5 in frame 1.
         np.testing.assert_allclose(result["t10"], [-0.5, 0.0, 0.0], atol=1e-6)
+
+    def test_registry_keeps_initial_velocity_local_to_one_sequence(self) -> None:
+        method = imu_motion_method("basic")
+        assert isinstance(method, Basic)
+        method.set_initial_velocity(np.array([0.2, 0.0, 0.0]))
+        accel = self._gravity_window()
+        first = method.estimate([], accel, self.t0, self.t0 + self.dt_ns)
+        second = method.estimate([], accel, self.t0 + self.dt_ns, self.t0 + 2 * self.dt_ns)
+        fresh = imu_motion_method("basic").estimate([], accel, self.t0, self.t0 + self.dt_ns)
+
+        np.testing.assert_allclose(first["t10"], [-0.0002, 0.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(second["t10"], first["t10"], atol=1e-12)
+        np.testing.assert_allclose(fresh["t10"], np.zeros(3), atol=1e-12)
 
     def test_pure_rotation(self) -> None:
         omega = np.array([0.0, 0.0, 0.5])

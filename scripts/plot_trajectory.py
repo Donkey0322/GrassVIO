@@ -76,6 +76,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--aligned-overview",
+        action="store_true",
+        help=(
+            "Write trajectory_aligned.png from aligned_centers.csv. "
+            "Marks the start and the last frame. Does not rerun VO or the IMU."
+        ),
+    )
+    parser.add_argument(
         "--compare-with",
         type=Path,
         default=None,
@@ -85,6 +93,19 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.aligned_overview:
+        if args.loop_overview or args.compare_with is not None:
+            print("error: --aligned-overview is separate from --loop-overview.", file=sys.stderr)
+            return 1
+        destination = args.out or args.input
+        try:
+            written = aligned_overview(args.input, destination)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        for path in written:
+            print(f"wrote {path}")
+        return 0
     if args.compare_with is not None:
         if not args.loop_overview:
             print("error: --compare-with is used with --loop-overview.", file=sys.stderr)
@@ -415,6 +436,142 @@ def _time_series(name: str, color: str, rows: list[dict[str, str]]) -> TimeSerie
         dtype=np.float64,
     )
     return TimeSeries(name, color, times, angles)
+
+
+def aligned_overview(folder: Path, destination: Path) -> list[Path]:
+    """Equal-scale RGB-D and IMU paths, plus a zoomed RGB-D panel.
+
+    Both series come from ``aligned_centers.csv``. Only the start and the last
+    common frame are marked.
+    """
+    path = _aligned_csv(folder)
+    rows = list(csv.DictReader(path.open(newline="", encoding="utf-8")))
+    visual = _aligned_series(rows, "rgbd")
+    inertial = _aligned_series(rows, "imu")
+    if len(visual) < 2 or len(inertial) < 2:
+        raise ValueError(f"{path} needs both an RGB-D path and an IMU path")
+    common_frames = {item[0] for item in visual} & {item[0] for item in inertial}
+    start = min(common_frames)
+    last = max(common_frames)
+    visual = [item for item in visual if start <= item[0] <= last]
+    inertial = [item for item in inertial if start <= item[0] <= last]
+    coordinate = rows[0]["coordinate_frame"]
+    recording = path.parent.name
+    visual_last = _aligned_xyz(visual, last)
+    imu_last = _aligned_xyz(inertial, last)
+    visual_m = float(np.linalg.norm(visual_last))
+    imu_m = float(np.linalg.norm(imu_last))
+    gap_m = float(np.linalg.norm(visual_last - imu_last))
+    footer = (
+        f"Last frame {last} from the start: RGB-D {visual_m:.4f} m, "
+        f"IMU {imu_m:.4f} m. Distance between the trajectories at the last frame: {gap_m:.4f} m."
+    )
+    destination.mkdir(parents=True, exist_ok=True)
+    output = destination / "trajectory_aligned.png"
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5.2))
+    _draw_aligned(axes[0], visual, inertial, start, last, zoom=False)
+    _draw_aligned(axes[1], visual, inertial, start, last, zoom=True)
+    fig.suptitle(
+        f"{recording}\ncamera frame of frame {coordinate}; IMU aligned to SIFT RGB-D",
+        fontsize=12,
+    )
+    fig.text(0.5, 0.01, "\n".join(textwrap.wrap(footer, 110)), ha="center", va="bottom", fontsize=8)
+    fig.tight_layout(rect=(0, 0.08, 1, 0.90))
+    fig.savefig(output, dpi=160)
+    plt.close(fig)
+    print(f"recording: {recording}")
+    print(f"coordinate frame: camera of frame {coordinate}")
+    print(f"start frame {start} timestamp_ns {visual[0][1]}")
+    print(f"last frame {last} timestamp_ns {_aligned_stamp(visual, last)}")
+    print("units: metres")
+    print(footer)
+    return [output]
+
+
+def _aligned_csv(folder: Path) -> Path:
+    direct = folder / "aligned_centers.csv"
+    if direct.is_file():
+        return direct
+    found = sorted(folder.glob("*/aligned_centers.csv"))
+    if len(found) == 1:
+        return found[0]
+    raise ValueError(f"no aligned_centers.csv under {folder}")
+
+
+def _aligned_series(
+    rows: list[dict[str, str]], source: str
+) -> list[tuple[int, int, np.ndarray]]:
+    series = [
+        (
+            int(row["frame"]),
+            int(row["timestamp_ns"]),
+            np.array([float(row["x_m"]), float(row["y_m"]), float(row["z_m"])]),
+        )
+        for row in rows
+        if row["source"] == source
+    ]
+    series.sort(key=lambda item: item[0])
+    return series
+
+
+def _aligned_xyz(series: list[tuple[int, int, np.ndarray]], frame: int) -> np.ndarray:
+    return next(item[2] for item in series if item[0] == frame)
+
+
+def _aligned_stamp(series: list[tuple[int, int, np.ndarray]], frame: int) -> int:
+    return next(item[1] for item in series if item[0] == frame)
+
+
+def _draw_aligned(
+    axis: plt.Axes,
+    visual: list[tuple[int, int, np.ndarray]],
+    inertial: list[tuple[int, int, np.ndarray]],
+    start: int,
+    last: int,
+    *,
+    zoom: bool,
+) -> None:
+    drawn = visual if zoom else visual + inertial
+    xs = np.array([item[2][0] for item in drawn])
+    zs = np.array([item[2][2] for item in drawn])
+    pad = 0.05 * max(float(np.ptp(xs)), float(np.ptp(zs)), 1e-3)
+    axis.plot(
+        [item[2][0] for item in visual],
+        [item[2][2] for item in visual],
+        color=_VO,
+        lw=1.5,
+        label="RGB-D",
+    )
+    if not zoom:
+        axis.plot(
+            [item[2][0] for item in inertial],
+            [item[2][2] for item in inertial],
+            color=_IMU_ESTIMATE,
+            lw=1.5,
+            label="IMU aligned to SIFT RGB-D",
+        )
+    start_xyz = _aligned_xyz(visual, start)
+    last_points = [_aligned_xyz(visual, last)]
+    if not zoom:
+        last_points.append(_aligned_xyz(inertial, last))
+    axis.scatter(
+        [start_xyz[0]], [start_xyz[2]], c=_START, s=36, zorder=3, label=f"start {start}"
+    )
+    axis.scatter(
+        [item[0] for item in last_points],
+        [item[2] for item in last_points],
+        c=_END,
+        s=36,
+        zorder=3,
+        label=f"last {last}",
+    )
+    axis.set_xlim(float(xs.min()) - pad, float(xs.max()) + pad)
+    axis.set_ylim(float(zs.min()) - pad, float(zs.max()) + pad)
+    axis.set_aspect("equal", adjustable="box")
+    axis.set_xlabel("x (m)")
+    axis.set_ylabel("z (m)")
+    axis.set_title("RGB-D" if zoom else "RGB-D and IMU")
+    axis.legend(fontsize=7)
 
 
 def loop_overview(folder: Path, destination: Path, labels: Path | None) -> list[Path]:

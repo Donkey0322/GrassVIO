@@ -10,6 +10,7 @@ velocity instead of zero.
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
 from pathlib import Path
 
@@ -29,12 +30,16 @@ def main() -> int:
     parser.add_argument("--pairs", type=int, default=3, help="first N pairs to average")
     args = parser.parse_args()
     frames = _frame_rows(args.dataset)
+    with (args.dataset / "depth_timestamps.csv").open(newline="") as handle:
+        depth_rows = list(csv.DictReader(handle))
     stamps = [int(frame["global_timestamp_ns"]) for frame in frames]
     total_translation = np.zeros(3)
     total_duration = 0.0
     used = 0
     for pair_index in range(min(args.pairs, len(frames) - 1)):
-        visual = _visual_motion(args.dataset, pair_index, pair_index + 1, "sift")
+        visual = _visual_motion(
+            args.dataset, frames[pair_index], frames[pair_index + 1], depth_rows, "sift"
+        )
         if visual is None:
             continue
         duration = (stamps[pair_index + 1] - stamps[pair_index]) / 1e9

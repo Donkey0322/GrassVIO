@@ -36,7 +36,6 @@ from typing import cast
 import cv2
 import numpy as np
 
-from imu.basic.method import GRAVITY_WINDOW_S
 from imu.calibration import COLOR_TO_IMU
 from imu.trajectory import (
     ImuPose,
@@ -1032,11 +1031,9 @@ def _moving_notes(
 
 def _prediction_line() -> str:
     return (
-        "The scoring IMU is the per-pair basic prediction. Each pair resets velocity to 0 and "
-        f"takes gravity as the mean acceleration over the {GRAVITY_WINDOW_S:g} s before the pair "
-        "(or the first 10 samples when that window is empty). "
-        "It assumes that window has no linear acceleration. "
-        "The evaluation reference does not use it."
+        "Scoring starts a fresh `basic` estimator with zero velocity for each pair. "
+        "Basic estimates gravity and sensor biases when it initializes. "
+        "The trajectory comparison uses its own IMU reference."
     )
 
 
@@ -1617,8 +1614,8 @@ def _assumed_csv_row(
     ]
 
 
-# 3: per-pair Basic scoring uses R10 as the transpose of body-to-start.
-CHAIN_SCHEMA = 3
+# 4: per-pair scoring uses the updated Basic gravity and bias initialization.
+CHAIN_SCHEMA = 4
 
 
 def _write_settings(destination: Path, take: TakeSpec, seed: int, policy: ReferencePolicy) -> None:

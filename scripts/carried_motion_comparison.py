@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -41,13 +41,19 @@ from features.carried_motion import (  # noqa: E402
 from features.depth_align import align_depth_to_color  # noqa: E402
 from features.errors import FeatureError  # noqa: E402
 from features.initial_velocity import RGBD_METHOD, estimate_rgbd_initial_velocity  # noqa: E402
-from features.loop_vo import load_recording_imu, read_frames  # noqa: E402
+from features.loop_vo import camera_center, load_recording_imu, read_frames  # noqa: E402
 from features.match import Frame, read_gray  # noqa: E402
 from features.registry import METHOD_NAMES, match_method  # noqa: E402
 from features.segment_policy import SegmentRow, read_segments  # noqa: E402
 from features.selection import select_matches  # noqa: E402
 from features.time_pair import depth_row_for_rgb, load_stamp_table  # noqa: E402
 from features.vo import RANSAC_PX, rotation_angle_deg  # noqa: E402
+from imu.aligned_motion import (  # noqa: E402
+    ALIGNED_LEGEND,
+    ALIGNED_METHOD,
+    ALIGNED_NOTE,
+    ensure_alignment,
+)
 from imu.trajectory import ImuPose, center_displacement_m  # noqa: E402
 
 EXPLICIT = "20260926_155419"
@@ -94,6 +100,7 @@ class Job:
     initial_velocity_m_s: tuple[float, float, float] | None = None
     velocity_pair: tuple[int, int] | None = None
     velocity_dt_s: float | None = None
+    missing_reasons: dict[int, str] = field(default_factory=dict)
 
 
 def _frames(dataset: Path, start: int, end: int) -> tuple[Frame, ...]:
@@ -178,6 +185,7 @@ def _make_job(
     velocity: tuple[float, float, float] | None = None
     pair: tuple[int, int] | None = None
     dt: float | None = None
+    reasons: dict[int, str] = {}
     if velocity_mode == "zero" and not motion.translation_available:
         motion, mode, init_frame, text, legend = _assumed_motion(dataset, frames, motion)
         if mode == ASSUMED_METHOD:
@@ -186,6 +194,9 @@ def _make_job(
         motion, mode, init_frame, text, legend, velocity, pair, dt = _rgbd_motion(
             dataset, frames, motion
         )
+    elif velocity_mode is None:
+        motion, mode, text, legend, reasons = _julius_motion(dataset, frames, motion)
+        init_frame = None
     return Job(
         row,
         reason,
@@ -198,7 +209,50 @@ def _make_job(
         velocity,
         pair,
         dt,
+        reasons,
     )
+
+
+def _julius_motion(
+    dataset: Path,
+    frames: tuple[Frame, ...],
+    motion: ClipMotion,
+) -> tuple[ClipMotion, str, str, str, dict[int, str]]:
+    """Replace the plotted IMU series with the shared Julius color-frame poses."""
+    table = ensure_alignment(dataset)
+    by_time = table.by_interval()
+    reasons: dict[int, str] = {}
+    steps: list[AdjacentStep] = []
+    for left, right in zip(frames[:-1], frames[1:], strict=True):
+        pair = by_time.get((left.global_timestamp_ns, right.global_timestamp_ns))
+        if (
+            pair is None
+            or pair.imu_rotation is None
+            or pair.imu_translation is None
+        ):
+            reason = (
+                pair.imu_reason
+                if pair is not None and pair.imu_reason
+                else "No Julius pose for this RGB timestamp pair."
+            )
+            reasons[left.index] = reason
+            steps.append(AdjacentStep(left.index, None, None))
+            continue
+        angle = rotation_angle_deg(pair.imu_rotation)
+        millimetres = (
+            float(np.linalg.norm(camera_center(pair.imu_rotation, pair.imu_translation)))
+            * 1000.0
+        )
+        steps.append(AdjacentStep(left.index, angle, millimetres))
+    updated = replace(
+        motion,
+        translation_available=any(step.translation_mm is not None for step in steps),
+        stationary_start=None,
+        stationary_end=None,
+        velocity_source=ALIGNED_NOTE,
+        steps=tuple(steps),
+    )
+    return updated, ALIGNED_METHOD, ALIGNED_NOTE, ALIGNED_LEGEND, reasons
 
 
 def _assumed_motion(
@@ -333,6 +387,10 @@ def _translation_reason(job: Job, source_index: int, translation_mm: float | Non
             f"{job.initialization_frame} and carried forward. This pair starts at frame "
             f"{source_index}, before that initialization."
         )
+    if job.initialization_mode == ALIGNED_METHOD:
+        return job.missing_reasons.get(
+            source_index, "No Julius pose for this RGB timestamp pair."
+        )
     if job.initialization_mode in {ASSUMED_METHOD, RGBD_METHOD}:
         return (
             "IMU translation is unavailable because this pair is outside the integrated coverage."
@@ -457,7 +515,8 @@ def _pose_clip(
                 status = pose.status
                 if pose.rotation is not None and pose.translation is not None:
                     rotation = rotation_angle_deg(pose.rotation)
-                    translation = float(np.linalg.norm(pose.translation)) * 1000.0
+                    center = camera_center(pose.rotation, pose.translation)
+                    translation = float(np.linalg.norm(center)) * 1000.0
                     counts[method] += 1
             rows.append(
                 {
@@ -529,6 +588,8 @@ def _report(
         "an estimate. Each plotted point is one RGB pair.",
         "The per-pair Basic method is unchanged and is still the reliability scorer.",
         "It is not the translation drawn here.",
+        "With neither velocity flag, the IMU series is Julius alignment to the",
+        "whole-sequence SIFT RGB-D poses. The gap is post-alignment agreement.",
         "",
         "## Which clips have an IMU translation",
         "",
@@ -574,6 +635,9 @@ def _report(
             "force over the following 0.5 s. The camera is not known to be still in "
             "that window, so the position is an estimate, not a ground-truth reference."
         )
+        lines.append("")
+    if any(job.initialization_mode == ALIGNED_METHOD for job in jobs):
+        lines.append(ALIGNED_NOTE)
         lines.append("")
     if any(job.initialization_mode == RGBD_METHOD for job in jobs):
         lines.append(
@@ -766,9 +830,9 @@ def main(argv: list[str] | None = None) -> int:
         choices=("zero", "rgbd"),
         default=None,
         help=(
-            "zero sets the carried velocity to zero once. rgbd estimates one shared "
-            "velocity from the SIFT RGB-D pose of the first covered frame pair. "
-            "Omitting this flag and --assume-zero-initial-velocity keeps the reviewed-rest path."
+            "Older experiments. zero sets the carried velocity to zero once. rgbd "
+            "estimates one shared velocity from the first covered SIFT pair and does "
+            "not fall back to zero. Omitting both velocity flags uses Julius alignment."
         ),
     )
     parser.add_argument(

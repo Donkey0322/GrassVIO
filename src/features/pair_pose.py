@@ -255,6 +255,19 @@ def _one_pair(
     )
 
 
+def adjacent_pose(
+    dataset: Path,
+    method: str,
+    left: Frame,
+    right: Frame,
+    depth_rows: list[dict[str, str]],
+    cache: dict[str, np.ndarray | None],
+    ransac_px: float = RANSAC_PX,
+) -> PairPose:
+    """One RGB-D pose. Depth is the nearest timestamp, aligned onto color once."""
+    return _one_pair(dataset, method, left, right, depth_rows, cache, ransac_px)
+
+
 def _num(value: float | None, digits: int) -> str:
     if value is None:
         return ""

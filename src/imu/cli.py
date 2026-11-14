@@ -20,8 +20,9 @@ from features.vo import format_float64
 from imu.main import estimate_pairs, write_csv
 
 PAIR_NOTE = (
-    "Per-pair Basic IMU motion for the reliability residual. "
-    "Each pair resets velocity to zero. This is not the continuous trajectory."
+    "Basic IMU motion for consecutive frame pairs. "
+    "Velocity starts at zero for the recording and carries across pairs, "
+    "with zero-velocity updates when Basic detects a static interval."
 )
 
 

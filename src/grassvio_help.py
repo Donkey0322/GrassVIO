@@ -104,7 +104,7 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         "grassvio-imu-pair",
-        "Write per-pair Basic IMU motion for the reliability residual. Velocity resets each pair.",
+        "Write Basic IMU motion for consecutive frame pairs with carried velocity.",
         (
             ("--list", "List extracted recordings."),
             ("--bag", "Recording id."),
@@ -223,6 +223,10 @@ COMMANDS: tuple[Command, ...] = (
             (
                 "--loop-overview",
                 "Write trajectory_overview.png from a saved loop result.",
+            ),
+            (
+                "--aligned-overview",
+                "Write trajectory_aligned.png from aligned_centers.csv. Marks start and last frame.",
             ),
             (
                 "--compare-with",

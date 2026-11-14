@@ -27,7 +27,7 @@ Run `grassvio-help` after `sh scripts/bootstrap_venv.sh`. Each command has its o
 | `grassvio-rgbd-pose` | What is the per-pair RGB-D pose? | `out/feature/rgbd_pose/<recording>/pairs.csv` |
 | `grassvio-reliability-score` | What score does each tracked point get? | `out/feature/reliability/<recording>/` |
 | `grassvio-reliability-validate` | Does the score separate wind-moved points when the camera is fixed? | `out/feature/reliability_validation/report.md` |
-| `grassvio-imu-pair` | What per-pair Basic motion does the residual use? | `out/feature/imu_pair/<recording>/` |
+| `grassvio-imu-pair` | What inter-frame motion does Basic estimate with carried velocity? | `out/feature/imu_pair/<recording>/` |
 | `grassvio-imu-trajectory` | What does continuous IMU integration give, and is position available? | `out/feature/imu_trajectory/<recording>/` |
 | `grassvio-rgbd-compare-imu` | On a reviewed moving clip with no visible wind, how do RGB-D and IMU differ? | `out/feature/motion_carried/` |
 | `grassvio-trajectory-vo` | Where does chained RGB-D VO put the camera? | `out/feature/loop_vo/<recording>/` |
@@ -253,6 +253,60 @@ A trajectory is reused when its `vo_settings.json` matches; `--force` reruns VO,
 limits the run to one recording. Real recordings have no exact ground truth: the report gives
 estimated poses relative to the start, not errors. `assumed_loop` labels stay labeled as
 assumptions.
+
+## Julius visual-inertial alignment
+
+With neither `--initial-velocity` flag, `scripts/carried_motion_comparison.py` and
+`python -m features.loop_drift` read one shared alignment. Julius fits initial velocity,
+gravity, and accelerometer and gyroscope bias to the whole-sequence SIFT RGB-D poses, then
+re-integrates. Each IMU relative pose is converted into the RGB camera frame once. Rows are
+paired by the RGB interval's start and end timestamps. A frame the IMU does not cover is
+left blank. The plotted gap is agreement after that alignment. Reliability scoring keeps
+its own IMU reference. `--initial-velocity zero` and `--initial-velocity rgbd` stay explicit
+older experiments.
+
+The shared table is `out/feature/imu_aligned/<recording>/aligned_pairs.csv`. A table whose
+`integration` column is not `r10_transpose_vseq` is fitted again. The same SIFT poses are
+kept. If the table is missing, the command writes it. The same fit can be run directly:
+
+```bash
+.venv/bin/python scripts/align_imu_to_visual.py \
+  --dataset out/source/20260926_155419 \
+  --out out/feature/imu_aligned/20260926_155419
+```
+
+Per-frame comparison for `20260926_155419`. One row per descriptor. The left column is the
+rotation of that frame pair in degrees. The right column is the camera-center displacement
+of that same pair in millimetres. The IMU legend is `IMU aligned to SIFT RGB-D`.
+
+```bash
+.venv/bin/python scripts/carried_motion_comparison.py \
+  --recording 20260926_155419 \
+  --out out/feature/motion_aligned_155419_fixed
+```
+
+Figure: `out/feature/motion_aligned_155419_fixed/20260926_155419_0_54.png`.
+Table: `out/feature/motion_aligned_155419_fixed/pairs.csv`.
+The previous figure remains at `out/feature/motion_aligned_155419/20260926_155419_0_54.png`.
+
+Loop trajectory for `20261026_172644`. The aligned per-frame poses are accumulated into
+camera centers in the camera frame of the first common frame. The left panel draws both
+paths at one scale. The right panel zooms the RGB-D path. Only the start and the last
+frame are marked.
+
+```bash
+.venv/bin/python -m features.loop_drift \
+  --bag 20261026_172644 \
+  --out out/feature/loop_aligned_172644_fixed
+
+.venv/bin/python scripts/plot_trajectory.py --aligned-overview \
+  --input out/feature/loop_aligned_172644_fixed/20261026_172644 \
+  --out out/feature/loop_aligned_172644_fixed
+```
+
+Figure: `out/feature/loop_aligned_172644_fixed/trajectory_aligned.png`.
+Centers: `out/feature/loop_aligned_172644_fixed/20261026_172644/aligned_centers.csv`.
+The previous figure remains at `out/feature/loop_aligned_172644/trajectory_aligned.png`.
 
 ## Wind reliability validation
 

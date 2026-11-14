@@ -11,6 +11,7 @@ Run with the system Python: ``python scripts\\imu_translation_fix_demo.py``
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
 from pathlib import Path
 
@@ -28,7 +29,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from imu.calibration import motion_imu_to_color
 from imu.main import estimate_pairs
-from make_report_figs import _visual_motion
+from make_report_figs import _frame_rows, _visual_motion
 
 
 def _collect(
@@ -39,6 +40,9 @@ def _collect(
     index: list[float] = []
     imu_t: list[np.ndarray] = []
     vo_t: list[np.ndarray] = []
+    frames = _frame_rows(recording)
+    with (recording / "depth_timestamps.csv").open(newline="") as handle:
+        depth_rows = list(csv.DictReader(handle))
     estimates = estimate_pairs(recording, "basic", v0)
     for pair_index, (_, result) in enumerate(estimates):
         if limit and len(index) >= limit:
@@ -48,7 +52,9 @@ def _collect(
         rotation = np.asarray(result["r10"], dtype=float)
         translation = np.asarray(result["t10"], dtype=float)
         _, t_color = motion_imu_to_color(rotation, translation)
-        visual = _visual_motion(recording, pair_index, pair_index + 1, "sift")
+        visual = _visual_motion(
+            recording, frames[pair_index], frames[pair_index + 1], depth_rows, "sift"
+        )
         if visual is None:
             continue
         index.append(float(pair_index))
