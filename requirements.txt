@@ -1,7 +1,2 @@
-# The extractor itself uses the Python standard library.
-# imageio-ffmpeg supplies the ffmpeg binary used by --preview.
-imageio-ffmpeg
-# HOG needs cv2.HOGDescriptor, which was removed in OpenCV 5.
-opencv-python-headless<5
-# Bessel–Fourier moments use scipy.special.jv and jn_zeros.
-scipy
+# Runtime and development dependencies are declared in pyproject.toml.
+-e ".[dev]"

@@ -1,0 +1,177 @@
+\documentclass[10pt]{article}
+\usepackage[margin=0.7in,top=0.6in,bottom=0.7in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[compact,small]{titlesec}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parskip}{0.3em}
+\setlength{\parindent}{0pt}
+\setlength{\abovedisplayskip}{4pt}
+\setlength{\belowdisplayskip}{4pt}
+\titlespacing*{\section}{0pt}{0.6em}{0.2em}
+
+\begin{document}
+\begin{center}
+{\Large\bfseries GrassVIO Landmark-Reliability Model: Current Status}\\[0.3em]
+Progress note for the team \quad \texttt{src/features/reliability.py} \quad November 9, 2026
+\end{center}
+
+\section{Status at a glance}
+
+The model gives each tracked point $i$ at frame $t$ a score $R_i(t)\in[0,1]$. A high score means the point currently behaves like a static-world landmark. The midterm report lists the inputs, $R_i=f(\|\mathbf r_i\|,C_i^{sp},D_i^{loc},D_i^{temp},L_i,q_i^D,d_i^{app})$, but does not fix $f$. The code implements one choice of $f$, described below. It is a working first version, not a validated model.
+
+\begin{center}\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.35in}>{\raggedright\arraybackslash}p{1.15in}>{\raggedright\arraybackslash}p{3.15in}@{}}
+\toprule
+Part & Status & Note\\
+\midrule
+Motion residual from IMU + depth & done, unit-tested & \texttt{reliability.py}\\
+Innovation, spread, temporal, persistence, depth cues & done, unit-tested & \texttt{tests/test\_reliability.py}\\
+Logistic fusion & done & weights set by hand, not fit\\
+Appearance cue $d^{app}$ & \textbf{not done} & no code path supplies it; the cue stays 1\\
+Verified moving tracks for fitting or validation & \textbf{partial} & one verified leaf (L03); no verified grass blade\\
+Filtering inside RGB-D visual odometry & evaluated & two-frame neighborhood filter; no gyro-rotation gain on the main visible-wind clips; translation not compared\\
+Front-end rejection inside VINS-Fusion & \textbf{not started} & separate from the RGB-D VO filter test\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Motion residual}
+
+For a point at pixel $\mathbf p_i$ with depth $z_i$, the code predicts where it would appear in the next frame if it were static. With intrinsics $K$ and the camera motion $(R,\mathbf t)$ predicted from the IMU,
+\begin{equation}
+\mathbf X_i = z_i K^{-1}\begin{bmatrix}\mathbf p_i\\1\end{bmatrix},\qquad
+\mathbf X_i' = R\,\mathbf X_i+\mathbf t,\qquad
+\widehat{\mathbf p}_i = \pi(K\mathbf X_i'),\qquad
+\mathbf r_i=\mathbf p_i^{obs}-\widehat{\mathbf p}_i ,
+\end{equation}
+where $\pi$ divides by the third coordinate. The prediction needs $z_i>0.05$\,m, and the moved point must stay at least $0.05$\,m in front of the camera.
+
+A large $\|\mathbf r_i\|$ can come from a wrong match, a rigid moving object, moving grass, or a wrong ego-motion prediction. A wrong prediction shifts the whole static scene together. So the fused score does not use $\|\mathbf r_i\|$ directly. It compares each residual with its neighbors' residuals. The raw residual is still reported as $\texttt{residual\_only}=\exp(-\|\mathbf r_i\|/4)$.
+
+\section{Cues}
+
+\textbf{Neighborhood.} $\mathcal N_i$ holds every point within $\rho=80$\,px of $\mathbf p_i$, including $i$. It needs at least 4 points besides $i$. $\mathbf m_i$ is the component-wise median of the neighborhood residuals.
+
+\textbf{Innovation $\delta_i$ and spread $s_i$.} The innovation is how far this residual sits from the local center. The spread is how scattered the neighborhood residuals are, a median absolute deviation:
+\begin{equation}
+\delta_i=\|\mathbf r_i-\mathbf m_i\|,\qquad
+s_i=\operatorname*{median}_{j\in\mathcal N_i}\|\mathbf r_j-\mathbf m_i\|.
+\end{equation}
+
+\textbf{Temporal $\sigma_i$.} The population standard deviation of $\delta_i$ along the track so far. It needs at least two values.
+
+\textbf{Persistence $L_i$.} The fraction of processed frames in which the track was seen.
+
+\textbf{Depth $q_i^D$.} 1 if the source depth is finite and above $0.05$\,m, otherwise 0. A point without depth also has no residual, so its geometric cues stay neutral.
+
+\textbf{Appearance $d_i^{app}$.} Planned as a descriptor-consistency value in $[0,1]$. \emph{Not implemented yet.} The trackers in \texttt{follow.py} and \texttt{recording\_score.py} supply only position and depth, so this cue is always 1 and $w_{app}$ never applies. Every score reported so far uses the other five cues.
+
+\section{Fusion}
+
+Each pixel gap $x$ ($\delta_i$, $s_i$, $\sigma_i$) becomes a cue $c(x)=\exp(-x/\lambda)$ with $\lambda=4$\,px: $c=1$ at 0\,px, $0.37$ at 4\,px, $0.14$ at 8\,px. An unmeasured gap gets $c=1$. The six cues $c_k$ are then combined in log-odds and passed through the logistic function:
+\begin{equation}
+\ell=\ell_0-\sum_k w_k\,(1-c_k),\qquad R=\frac{1}{1+e^{-\ell}} .
+\end{equation}
+The logistic function maps any $\ell$ into $(0,1)$, with $R=0.5$ at $\ell=0$. The offset $\ell_0=2.2$ makes a point with every cue equal to 1 score $0.90$. Each $w_k$ is the log-odds penalty when its cue is fully against the point. This is the form of logistic regression, but the weights are hand-set.
+
+All constants are hand-set. The worked examples set every cue not listed to 1.
+
+\begin{center}\small
+\begin{tabular}{@{}cccccccccc@{}}
+\toprule
+$\ell_0$ & $w_{sp}$ & $w_{def}$ & $w_{temp}$ & $w_{pers}$ & $w_{depth}$ & $w_{app}$ & $\lambda$ & $\rho$ & min.\ neighbors / depth\\
+\midrule
+2.2 & 2.5 & 2.0 & 1.5 & 2.5 & 0.6 & 1.5 & 4 px & 80 px & 4 / 0.05 m\\
+\bottomrule
+\end{tabular}
+
+\vspace{0.6em}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Case & All cues perfect & Depth missing & Innovation 4 px & Innovation 8 px & Fully against neighbors\\
+\midrule
+$\ell$ & $2.2$ & $2.2-0.6=1.6$ & $2.2-2.5(0.63)=0.62$ & $2.2-2.5(0.86)=0.04$ & $2.2-2.5=-0.3$\\
+$R$ & $0.900$ & $0.832$ & $0.650$ & $0.510$ & $0.426$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Completed experiments}
+
+{\raggedright
+Numbers below are taken from the reliability-validation report and the wind-trajectory report, both under \texttt{out/feature/}.
+The regenerated synthetic tables match the earlier \texttt{wind\_motion\_bias} tables byte for byte.
+Nothing here was refit.
+\par}
+
+\textbf{Synthetic camera rotation.} \texttt{features.wind\_bias} builds three frames from one real image. The right half receives a sine warp (amplitude 6\,px, wavelength 48\,px); the left half stays still. Depth is 1.0\,m per pixel. Tracking runs once. The scorer then sees a camera rotation of $0^\circ$, $0.25^\circ$, $0.5^\circ$, or $1^\circ$ about the color-camera $x$ axis. The three scores are \texttt{residual\_only}, the fused score with the temporal cue held at 1, and the full score. A point is scorable if it survives to frame 2 and has a residual at all four angles. The threshold keeps at least 90\% of the scorable still-region points. The rejection denominator is the scorable points in the warped region, not the corners lost before frame 2.
+
+At $1^\circ$, the fused score with temporal held neutral rejects more warped-region tracks than \texttt{residual\_only} in all three sequences, while still-point retention stays the same:
+
+\begin{center}\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Source frame & Still kept & \texttt{residual\_only} & Fused, temporal $=1$\\
+\midrule
+\texttt{20260926\_102608b}, frame 20 & 172/191 & 16/41 & 34/41\\
+\texttt{20260926\_155419}, frame 20 & 158/175 & 15/28 & 17/28\\
+\texttt{20261007\_075947}, frame 30 & 208/231 & 9/26 & 15/26\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+At $0^\circ$ and $0.25^\circ$ that fused score rejects fewer warped-region tracks than \texttt{residual\_only} in every sequence. At $0.5^\circ$ it rejects more in only \texttt{102608b} ($+4/41$) and fewer in the other two. The full score and the temporal-neutral score make the same keep-or-reject decision on every scorable warped-region point at every bias in this sweep, so the temporal term did not change the result.
+
+This is rejection of tracks that remain inside the warped region. It does not isolate detection of correctly tracked moving points. Of the scorable warped-region points, only 3/41, 1/28, and 1/26 land within 1\,px of the known warp. Their median distance from that position is 7.03, 6.77, and 10.18\,px.
+
+\textbf{Real wind, camera fixed.} On \texttt{20261106\_084741}, frames 126$\rightarrow$127, L03 is the base of a pale leaf. It is the only reviewed moving point with a verified same-part correspondence and a valid score. Ten same-frame static points have valid depth; two more are missing depth and are left out. Both \texttt{residual\_only} and the fused score rank L03 below all ten static points.
+
+\begin{center}\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Point & Residual (px) & \texttt{residual\_only} & Fused, temporal $=1$ & Full $R$\\
+\midrule
+L03, moving leaf base & 7.170 & 0.167 & 0.476 & 0.319\\
+Still median, $n=10$ & 0.097 & 0.976 & 0.898 & 0.898\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The other eleven reviewed moving-candidate rows, including the grass-blade checks, were excluded because the same physical part could not be identified, the depth was invalid, or the track drifted. They are not part of this comparison. The case shows that both methods separated this leaf from the static points. It does not show that the neighborhood or temporal cue ranks a point the residual misses.
+
+\noindent\begin{minipage}{\textwidth}
+\textbf{Real wind, camera moving.} This is an RGB-D visual-odometry test, separate from the loop-drift recordings. On reviewed handheld walks it compares four uses of the same SIFT matches: \texttt{off} keeps every pair that passed the Lowe ratio test; \texttt{spatial}, \texttt{residual}, and \texttt{random} each keep the top 90\% of the scorable pairs. \texttt{spatial} ranks those pairs by two-frame neighborhood innovation and spread. Temporal, persistence, depth, and appearance stay at 1. \texttt{residual} ranks the same set by the pixel residual. \texttt{random} draws the same count, seed 11. The reference for the table is the gyroscope rotation, not the loop-closure pose.
+
+The main visible-wind clips are the stable-light intervals. Neighborhood filtering does not reduce the median step-rotation discrepancy against the gyroscope. A negative change would mean \texttt{spatial} is closer.
+
+\begin{center}\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Stable visible wind & \texttt{off} & \texttt{spatial} & \texttt{residual} & \texttt{random}\\
+\midrule
+\texttt{085224}, frames 95--209 & 0.010$^\circ$ & 0.012$^\circ$ & 0.013$^\circ$ & 0.010$^\circ$\\
+\texttt{085301}, frames 185--229 & 0.008$^\circ$ & 0.009$^\circ$ & 0.010$^\circ$ & 0.008$^\circ$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Values are rounded to $0.001^\circ$. The unrounded changes, \texttt{spatial} minus \texttt{off}, are $+0.0020^\circ$ and $+0.0007^\circ$. Every mode localizes all 115 and all 45 frames. No reviewed stationary interval supplies an initial velocity, so the translation column is unavailable. The experiment does not say whether filtering improved translation.
+\end{minipage}
+
+\section{Remaining work}
+\begin{itemize}
+\item \textbf{More verified moving tracks, especially grass.} L03 is one leaf in one frame pair. The next set needs grass blades across several recordings, with a check that the tracker stays on the same physical point, plus static points in the same frames for comparison.
+\item \textbf{A case where the raw residual ranks poorly.} L03 is already separated by \texttt{residual\_only}. The useful test is a real recording where that ranking is misleading and the spatial or temporal cue corrects it. A deliberately biased camera-motion prediction is one such test. Coherent grass motion is a possible failure of neighborhood scoring: if most points in a patch move together, the local residual looks consistent and the point can score as if it were static.
+\item \textbf{Fit the constants on a recording split.} With the pixel scale $\lambda$ held fixed, the intercept $\ell_0$ and the cue weights $w_k$ can be fit by logistic regression. If $\lambda$ is tuned, choose it on validation recordings. Evaluate the chosen configuration on recordings that were not used for either choice. The split is by recording, not by neighboring points in one clip.
+\item \textbf{Appearance.} Descriptor consistency is still planned. The current appearance cue is neutral, so $w_{app}$ does not affect any score above.
+\item \textbf{Missing depth.} The fused score is about $0.832$ only when depth is missing and every other cue is neutral. That number is the logistic value of $\ell_0-w_{depth}$. It is not a measured motion residual, and a point without depth has no $\mathbf r_i$.
+\item \textbf{VINS-Fusion is still pending.} Filtering has already been evaluated inside RGB-D visual odometry, with the result in Section~5. Dropping or down-weighting features inside VINS-Fusion stereo+IMU, and measuring that estimator, has not been done.
+\end{itemize}
+
+The approach builds on established ideas: local flow consistency in vegetation (Schofield \emph{et al.}, IVCNZ 2023) and IMU- or scene-flow-based down-weighting of dynamic features (DynaVINS, D-VINS, Dynam-SLAM). The comparisons above do not yet show that local spatiotemporal deformation adds information beyond the residual on verified moving points. Full references are in \texttt{report/midterm.tex}.
+
+\end{document}

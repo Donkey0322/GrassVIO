@@ -1,6 +1,2 @@
+# Development tools are the project's optional "dev" extra.
 -r requirements.txt
--e .
-ruff
-pyright
-# Pyright strict has no stubs in the scipy runtime package.
-scipy-stubs

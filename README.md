@@ -1,241 +1,199 @@
 # GrassVIO
 
-GrassVIO is a vegetation-aware visual front end for visual–inertial odometry. It studies which
-image landmarks remain trustworthy on grass; it does not implement a new VIO estimator.
+GrassVIO estimates which visual landmarks to trust in vegetation. It does not replace a VIO
+estimator. Descriptors are ORB, SIFT, HOG, and Bessel–Fourier moments (BFM). Recordings come
+from an Intel RealSense D455f (RGB, stereo depth, IMU).
 
-The current implementation:
+Findings and citations live in `report/`. This file is the command and layout reference.
+Results under `out/` are local and are not committed.
 
-- extracts timestamped RGB, stereo depth, gyroscope, and accelerometer data from RealSense bags
-- generates controlled planar camera motion with known geometry
-- compares ORB, SIFT, HOG, and BFM on identical frame pairs
-- estimates two-frame RGB-D pose from each method's matches
-- writes figures, CSV files, and analysis text for the feature study
-
-The pipeline stops at evidence: figures, tables, and `analysis.md`. A report can then be written
-from those products without rerunning the experiment. The current local report is
-`out/feature/report.md`; like the rest of `out/`, it is ignored by git.
-
-## Quick start
-
-Python 3.11 or newer is required.
-
-```bash
-sh scripts/bootstrap_venv.sh
-.venv/bin/python -m features.study
-```
-
-The study finds every `data/*.db3` recording, runs the full pipeline with a progress bar, and
-keeps completed work. Extraction, simulation, and scoring run in parallel; `--jobs` controls how
-many jobs run at once and defaults to the number of CPUs.
-
-Useful options:
-
-```bash
-# Use four workers.
-.venv/bin/python -m features.study --jobs 4
-
-# Use 10 evenly spaced frames per recording for a faster smoke test.
-.venv/bin/python -m features.study --frames 10
-
-# Rebuild simulations and feature scores. Existing source extraction is kept.
-.venv/bin/python -m features.study --force
-```
-
-To rebuild everything, delete `out/` and run the command again. Do not delete `data/`.
-
-## Output layout
-
-All generated products from the main pipeline live under `out/`:
+## Layout
 
 ```text
-out/
-├── source/<bag>/                   # extracted RGB, depth, timestamps, gyro, accel
-├── simulation/
-│   ├── axis/<bag>/<motion>/        # one-axis simulated frame pairs
-│   └── combined/<bag>/             # shared six-DoF motion
-└── feature/
-    ├── axis/
-    │   ├── batches/                # per-bag, per-motion scores
-    │   ├── analysis.md
-    │   ├── axis_summary.csv
-    │   └── trials.csv
-    ├── combined/
-    │   ├── batches/                # per-recording scores
-    │   ├── analysis.md
-    │   ├── recordings_summary.csv
-    │   └── per_source_frame.csv
-    ├── figures/                    # final SVG figures
-    ├── logs/
-    └── report.md                   # optional, manually written from the generated evidence
+src/extract/                 bag extraction; no resampling or pairing
+src/channels/rgbd/           descriptors, pose, simulation, reliability, trajectory
+src/channels/imu/            IMU IO, integration, and alignment fit
+src/channels/sfm/            reserved; no RGB-only SfM pipeline
+src/channels/geometry.py     shared pose geometry
+src/channels/calibration.py  stored D455f matrices
+scripts/analysis/            numeric studies
+scripts/plot/                redraw saved tables
+scripts/dev/                 preview and frame samples
+preview                      `python preview` entry
 ```
 
-The pipeline never needs `dataset/`. That directory belongs to older standalone commands and
-scripts described under **Individual tools**.
+Scripts call channels. Channels call extract. `channels.imu` does not import `channels.rgbd`.
+Plot modules redraw saved tables and do not extract, fit, or estimate a pose on import.
 
-## Experiment
-
-Fifteen grass recordings are used in the current run. Thirty evenly spaced source frames from
-each recording are paired with simulated views of a rigid plane. The simulator writes the exact
-homography, camera rotation, translation, and planar depth, so all four methods are tested against
-the same answer. A match is correct when it is within 3 px of its homography position.
-
-There are two complementary experiments:
-
-1. **One axis at a time:** roll, pitch, yaw, x, y, and z, each at three magnitudes. This ranks
-   which camera motions are difficult.
-2. **Combined motion:** every recording receives the same translation `(0.05, 0.03, 0.10) m` and
-   rotation `(5, 10, 20) deg`. Bag gyro divides the recordings into a camera that was still or
-   moving when the source images were captured. This compares takes; it cannot rank axes.
-
-Match selection is shared across methods: mutual nearest neighbours, Lowe ratio 0.8, then
-homography RANSAC at 3 px. Two-frame pose uses source planar depth, EPnP-RANSAC at 2 px with at
-least 6 inliers, and iterative refinement. It is a two-view result, not a trajectory, and the
-solver does not use IMU.
-
-### Descriptor settings
-
-The current run is a comparison at fixed starting settings, not a parameter search:
-
-- **ORB:** OpenCV defaults (`ORB_create()`), including at most 500 points.
-- **SIFT:** OpenCV defaults (`SIFT_create()`), with no explicit point cap.
-- **HOG:** at most 500 Shi-Tomasi corners, a 32×32 patch, 8×8 cells, and 9 orientation bins.
-- **BFM:** the same corners and patch as HOG, using Bessel–Fourier magnitudes through order 5.
-
-BFM order and the shared Lowe threshold are important follow-up experiments. Changing a shared
-selection threshold for only one method would no longer be the same operating-point comparison.
-
-## Current findings
-
-- **SIFT is the most stable baseline.** It returns a pose in every tested cell, with typical
-  rotation error around 0.01° in the combined-motion experiment.
-- **BFM is conditional.** It remains strong under in-plane yaw, but at `z = 0.2 m` its precision
-  falls to 0.306 and pose success to 0.80. Order 5 is only one operating point.
-- **ORB usually returns a pose, but with larger error.** Its match precision is 0.104 lower on
-  moving-camera recordings than on still-camera recordings.
-- **HOG handles large roll and pitch but fails on large yaw.** At yaw 20° it retains essentially
-  no selected correct matches and pose success is 0.
-- **Planar x/y translation is generally easiest.** Large out-of-plane rotation, HOG yaw, and BFM
-  scale change are the main stress cases.
-
-These findings are conditional. The simulation treats grass as a rigid plane; wind and other
-non-rigid vegetation motion are absent. Still and moving groups contain different recordings, so
-scene content is confounded with camera motion. Frame-bootstrap intervals do not capture the
-uncertainty of filming a different lawn.
-
-Detailed results:
-
-- `out/feature/report.md`: readable feature-comparison report
-- `out/feature/axis/analysis.md`: complete one-axis tables and conclusions
-- `out/feature/combined/analysis.md`: moving-versus-still analysis
-- `out/feature/figures/`: final figures
-
-## Data extraction and timestamps
-
-The main pipeline extracts each bag to `out/source/<bag>/`. The extractor reads rosbag2 `topics`
-and `messages` and decodes CDR directly; ROS 2 and a sibling `metadata.yaml` are not required.
-Required streams are RGB, depth, gyro, and accel.
-
-Extraction preserves the original samples. It does not resample, interpolate, pair, or drop
-frames. RGB is written as lossless PNG and depth as lossless 16-bit grayscale PNG. Depth in
-metres is `pixel * depth_units`; for the current recordings `depth_units` is 0.001.
-
-Timestamp columns have different meanings:
-
-- `timestamp_ns`: rosbag message time, preserved exactly
-- `header_stamp_ns`: ROS message-header time
-- `global_timestamp`: original RealSense global-time text in milliseconds
-- `global_timestamp_ns`: integer conversion of global time; use this to align sensors
-- `system_time`: RealSense host-clock text
-- `metadata`: complete per-frame RealSense metadata
-
-Do not align sensors by image index. The extractor prints nearest-sample timing offsets only as
-diagnostics.
-
-To inspect one bag independently:
+## Setup
 
 ```bash
-.venv/bin/python -m extract_bag data/20260926_102608b.db3 \
-  --output out/source/20260926_102608b \
-  --preview
-```
-
-`--preview` requires the bootstrapped environment so `ffmpeg` is available. The video is for
-inspection only; it does not replace the PNG files and timestamp tables.
-
-## Source guide
-
-- `src/extract_bag/`: lossless RealSense rosbag2 extraction
-- `src/simulate/`: planar camera simulation and ground-truth geometry
-- `src/features/{orb,sift,hog,bfm}/`: descriptor implementations
-- `src/features/selection.py`: Lowe-ratio and homography-RANSAC selection
-- `src/features/vo.py`: depth back-projection, EPnP-RANSAC, refinement, and pose error
-- `src/features/simulator.py`: one-batch match and pose scoring
-- `src/features/transport.py`: one-axis aggregation
-- `src/features/recordings.py`: combined-motion and gyro analysis
-- `src/features/study.py`: parallel end-to-end entry point
-- `src/features/progress.py`: terminal progress display
-- `src/simulate/simulator.md`: simulator coordinate frames and batch format
-
-## Individual tools
-
-The main study command is recommended. The following commands are useful for small experiments.
-Their defaults still use `dataset/`, which is also ignored by git.
-
-Extract one bag using the extractor's legacy default output:
-
-```bash
-.venv/bin/python -m extract_bag data/20260926_102608b.db3
-```
-
-Run the controlled 2-D affine benchmark:
-
-```bash
-.venv/bin/python -m features.synthetic dataset/20260926_102608b
-```
-
-Generate and score one custom six-DoF simulation batch:
-
-```bash
-.venv/bin/python -m simulate dataset/20260926_102608b \
-  --out dataset/example_sim \
-  --frame 0 \
-  --height 1.0 \
-  --samples 6 \
-  --motion-xyz 0.05 0.03 0.00 \
-  --motion-rpy 0 0 0 \
-  --sigma-xyz 0.02 0.02 0.03 \
-  --sigma-rpy 3 3 5 \
-  --seed 1
-.venv/bin/python -m features.simulator dataset/example_sim
-```
-
-Legacy complete scripts:
-
-```bash
-sh scripts/run_axis_sweep.sh
-sh scripts/run_recording_study.sh 30
-```
-
-Those scripts write under `dataset/`; they are separate from the `out/` layout.
-
-## Development
-
-Bootstrap and activate the environment:
-
-```bash
-sh scripts/bootstrap_venv.sh
+sh scripts/dev/bootstrap_venv.sh
 source .venv/bin/activate
 ```
 
-The script installs the project in editable mode plus Ruff and Pyright. In Cursor, select
-`.venv/bin/python` as the workspace interpreter. Ruff uses a 100-character line length and
-Pyright runs in strict mode.
+The environment is editable and includes Poe, Ruff, and Pyright. In Cursor, select
+`.venv/bin/python`. Python 3.11 or newer is required.
 
-Before handing off a code change:
+Every task is `poe <task>` or the same `python -m` module. Extra arguments are forwarded.
+
+| Poe task | Module | Default output |
+|---|---|---|
+| `extract` | `extract` | `out/extract/<recording>/` |
+| `preview` | `scripts.dev.preview` | terminal; `python preview` is the same entry |
+| `rgbd-benchmark` | `scripts.analysis.rgbd.method.benchmark` | `out/simulation/rgbd/`, `out/analysis/rgbd/method/`, `out/plots/benchmark/` |
+| `rgbd-match` | `scripts.analysis.rgbd.method.match` | `out/analysis/rgbd/method/match/<recording>/` |
+| `rgbd-pose` | `scripts.analysis.rgbd.pose` | `out/analysis/rgbd/pose/<recording>/` |
+| `rgbd-trajectory` | `scripts.analysis.rgbd.trajectory.odometry` | `out/analysis/rgbd/trajectory/odometry/<recording>/` |
+| `revisit-pose` | `scripts.analysis.rgbd.trajectory.revisit_pose` | beside the dataset, or `--out` |
+| `loop` | `scripts.analysis.rgbd.trajectory.loop` | `out/analysis/rgbd/trajectory/loop/` (RGB-D only) |
+| `synthetic-loop` | `scripts.analysis.rgbd.trajectory.synthetic_loop` | `out/analysis/rgbd/trajectory/synthetic_loop/` |
+| `reliability-score` | `scripts.analysis.rgbd.reliability.score` | `out/analysis/rgbd/reliability/<recording>/` |
+| `reliability-validate` | `scripts.analysis.rgbd.reliability.validate` | `out/analysis/rgbd/reliability/validation/` |
+| `imu-pairs` | `scripts.analysis.imu.pairs` | `out/analysis/imu/pairs/<recording>/` |
+| `imu-trajectory` | `scripts.analysis.imu.trajectory` | `out/analysis/imu/trajectory/<recording>/` |
+| `align` | `scripts.analysis.visual_inertial.align` | `out/analysis/visual_inertial/alignment/<recording>/` |
+| `compare-motion` | `scripts.analysis.visual_inertial.compare_pairs` | `out/analysis/visual_inertial/compare_pairs/<run>/` |
+| `compare-trajectories` | `scripts.analysis.visual_inertial.compare_trajectories` | `out/analysis/visual_inertial/compare_trajectories/` |
+| `wind-trajectory` | `scripts.analysis.visual_inertial.wind_trajectory` | `out/analysis/visual_inertial/wind_trajectory/` |
+| `simulate-motion` | `scripts.analysis.rgbd.simulate_motion` | the directory passed to `--out` |
+| `plot-matches` | `scripts.plot.matches` | beside `--input`, or `--out` |
+| `plot-benchmark` | `scripts.plot.benchmark` | `--out` |
+| `plot-motion` | `scripts.plot.motion` | beside `--input`, or `--out` |
+| `plot-trajectory` | `scripts.plot.trajectory` | beside `--input`, or `--out` |
+| `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
+| `plot-alignment` | `scripts.plot.alignment` | beside the alignment table, or `--out` |
+
+`poe test`, `poe lint`, and `poe typecheck` run the unit tests, Ruff, and Pyright.
+
+`loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
+accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,
+fits visual-inertial alignment, and writes `aligned_centers.csv`. `imu-trajectory` reuses the
+same `aligned_pairs.csv` and writes `out/analysis/imu/trajectory/<recording>/trajectory.csv`.
+
+## Output tree
+
+`--out` changes the root. The default root is `out/`.
+
+```text
+out/extract/<recording>/
+out/simulation/rgbd/<scenario>/<recording>/
+out/analysis/rgbd/{method,pose,reliability,trajectory}/<run>/
+out/analysis/imu/{pairs,trajectory}/<run>/
+out/analysis/visual_inertial/{alignment,compare_pairs,compare_trajectories,wind_trajectory}/<run>/
+out/plots/<producer>/<run>/
+out/dev/previews/<recording>/
+```
+
+A one-bag benchmark writes `out/simulation/rgbd/single/<id>/` and
+`out/analysis/rgbd/method/single/<id>/`, and copies figures to `out/plots/benchmark/single/<id>/`.
+Score tables stay at `<batch>/features/simulator/results.csv`.
+
+## Quick start
 
 ```bash
-ruff check src tests
-ruff format --check src tests
-pyright
-python -m unittest discover
+poe extract data/20260926_102608b.db3
+poe rgbd-benchmark --bag 20260926_102608b --frames 3
+```
+
+Poe forwards the arguments after the task name:
+
+```bash
+poe extract data/20260926_102608b.db3
+python -m scripts.analysis.rgbd.method.benchmark --bag 20260926_102608b --frames 3
+```
+
+Extraction keeps every sample. It does not resample, pair, or drop frames. RGB is lossless PNG
+and depth is lossless 16-bit PNG. Depth in metres is `pixel * depth_units` (0.001 on these
+recordings). Align sensors with `global_timestamp_ns`, not with row index.
+
+An extract is reused when `rgb_timestamps.csv` exists. A simulation is reused when its ground
+truth uses the same source frames. A score is reused when `results.csv` is newer than that
+simulation. `--force` rebuilds simulations and scores and leaves the extract in place.
+
+## Pose and IMU
+
+Two-frame pose uses `P_b = R_ba @ P_a + t_ba`. The camera center is `-R.T @ t`. A trajectory
+chains `T_ba @ T_a0`. IMU integration is `r10_transpose_vseq`. Extrinsics are applied once.
+PnP uses a 2 px RANSAC threshold. Homography verification uses 3 px. Those thresholds stay
+separate.
+
+`channels/calibration.py` keeps both stored matrices. `COLOR_TO_IMU` is the matrix recorded for
+the color camera. The other is `DEPTH_TO_IMU @ inv(DEPTH_TO_COLOR)`. Their rotations match.
+Their translations differ by at most about 0.12 mm.
+
+Reliability modes are `off`, `residual`, `spatial`, and `random`.
+Synthetic loop routes are `exact`, `near`, and `open`.
+
+`imu-trajectory`, `compare-trajectories`, and `compare-motion` use that whole-sequence
+alignment. `loop` stays RGB-D. The per-pair IMU estimator still accepts `--v0`.
+
+## Experiment
+
+Thirty evenly spaced source frames from each recording are paired with simulated views of a
+rigid plane. Ground truth is the simulator homography, so every descriptor is scored on the
+same answer. A match is correct when it is within 3 px of that position.
+
+1. One axis at a time: roll, pitch, yaw, x, y, and z, each at three magnitudes.
+2. Combined motion: translation `(0.05, 0.03, 0.10) m` and rotation `(5, 10, 20) deg` on every
+   recording. Bag gyro labels the source take as still or moving. That comparison does not rank
+   axes.
+
+Match selection is shared: mutual nearest neighbours, Lowe ratio 0.8, then homography RANSAC at
+3 px. Pose uses source planar depth and EPnP-RANSAC at 2 px with at least 6 inliers.
+
+- ORB: OpenCV defaults, at most 500 points.
+- SIFT: OpenCV defaults, no explicit point cap.
+- HOG: at most 500 Shi-Tomasi corners, a 32×32 patch, 8×8 cells, 9 orientation bins.
+- BFM: the same corners and patch, Bessel–Fourier magnitudes through order 5.
+
+## Current findings
+
+- SIFT is the most stable baseline. It returns a pose in every tested cell, with typical
+  rotation error around 0.01° in the combined-motion experiment.
+- BFM is conditional. It remains strong under in-plane yaw, but at `z = 0.2 m` its precision
+  falls to 0.306 and pose success to 0.80. Order 5 is one operating point.
+- ORB usually returns a pose, with larger error. Its match precision is 0.104 lower on
+  moving-camera recordings than on still-camera recordings.
+- HOG handles large roll and pitch and fails on large yaw. At yaw 20° pose success is 0.
+- Planar x/y translation is the easier motion. Large out-of-plane rotation, HOG yaw, and BFM
+  scale change are the stress cases.
+
+The simulation treats grass as a rigid plane. Wind is a separate reliability study. Still and
+moving groups contain different recordings, so scene content is mixed with camera motion.
+The written reports are under `report/`.
+
+## Loop recordings
+
+Frame-to-frame RGB-D VO is chained from the first frame to the last (SIFT, reliability `off`,
+stride 1). The labeled revisit and the last frame are read from that trajectory.
+
+| Recording | Compared frames | Label |
+|---|---|---|
+| `20261026_172644` | 0→654, 0→697 (last) | reviewed visual return to the start |
+| `20261030_174818` | 0→552, 0→632 (last) | assumed loop; frame 552 shows the start area |
+| `20261030_174702` | 0→959 (last) | assumed loop; return to the start not located |
+
+Frames come from `data/recording_labels/revisits.csv`. A missing bag is extracted into
+`out/extract/<recording>/`.
+
+```bash
+python -m scripts.analysis.rgbd.trajectory.loop --list
+python -m scripts.analysis.rgbd.trajectory.loop --bag 20261026_172644
+python -m scripts.analysis.rgbd.trajectory.synthetic_loop --out out/analysis/rgbd/trajectory/synthetic_loop
+```
+
+## What is committed
+
+Commit code, tests, documentation, `report/` sources, and `data/recording_labels/`. Do not
+commit `data/*.db3` or anything under `out/`.
+
+## Checks
+
+```bash
+poe test
+poe lint
+poe typecheck
+ruff format --check src scripts tests preview
+git diff --check
 ```

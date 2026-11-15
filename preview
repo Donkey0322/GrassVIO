@@ -1,0 +1,8 @@
+"""Play a recording. Implementation: scripts.dev.preview."""
+
+from __future__ import annotations
+
+from scripts.dev.preview import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

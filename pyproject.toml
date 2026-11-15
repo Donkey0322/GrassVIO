@@ -6,21 +6,74 @@ build-backend = "setuptools.build_meta"
 name = "grassvio"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["imageio-ffmpeg", "opencv-python-headless<5", "scipy"]
+dependencies = [
+    "imageio-ffmpeg",
+    "matplotlib",
+    "numpy",
+    "opencv-python-headless<5",
+    "scipy",
+]
+
+[project.optional-dependencies]
+dev = [
+    "poethepoet",
+    "pyright==1.1.414",
+    "ruff==0.16.10",
+    "scipy-stubs",
+]
+
+[tool.setuptools.package-dir]
+"" = "src"
+scripts = "scripts"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["src", "."]
+include = ["extract*", "channels*", "scripts*"]
+exclude = ["tests*"]
+
+[tool.poe.tasks]
+extract = { cmd = "python -m extract", help = "Extract RGB, depth, and IMU streams" }
+preview = { cmd = "python -m scripts.dev.preview", help = "Preview a recording" }
+rgbd-benchmark = { cmd = "python -m scripts.analysis.rgbd.method.benchmark", help = "Benchmark four descriptors" }
+rgbd-match = { cmd = "python -m scripts.analysis.rgbd.method.match", help = "Match two extracted frames" }
+rgbd-pose = { cmd = "python -m scripts.analysis.rgbd.pose", help = "Estimate two-frame RGB-D poses" }
+rgbd-trajectory = { cmd = "python -m scripts.analysis.rgbd.trajectory.odometry", help = "Chain RGB-D poses" }
+revisit-pose = { cmd = "python -m scripts.analysis.rgbd.trajectory.revisit_pose", help = "Estimate a labeled revisit pose" }
+loop = { cmd = "python -m scripts.analysis.rgbd.trajectory.loop", help = "Report loop drift" }
+synthetic-loop = { cmd = "python -m scripts.analysis.rgbd.trajectory.synthetic_loop", help = "Compare exact, near, and open synthetic loops" }
+reliability-score = { cmd = "python -m scripts.analysis.rgbd.reliability.score", help = "Score tracked points" }
+reliability-validate = { cmd = "python -m scripts.analysis.rgbd.reliability.validate", help = "Validate reliability on wind scenes" }
+imu-pairs = { cmd = "python -m scripts.analysis.imu.pairs", help = "Estimate inter-frame IMU motion" }
+imu-trajectory = { cmd = "python -m scripts.analysis.imu.trajectory", help = "IMU trajectory from the SIFT visual-inertial alignment" }
+align = { cmd = "python -m scripts.analysis.visual_inertial.align", help = "Fit visual-inertial alignment" }
+compare-motion = { cmd = "python -m scripts.analysis.visual_inertial.compare_pairs", help = "Compare RGB-D and IMU motion" }
+compare-trajectories = { cmd = "python -m scripts.analysis.visual_inertial.compare_trajectories", help = "Compare accumulated RGB-D and IMU trajectories" }
+wind-trajectory = { cmd = "python -m scripts.analysis.visual_inertial.wind_trajectory", help = "Compare trajectories with and without wind" }
+simulate-motion = { cmd = "python -m scripts.analysis.rgbd.simulate_motion", help = "Simulate a known planar motion" }
+plot-matches = { cmd = "python -m scripts.plot.matches", help = "Redraw saved matches" }
+plot-benchmark = { cmd = "python -m scripts.plot.benchmark", help = "Redraw benchmark charts from saved tables" }
+plot-motion = { cmd = "python -m scripts.plot.motion", help = "Plot saved motion tables" }
+plot-trajectory = { cmd = "python -m scripts.plot.trajectory", help = "Redraw a saved trajectory" }
+plot-reliability = { cmd = "python -m scripts.plot.reliability", help = "Redraw a saved reliability table" }
+plot-alignment = { cmd = "python -m scripts.plot.alignment", help = "Redraw a saved visual-inertial alignment" }
+test = { cmd = "python -m unittest discover -s tests -t .", help = "Run unit tests" }
+lint = { cmd = "ruff check src scripts tests preview", help = "Run Ruff" }
+typecheck = { cmd = "pyright", help = "Run strict type checks" }
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src"]
+src = ["src", "scripts", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["extract", "channels", "scripts"]
+
 [tool.pyright]
-include = ["src"]
+include = ["src", "scripts", "tests", "preview"]
+extraPaths = ["src"]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
 venvPath = "."
