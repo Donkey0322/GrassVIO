@@ -2,12 +2,10 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
 """IMU versus RGB-D motion on reviewed moving clips with no visible wind.
 
-Translation is the distance between camera centers from ``imu.trajectory``.
-Velocity is zero once on a reviewed stationary interval before the clip and
-is then carried. A clip without that interval still shows the RGB-D
-translation and leaves the IMU translation blank.
+IMU translation is the whole-sequence SIFT visual-inertial alignment. A pair
+the alignment does not cover stays blank.
 
-    .venv/bin/python scripts/carried_motion_comparison.py \
+    .venv/bin/python -m scripts.analysis.visual_inertial.compare_pairs \
         --out out/analysis/visual_inertial/compare_pairs
 """
 
@@ -29,7 +27,6 @@ REPO = repo_root()
 SRC = REPO / "src"
 
 
-from channels.imu.integration.trajectory import ImuPose, center_displacement_m  # noqa: E402
 from channels.rgbd.method.errors import FeatureError  # noqa: E402
 from channels.rgbd.method.registry import METHOD_NAMES, match_method  # noqa: E402
 from channels.rgbd.method.selection import select_matches  # noqa: E402
@@ -37,7 +34,6 @@ from channels.rgbd.pose.depth_alignment import align_depth_to_color  # noqa: E40
 from channels.rgbd.pose.pnp import RANSAC_PX, rotation_angle_deg  # noqa: E402
 from channels.rgbd.trajectory.odometry import (  # noqa: E402
     camera_center,
-    load_recording_imu,
     read_frames,
 )
 from extract.frames import Frame, read_gray  # noqa: E402
@@ -49,21 +45,12 @@ from scripts.analysis.visual_inertial.align import (  # noqa: E402
     ALIGNED_NOTE,
     ensure_alignment,
 )
-from scripts.analysis.visual_inertial.assumed_velocity import (  # noqa: E402
-    ASSUMED_METHOD,
-    integrate_assumed_zero,
-    integrate_carried,
-)
 from scripts.analysis.visual_inertial.carried import (  # noqa: E402
     AdjacentStep,
     ClipMotion,
     clip_motion,
     moving_no_wind_clips,
 )
-from scripts.analysis.visual_inertial.initial_velocity import (  # noqa: E402
-    RGBD_METHOD,
-    estimate_rgbd_initial_velocity,
-)  # noqa: E402
 
 EXPLICIT = "20260926_155419"
 CSV_FIELDS = (
@@ -88,11 +75,6 @@ CSV_FIELDS = (
     "initialization_frame",
     "imu_translation_reason",
     "imu_translation_legend",
-    "initial_vx_m_s",
-    "initial_vy_m_s",
-    "initial_vz_m_s",
-    "velocity_source_pair",
-    "velocity_dt_s",
 )
 
 
@@ -106,9 +88,6 @@ class Job:
     initialization_frame: int | None = None
     initialization_text: str = ""
     translation_legend: str = ""
-    initial_velocity_m_s: tuple[float, float, float] | None = None
-    velocity_pair: tuple[int, int] | None = None
-    velocity_dt_s: float | None = None
     missing_reasons: dict[int, str] = field(default_factory=dict)
 
 
@@ -128,7 +107,6 @@ def _jobs(
     rows: list[SegmentRow],
     source: Path,
     extra_recordings: tuple[str, ...] = (EXPLICIT,),
-    velocity_mode: str | None = None,
 ) -> list[Job]:
     chosen: list[tuple[SegmentRow, str]] = [
         (row, "reviewed moving camera, no visible wind") for row in moving_no_wind_clips(rows)
@@ -142,7 +120,7 @@ def _jobs(
     for row, reason in chosen:
         dataset = source / row.recording
         frames = _frames(dataset, row.start_frame, row.end_frame)
-        jobs.append(_make_job(row, reason, frames, rows, dataset, velocity_mode))
+        jobs.append(_make_job(row, reason, frames, rows, dataset))
     return jobs
 
 
@@ -150,7 +128,6 @@ def _recording_job(
     rows: list[SegmentRow],
     source: Path,
     recording: str,
-    velocity_mode: str | None,
 ) -> Job:
     """One recording over every RGB frame, including an uncertain wind label."""
     matched = [row for row in rows if row.recording == recording]
@@ -174,7 +151,6 @@ def _recording_job(
         frames,
         rows,
         dataset,
-        velocity_mode,
     )
 
 
@@ -184,42 +160,10 @@ def _make_job(
     frames: tuple[Frame, ...],
     rows: list[SegmentRow],
     dataset: Path,
-    velocity_mode: str | None,
 ) -> Job:
     motion = clip_motion(dataset, frames, rows)
-    mode = "reviewed_stationary" if motion.translation_available else "unavailable"
-    init_frame = motion.stationary_start
-    text = motion.velocity_source
-    legend = ""
-    velocity: tuple[float, float, float] | None = None
-    pair: tuple[int, int] | None = None
-    dt: float | None = None
-    reasons: dict[int, str] = {}
-    if velocity_mode == "zero" and not motion.translation_available:
-        motion, mode, init_frame, text, legend = _assumed_motion(dataset, frames, motion)
-        if mode == ASSUMED_METHOD:
-            velocity = (0.0, 0.0, 0.0)
-    elif velocity_mode == "rgbd" and not motion.translation_available:
-        motion, mode, init_frame, text, legend, velocity, pair, dt = _rgbd_motion(
-            dataset, frames, motion
-        )
-    elif velocity_mode is None:
-        motion, mode, text, legend, reasons = _aligned_motion(dataset, frames, motion)
-        init_frame = None
-    return Job(
-        row,
-        reason,
-        frames,
-        motion,
-        mode,
-        init_frame,
-        text,
-        legend,
-        velocity,
-        pair,
-        dt,
-        reasons,
-    )
+    motion, mode, text, legend, reasons = _aligned_motion(dataset, frames, motion)
+    return Job(row, reason, frames, motion, mode, None, text, legend, reasons)
 
 
 def _aligned_motion(
@@ -259,145 +203,12 @@ def _aligned_motion(
     return updated, ALIGNED_METHOD, ALIGNED_NOTE, ALIGNED_LEGEND, reasons
 
 
-def _assumed_motion(
-    dataset: Path,
-    frames: tuple[Frame, ...],
-    motion: ClipMotion,
-) -> tuple[ClipMotion, str, int | None, str, str]:
-    """Keep the gyro rotation and fill translation from one zero-velocity start."""
-    readings = load_recording_imu(dataset)
-    if readings is None:
-        text = "gyro.csv or accel.csv is missing, so the assumed position path is unavailable."
-        return motion, "unavailable", None, text, ""
-    assumed, text = integrate_assumed_zero(frames, readings[0], readings[1], enabled=True)
-    if assumed is None:
-        return motion, "unavailable", None, text, ""
-    steps = _translation_steps(motion, frames, assumed.poses, assumed.frame)
-    updated = replace(
-        motion,
-        translation_available=any(step.translation_mm is not None for step in steps),
-        stationary_start=None,
-        stationary_end=None,
-        velocity_source=text,
-        steps=steps,
-    )
-    legend = f"IMU (assumed zero initial velocity at frame {assumed.frame})"
-    return updated, ASSUMED_METHOD, assumed.frame, text, legend
-
-
-def _translation_steps(
-    motion: ClipMotion,
-    frames: tuple[Frame, ...],
-    poses: dict[int, ImuPose],
-    start_frame: int,
-) -> tuple[AdjacentStep, ...]:
-    steps: list[AdjacentStep] = []
-    for step, left, right in zip(motion.steps, frames[:-1], frames[1:], strict=True):
-        translation = None
-        if (
-            left.index >= start_frame
-            and left.global_timestamp_ns in poses
-            and right.global_timestamp_ns in poses
-        ):
-            translation = (
-                center_displacement_m(
-                    poses[left.global_timestamp_ns],
-                    poses[right.global_timestamp_ns],
-                )
-                * 1000.0
-            )
-        steps.append(AdjacentStep(step.source_index, step.rotation_deg, translation))
-    return tuple(steps)
-
-
-def _rgbd_motion(
-    dataset: Path,
-    frames: tuple[Frame, ...],
-    motion: ClipMotion,
-) -> tuple[
-    ClipMotion,
-    str,
-    int | None,
-    str,
-    str,
-    tuple[float, float, float],
-    tuple[int, int],
-    float,
-]:
-    """One SIFT velocity, shared by every descriptor. A failed pose is an error."""
-    readings = load_recording_imu(dataset)
-    if readings is None:
-        raise FeatureError(
-            "gyro.csv or accel.csv is missing, so an RGB-D initial velocity cannot be integrated."
-        )
-    estimate = estimate_rgbd_initial_velocity(dataset, frames, readings[0], readings[1])
-    velocity = (
-        float(estimate.velocity_m_s[0]),
-        float(estimate.velocity_m_s[1]),
-        float(estimate.velocity_m_s[2]),
-    )
-    pair = (estimate.source_frame, estimate.target_frame)
-    dt = estimate.dt_s
-    detail = estimate.text + " ORB, SIFT, HOG, and BFM share this one IMU curve."
-    assumed, text = integrate_carried(
-        frames,
-        readings[0],
-        readings[1],
-        initial_velocity_m_s=np.asarray(velocity, dtype=np.float64),
-    )
-    if assumed is None:
-        raise FeatureError(f"{text} RGB-D initial velocity was not replaced with zero.")
-    if pair[0] != assumed.frame:
-        raise FeatureError(
-            f"The RGB-D velocity was estimated on frames {pair[0]}→{pair[1]}, "
-            f"but integration starts at frame {assumed.frame}."
-        )
-    successor = next(frame for frame in frames if frame.index == pair[1])
-    if successor.global_timestamp_ns not in assumed.poses:
-        raise FeatureError(
-            f"Frames {pair[0]}→{pair[1]} are not both inside the IMU integral, "
-            "so the RGB-D initial velocity was not applied."
-        )
-    steps = _translation_steps(motion, frames, assumed.poses, assumed.frame)
-    note = f"{text} {detail}"
-    updated = replace(
-        motion,
-        translation_available=any(step.translation_mm is not None for step in steps),
-        stationary_start=None,
-        stationary_end=None,
-        velocity_source=note,
-        steps=steps,
-    )
-    legend = f"IMU (RGB-D initial velocity at frame {assumed.frame})"
-    return updated, RGBD_METHOD, assumed.frame, note, legend, velocity, pair, dt
-
-
 def _translation_reason(job: Job, source_index: int, translation_mm: float | None) -> str:
     if translation_mm is not None:
         return ""
-    if (
-        job.initialization_mode in {ASSUMED_METHOD, RGBD_METHOD}
-        and job.initialization_frame is not None
-        and source_index < job.initialization_frame
-    ):
-        if job.initialization_mode == RGBD_METHOD:
-            return (
-                f"IMU translation is blank. The RGB-D initial velocity is set once at frame "
-                f"{job.initialization_frame} and carried forward. This pair starts at frame "
-                f"{source_index}, before that initialization."
-            )
-        return (
-            f"IMU translation is blank. Velocity is set to zero once at frame "
-            f"{job.initialization_frame} and carried forward. This pair starts at frame "
-            f"{source_index}, before that initialization."
-        )
     if job.initialization_mode == ALIGNED_METHOD:
         return job.missing_reasons.get(
             source_index, "No visual-inertial alignment pose for this RGB timestamp pair."
-        )
-    if job.initialization_mode in {ASSUMED_METHOD, RGBD_METHOD}:
-        return (
-            "IMU translation is unavailable because this pair is outside the integrated coverage."
         )
     return job.motion.velocity_source
 
@@ -470,18 +281,6 @@ def _depth(
     if image is None:
         return None, "missing_depth"
     return image, ""
-
-
-def _velocity_fields(job: Job) -> dict[str, str]:
-    velocity = job.initial_velocity_m_s
-    pair = job.velocity_pair
-    return {
-        "initial_vx_m_s": "" if velocity is None else _fmt(velocity[0], 8),
-        "initial_vy_m_s": "" if velocity is None else _fmt(velocity[1], 8),
-        "initial_vz_m_s": "" if velocity is None else _fmt(velocity[2], 8),
-        "velocity_source_pair": "" if pair is None else f"{pair[0]}-{pair[1]}",
-        "velocity_dt_s": "" if job.velocity_dt_s is None else _fmt(job.velocity_dt_s, 9),
-    }
 
 
 def _fmt(value: float | None, digits: int) -> str:
@@ -557,7 +356,6 @@ def _pose_clip(
                         job, left.index, step.translation_mm
                     ),
                     "imu_translation_legend": job.translation_legend,
-                    **_velocity_fields(job),
                 }
             )
         posed = counts[method]
@@ -583,34 +381,22 @@ def _report(
         "The RANSAC threshold is 2 px.",
         "",
         "IMU translation is the distance between adjacent camera centers, in millimetres.",
-        "With a reviewed stationary interval, gyro bias and gravity come from that",
-        "interval and velocity is zero once there. Without that interval,",
-        "`--initial-velocity zero` and `--assume-zero-initial-velocity` set velocity",
-        "to zero once at the first RGB frame covered by both gyro and accelerometer.",
-        "`--initial-velocity rgbd` uses one SIFT pose on the next frame pair as a",
-        "shared initial velocity. Both modes use the same IMU samples, initialization",
-        "time, gravity estimate, and bias. Gravity is the mean specific force over",
-        "the next 0.5 s. That window is not known to be still, so the position is",
-        "an estimate. Each plotted point is one RGB pair.",
+        "The IMU series is visual-inertial alignment to the whole-sequence SIFT RGB-D poses.",
+        "The gap is post-alignment agreement. A pair the alignment does not cover stays blank.",
         "The per-pair Basic method is unchanged and is still the reliability scorer.",
         "It is not the translation drawn here.",
-        "With neither velocity flag, the IMU series is visual-inertial alignment to the",
-        "whole-sequence SIFT RGB-D poses. The gap is post-alignment agreement.",
         "",
         "## Which clips have an IMU translation",
         "",
     ]
     if usable:
-        lines.append(f"{len(usable)} clip(s) have a carried IMU translation.")
+        lines.append(f"{len(usable)} clip(s) have an aligned IMU translation.")
     else:
-        lines.append(
-            "No evaluated clip has a usable IMU translation. "
-            "None has a reviewed stationary interval before the motion."
-        )
+        lines.append("No evaluated clip has a usable aligned IMU translation.")
     lines.extend(
         [
             "",
-            "| recording | frames | why included | IMU translation | initial velocity |",
+            "| recording | frames | why included | IMU translation | source |",
             "|---|---|---|---|---|",
         ]
     )
@@ -630,36 +416,7 @@ def _report(
                 f"- {job.row.recording} {job.row.start_frame}-{job.row.end_frame}: "
                 f"{job.motion.coverage}"
             )
-    lines.extend(["", "## Initialization", ""])
-    assumed = [job for job in jobs if job.initialization_mode == ASSUMED_METHOD]
-    if assumed:
-        lines.append(
-            "Where a reviewed stationary interval is missing and "
-            "`--assume-zero-initial-velocity` is set, velocity is zero once at the "
-            "first RGB frame covered by both the gyroscope and the accelerometer. "
-            "It is then integrated forward and kept. Gravity is the mean specific "
-            "force over the following 0.5 s. The camera is not known to be still in "
-            "that window, so the position is an estimate, not a ground-truth reference."
-        )
-        lines.append("")
-    if any(job.initialization_mode == ALIGNED_METHOD for job in jobs):
-        lines.append(ALIGNED_NOTE)
-        lines.append("")
-    if any(job.initialization_mode == RGBD_METHOD for job in jobs):
-        lines.append(
-            "`--initial-velocity rgbd` estimates one shared velocity with SIFT on the "
-            "first covered RGB frame and the next RGB frame. The pose convention is "
-            "P_b = R_ba @ P_a + t_ba, and the camera-center displacement is "
-            "-R_ba.T @ t_ba. COLOR_TO_IMU converts that relative camera pose into the "
-            "IMU frame. The IMU-center displacement divided by the frame timestamp gap "
-            "is the initial velocity in m/s. That value is the average velocity of the "
-            "first interval and approximates the velocity at the start of the interval. "
-            "It is set once; later velocity comes from the integral. ORB, SIFT, HOG, "
-            "and BFM share this IMU curve. The same IMU samples, initialization time, "
-            "gravity estimate, and bias are used as in the zero-velocity mode. If the "
-            "pose fails, the run reports the reason and does not substitute zero velocity."
-        )
-        lines.append("")
+    lines.extend(["", "## Initialization", "", ALIGNED_NOTE, ""])
     for job in jobs:
         frame = "" if job.initialization_frame is None else str(job.initialization_frame)
         filled = sum(step.translation_mm is not None for step in job.motion.steps)
@@ -668,19 +425,6 @@ def _report(
             f"mode={job.initialization_mode}, initialization frame={frame or 'none'}, "
             f"IMU translation on {filled}/{len(job.motion.steps)} frame pairs."
         )
-        if job.initialization_mode == RGBD_METHOD and job.initial_velocity_m_s is not None:
-            vector = ", ".join(f"{item:.8f}" for item in job.initial_velocity_m_s)
-            pair = (
-                "none"
-                if job.velocity_pair is None
-                else (f"{job.velocity_pair[0]}→{job.velocity_pair[1]}")
-            )
-            dt = "none" if job.velocity_dt_s is None else f"{job.velocity_dt_s:.9f}"
-            lines.append(
-                f"  Initial velocity [{vector}] m/s from frames {pair}, dt={dt} s. "
-                "This is the average velocity of that first interval, used as the "
-                "velocity at its start."
-            )
         if job.initialization_text:
             lines.append(f"  {job.initialization_text}")
     lines.extend(["", "## 20260926_155419", ""])
@@ -732,7 +476,9 @@ def _report(
             "## Command",
             "",
             "```bash",
-            (command or ".venv/bin/python scripts/carried_motion_comparison.py").rstrip(),
+            (
+                command or ".venv/bin/python -m scripts.analysis.visual_inertial.compare_pairs"
+            ).rstrip(),
             "```",
             "",
         ]
@@ -747,17 +493,15 @@ def run(
     output: Path,
     extra_recordings: tuple[str, ...] = (EXPLICIT,),
     only_recordings: tuple[str, ...] | None = None,
-    velocity_mode: str | None = None,
     recording: str | None = None,
     command: str | None = None,
-    compare_with: Path | None = None,
 ) -> None:
     output.mkdir(parents=True, exist_ok=True)
     segments = read_segments(labels)
     if recording is not None:
-        jobs = [_recording_job(segments, source, recording, velocity_mode)]
+        jobs = [_recording_job(segments, source, recording)]
     else:
-        jobs = _jobs(segments, source, extra_recordings, velocity_mode)
+        jobs = _jobs(segments, source, extra_recordings)
     if only_recordings is not None:
         wanted = set(only_recordings)
         present = {job.row.recording for job in jobs}
@@ -784,7 +528,7 @@ def run(
             handle.flush()
             posed[(job.row.recording, job.row.start_frame, job.row.end_frame)] = counts
     recorded = command or (
-        ".venv/bin/python scripts/carried_motion_comparison.py \\\n"
+        ".venv/bin/python -m scripts.analysis.visual_inertial.compare_pairs \\\n"
         "  --out out/analysis/visual_inertial/compare_pairs\n"
     )
     (output / "commands.sh").write_text(
@@ -795,16 +539,14 @@ def run(
     from scripts.plot.motion import plot_directory
 
     plot_directory(output)
-    if compare_with is not None:
-        compare_saved(output, compare_with)
     print(f"wrote {pairs_path}")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Compare per-pair RGB-D and continuous-IMU rotation and translation "
-            "on reviewed walks with no visible wind."
+            "Compare per-pair RGB-D rotation and translation with the whole-sequence "
+            "SIFT visual-inertial alignment on reviewed walks with no visible wind."
         )
     )
     parser.add_argument("--list", action="store_true")
@@ -825,38 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="One recording over its full RGB range. An uncertain wind label is allowed.",
     )
-    parser.add_argument(
-        "--assume-zero-initial-velocity",
-        action="store_true",
-        help=(
-            "Same as --initial-velocity zero. Without a reviewed rest, set velocity to "
-            "zero once at the first RGB frame covered by both gyro and accelerometer."
-        ),
-    )
-    parser.add_argument(
-        "--initial-velocity",
-        choices=("zero", "rgbd"),
-        default=None,
-        help=(
-            "Older experiments. zero sets the carried velocity to zero once. rgbd "
-            "estimates one shared velocity from the first covered SIFT pair and does "
-            "not fall back to zero. Omitting both velocity flags uses visual-inertial alignment."
-        ),
-    )
-    parser.add_argument(
-        "--compare-with",
-        type=Path,
-        default=None,
-        help=(
-            "A finished zero or rgbd output directory. After this run, draw the "
-            "three-curve Fig. 6 comparison into the rgbd directory."
-        ),
-    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    velocity_mode, mode_error = _velocity_mode(args)
-    if mode_error is not None:
-        print(f"error: {mode_error}", file=sys.stderr)
-        return 2
     source = args.input or args.source
     clips = moving_no_wind_clips(read_segments(args.labels))
     if args.list:
@@ -892,10 +603,8 @@ def main(argv: list[str] | None = None) -> int:
             args.out,
             extra_recordings=(),
             only_recordings=None if args.all or args.recording else tuple(args.bag),
-            velocity_mode=velocity_mode,
             recording=args.recording,
             command=command,
-            compare_with=args.compare_with,
         )
     except FeatureError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -904,138 +613,15 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _command(args: argparse.Namespace) -> str:
-    parts = [".venv/bin/python scripts/carried_motion_comparison.py"]
+    parts = [".venv/bin/python -m scripts.analysis.visual_inertial.compare_pairs"]
     if args.recording:
         parts.append(f"--recording {args.recording}")
     if args.all:
         parts.append("--all")
     for bag in args.bag or []:
         parts.append(f"--bag {bag}")
-    if args.assume_zero_initial_velocity:
-        parts.append("--assume-zero-initial-velocity")
-    if args.initial_velocity:
-        parts.append(f"--initial-velocity {args.initial_velocity}")
-    if args.compare_with is not None:
-        parts.append(f"--compare-with {args.compare_with}")
     parts.append(f"--out {args.out}")
     return " \\\n  ".join(parts) + "\n"
-
-
-def _velocity_mode(args: argparse.Namespace) -> tuple[str | None, str | None]:
-    chosen = args.initial_velocity
-    if args.assume_zero_initial_velocity and chosen == "rgbd":
-        return None, (
-            "--assume-zero-initial-velocity selects zero initial velocity and "
-            "conflicts with --initial-velocity rgbd."
-        )
-    if args.assume_zero_initial_velocity and chosen is None:
-        chosen = "zero"
-    return chosen, None
-
-
-def compare_saved(left: Path, right: Path) -> Path:
-    """Draw RGB-D, zero-IMU, and RGB-D-IMU steps and write the median summary."""
-    rows_left = _read_pairs(left)
-    rows_right = _read_pairs(right)
-    mode_left = rows_left[0]["initialization_mode"]
-    mode_right = rows_right[0]["initialization_mode"]
-    if {mode_left, mode_right} != {ASSUMED_METHOD, RGBD_METHOD}:
-        raise FeatureError(
-            "The comparison needs one assumed_zero_initial_velocity run and one "
-            f"rgbd_initial_velocity run. Found {mode_left} and {mode_right}."
-        )
-    rgbd_dir = left if mode_left == RGBD_METHOD else right
-    zero_dir = right if rgbd_dir is left else left
-    from scripts.plot.motion import plot_initial_velocity_comparison
-
-    figure = rgbd_dir / "initial_velocity_comparison.png"
-    try:
-        plot_initial_velocity_comparison(zero_dir, rgbd_dir, figure)
-    except ValueError as exc:
-        raise FeatureError(str(exc)) from exc
-    text = _velocity_summary(zero_dir, rgbd_dir, figure)
-    (rgbd_dir / "initial_velocity_comparison.md").write_text(text, encoding="utf-8")
-    print(text, end="" if text.endswith("\n") else "\n")
-    print(f"wrote {figure}")
-    return figure
-
-
-def _read_pairs(path: Path) -> list[dict[str, str]]:
-    table = path / "pairs.csv" if path.is_dir() else path
-    if not table.is_file():
-        raise FeatureError(f"No pairs.csv at {table}")
-    with table.open(newline="", encoding="utf-8") as handle:
-        rows = list(csv.DictReader(handle))
-    if not rows:
-        raise FeatureError(f"{table} has no pair rows")
-    return rows
-
-
-def _velocity_summary(zero_dir: Path, rgbd_dir: Path, figure: Path) -> str:
-    zero_rows = _read_pairs(zero_dir)
-    rgbd_rows = _read_pairs(rgbd_dir)
-    sample = rgbd_rows[0]
-    pair = sample.get("velocity_source_pair", "")
-    excluded = int(pair.split("-", 1)[0]) if pair else None
-    vector = ", ".join(
-        sample.get(name, "") for name in ("initial_vx_m_s", "initial_vy_m_s", "initial_vz_m_s")
-    )
-    shown = pair.replace("-", "→") if pair else "unknown"
-    lines = [
-        "# Initial velocity comparison",
-        "",
-        f"Recording {sample['recording']}.",
-        f"RGB-D initial velocity uses SIFT on frames {shown}.",
-        f"Vector in the initialization IMU frame: [{vector}] m/s.",
-        f"Interval: {sample.get('velocity_dt_s', '')} s.",
-        "This is the average velocity of that first interval, used as the velocity at its start.",
-        "It approximates the starting velocity.",
-        "",
-        "The medians use frame pairs that have an RGB-D translation and an IMU translation",
-        "in both modes. The pair used to estimate the initial velocity is excluded.",
-        "Each value is the median absolute difference between that method's RGB-D step",
-        "and the IMU step, in millimetres. A smaller difference means the two estimates",
-        "agree more closely. Accuracy still needs an independent reference.",
-        "",
-        "| method | pairs | median abs RGB-D minus zero IMU (mm) | "
-        "median abs RGB-D minus RGB-D IMU (mm) |",
-        "|---|---:|---:|---:|",
-    ]
-    zero_by_key = {(row["method"], row["pair_index"]): row for row in zero_rows}
-    for method in METHOD_NAMES:
-        zero_gaps: list[float] = []
-        rgbd_gaps: list[float] = []
-        for row in rgbd_rows:
-            if row["method"] != method:
-                continue
-            if excluded is not None and int(row["pair_index"]) == excluded:
-                continue
-            other = zero_by_key.get((method, row["pair_index"]))
-            if other is None:
-                continue
-            visual = row.get("visual_translation_mm", "")
-            imu_rgbd = row.get("imu_translation_mm", "")
-            imu_zero = other.get("imu_translation_mm", "")
-            if not visual or not imu_rgbd or not imu_zero:
-                continue
-            zero_gaps.append(abs(float(visual) - float(imu_zero)))
-            rgbd_gaps.append(abs(float(visual) - float(imu_rgbd)))
-        if not zero_gaps:
-            lines.append(f"| {method} | 0 |  |  |")
-            continue
-        lines.append(
-            f"| {method} | {len(zero_gaps)} | {float(np.median(zero_gaps)):.4f} | "
-            f"{float(np.median(rgbd_gaps)):.4f} |"
-        )
-    lines.extend(
-        [
-            "",
-            f"Figure: `{figure}`",
-            "The figure includes the initialization pair. The medians above do not.",
-            "",
-        ]
-    )
-    return "\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":

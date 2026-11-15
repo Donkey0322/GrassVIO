@@ -8,11 +8,12 @@ persistence, depth, and appearance held at 1. It is not the full track model.
 The score uses the per-pair ``basic`` IMU prediction, which starts from rest
 on that pair. That prediction is not the evaluation reference.
 
-The stationary-start reference is ``imu.trajectory``: one gyro bias and one
-mean specific force from the stationary frames, then velocity zeroed at the
-first evaluated frame. A clip with no reviewed stationary start uses an
-uncalibrated gyro orientation instead, and its translation difference is
-``unavailable``. The two references are not aligned to the visual trajectory.
+The stationary-start reference uses one gyro bias and one mean specific force
+from the reviewed stationary frames, then zeroes velocity at the first
+evaluated frame. A clip with no reviewed stationary start uses an uncalibrated
+gyro orientation instead, and its translation difference is ``unavailable``.
+That reference is not aligned to the visual trajectory. ``imu-trajectory`` is
+the separate whole-sequence SIFT alignment and is not this reference.
 
     .venv/bin/python -m scripts.analysis.visual_inertial.wind_trajectory
 """
@@ -90,14 +91,6 @@ from scripts.analysis.support.segments import (
     position_initialization,
     read_segments,
     reference_policy,
-)
-from scripts.analysis.visual_inertial.assumed_velocity import (
-    ASSUMED_IMU_LEGEND,
-    ASSUMED_METHOD,
-    assumed_output,
-    express_centers,
-    integrate_assumed_zero,
-    position_gap_m,
 )
 from scripts.analysis.visual_inertial.reference import carried_poses
 from scripts.analysis.visual_inertial.tables import (
@@ -1234,7 +1227,6 @@ def run_comparisons(
     takes: Sequence[TakeSpec] | None = None,
     selection: str = "",
     *,
-    assume_zero_initial_velocity: bool = False,
     reuse_from: Path | None = None,
     force: bool = False,
 ) -> None:
@@ -1314,10 +1306,7 @@ def run_comparisons(
             )
         (destination / "overlay.txt").write_text(reason + "\n", encoding="utf-8")
         written.append((take, destination))
-    overlays: list[RecordingOverlay] = []
-    if assume_zero_initial_velocity:
-        overlays = _write_assumed_overlays(output, extracts, written)
-    report = _comparison_report(written, seed, selection, overlays)
+    report = _comparison_report(written, seed, selection)
     (output / "report.md").write_text(report, encoding="utf-8")
     print(output / "report.md")
 
@@ -1345,276 +1334,6 @@ def _copy_chain(source: Path, destination: Path) -> None:
         src = source / name
         if src.is_file():
             shutil.copy2(src, destination / name)
-
-
-@dataclass(frozen=True)
-class RecordingOverlay:
-    recording: str
-    path: Path | None
-    text: str
-
-
-def _write_assumed_overlays(
-    output: Path,
-    extracts: Path,
-    written: Sequence[tuple[TakeSpec, Path]],
-) -> list[RecordingOverlay]:
-    grouped: dict[str, list[tuple[TakeSpec, Path]]] = {}
-    for take, path in written:
-        grouped.setdefault(take.recording, []).append((take, path))
-    return [
-        _one_assumed_overlay(output, extracts / recording, items)
-        for recording, items in grouped.items()
-    ]
-
-
-def _one_assumed_overlay(
-    output: Path,
-    dataset: Path,
-    items: Sequence[tuple[TakeSpec, Path]],
-) -> RecordingOverlay:
-    """One IMU integral for the recording, drawn with every labeled portion."""
-    recording = dataset.name
-    folder = output / recording
-    folder.mkdir(parents=True, exist_ok=True)
-    plot = folder / "trajectory_comparison.svg"
-    reviewed = any(
-        _read_csv(path / "summary.csv")[0]["translation_reference"] == "available"
-        for _, path in items
-    )
-    if reviewed:
-        text = (
-            "position_overlay_available = true. A reviewed stationary interval supplies "
-            "the initial velocity, so the assumed zero-velocity path was not substituted. "
-            "The take folder contains that overlay."
-        )
-        (folder / "overlay.txt").write_text(text + "\n", encoding="utf-8")
-        plot.unlink(missing_ok=True)
-        return RecordingOverlay(recording, None, text)
-    readings = load_recording_imu(dataset)
-    if readings is None or not (dataset / "rgb_timestamps.csv").is_file():
-        text = (
-            "position_overlay_available = false. gyro.csv, accel.csv, or rgb_timestamps.csv "
-            f"is missing from {dataset}."
-        )
-        (folder / "overlay.txt").write_text(text + "\n", encoding="utf-8")
-        plot.unlink(missing_ok=True)
-        return RecordingOverlay(recording, None, text)
-    frames = read_frames(dataset / "rgb_timestamps.csv")
-    assumed, text = integrate_assumed_zero(frames, readings[0], readings[1], enabled=True)
-    indexed, labels = _labeled_visual(items)
-    expressed = None if assumed is None else express_centers(indexed, assumed.poses)
-    if assumed is None or expressed is None or not indexed:
-        reason = (
-            text
-            if assumed is None
-            else (
-                "position_overlay_available = false. The visual frames and the IMU integral "
-                "do not share two timestamps."
-            )
-        )
-        (folder / "overlay.txt").write_text(reason + "\n", encoding="utf-8")
-        plot.unlink(missing_ok=True)
-        return RecordingOverlay(recording, None, reason)
-    origin_frame, visual, imu_frames, imu = expressed
-    series = _assumed_plot_series(indexed, labels, visual, imu_frames, imu)
-    write_series_plot(
-        plot,
-        series,
-        f"{recording}: {ASSUMED_IMU_LEGEND} and RGB-D VO",
-        origin=visual[0],
-        end=visual[-1],
-        end_label=f"frame {indexed[-1][0]}",
-    )
-    full = text + _portion_gaps(indexed, labels, visual, imu_frames, imu)
-    (folder / "overlay.txt").write_text(full + "\n", encoding="utf-8")
-    _write_assumed_csv(
-        folder / "imu_position.csv",
-        recording,
-        assumed.frame,
-        assumed.timestamp_ns,
-        origin_frame,
-        indexed,
-        visual,
-        imu_frames,
-        imu,
-    )
-    return RecordingOverlay(recording, plot, full)
-
-
-def _labeled_visual(
-    items: Sequence[tuple[TakeSpec, Path]],
-) -> tuple[list[tuple[int, int, np.ndarray, np.ndarray]], list[str]]:
-    indexed: list[tuple[int, int, np.ndarray, np.ndarray]] = []
-    labels: list[str] = []
-    for take, path in items:
-        for row in _off_rows(path):
-            frame = int(row["frame"])
-            wind = _label_at(take.clips, frame)
-            if wind not in _WIND_LABELS:
-                continue
-            rotation = _matrix(row)
-            center = _center(row)
-            indexed.append((frame, int(row["timestamp_ns"]), rotation, -rotation @ center))
-            labels.append(wind)
-    order = sorted(range(len(indexed)), key=lambda position: indexed[position][0])
-    return [indexed[position] for position in order], [labels[position] for position in order]
-
-
-def _off_rows(path: Path) -> list[dict[str, str]]:
-    return [row for row in _read_csv(path / "trajectory.csv") if row["mode"] == PLOT_SELECTION]
-
-
-def _assumed_plot_series(
-    indexed: Sequence[tuple[int, int, np.ndarray, np.ndarray]],
-    labels: Sequence[str],
-    visual: np.ndarray,
-    imu_frames: Sequence[int],
-    imu: np.ndarray,
-) -> list[PlotSeries]:
-    imu_breaks = tuple(
-        imu_frames[index + 1] - imu_frames[index] > 1 for index in range(len(imu_frames) - 1)
-    )
-    series = [PlotSeries(ASSUMED_IMU_LEGEND, _IMU_COLOR, imu, imu_breaks)]
-    for wind in ("visible_wind", "no_visible_wind"):
-        chosen = [
-            (indexed[index][0], visual[index])
-            for index, label in enumerate(labels)
-            if label == wind
-        ]
-        if len(chosen) < 2:
-            continue
-        frames = [frame for frame, _ in chosen]
-        positions = np.vstack([xyz for _, xyz in chosen])
-        breaks = tuple(frames[index + 1] - frames[index] > 1 for index in range(len(frames) - 1))
-        series.append(PlotSeries(_vo_position_label(wind), _wind_color(wind), positions, breaks))
-    return series
-
-
-def _portion_gaps(
-    indexed: Sequence[tuple[int, int, np.ndarray, np.ndarray]],
-    labels: Sequence[str],
-    visual: np.ndarray,
-    imu_frames: Sequence[int],
-    imu: np.ndarray,
-) -> str:
-    visual_by = {indexed[index][0]: visual[index] for index in range(len(indexed))}
-    imu_by = {frame: imu[index] for index, frame in enumerate(imu_frames)}
-    wanted: list[int] = []
-    for wind in ("visible_wind", "no_visible_wind"):
-        frames = [indexed[index][0] for index, label in enumerate(labels) if label == wind]
-        if frames:
-            wanted.append(frames[-1])
-    if indexed:
-        wanted.append(indexed[-1][0])
-    parts: list[str] = []
-    seen: set[int] = set()
-    for frame in wanted:
-        if frame in seen or frame not in visual_by or frame not in imu_by:
-            continue
-        seen.add(frame)
-        gap = position_gap_m(visual_by[frame], imu_by[frame])
-        parts.append(f" At frame {frame} the position gap is {gap:.3f} m.")
-    return "".join(parts)
-
-
-def _write_assumed_csv(
-    path: Path,
-    recording: str,
-    init_frame: int,
-    init_timestamp_ns: int,
-    coordinate_frame: int,
-    indexed: Sequence[tuple[int, int, np.ndarray, np.ndarray]],
-    visual: np.ndarray,
-    imu_frames: Sequence[int],
-    imu: np.ndarray,
-) -> None:
-    imu_by = {frame: imu[index] for index, frame in enumerate(imu_frames)}
-    rows: list[list[object]] = []
-    for index, (frame, stamp, _, _) in enumerate(indexed):
-        center = visual[index]
-        gap = ""
-        if frame in imu_by:
-            gap = format_float64(position_gap_m(center, imu_by[frame]))
-        rows.append(
-            _assumed_csv_row(
-                recording,
-                frame,
-                stamp,
-                "rgb_d_vo",
-                center,
-                gap,
-                init_frame,
-                init_timestamp_ns,
-                coordinate_frame,
-            )
-        )
-    visual_by = {
-        indexed[index][0]: (indexed[index][1], visual[index]) for index in range(len(indexed))
-    }
-    for frame in imu_frames:
-        stamp, visual_center = visual_by[frame]
-        center = imu_by[frame]
-        gap = format_float64(position_gap_m(visual_center, center))
-        rows.append(
-            _assumed_csv_row(
-                recording,
-                frame,
-                stamp,
-                "imu",
-                center,
-                gap,
-                init_frame,
-                init_timestamp_ns,
-                coordinate_frame,
-            )
-        )
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(
-            [
-                "recording",
-                "frame",
-                "timestamp_ns",
-                "source",
-                "x_m",
-                "y_m",
-                "z_m",
-                "initialization",
-                "init_frame",
-                "init_timestamp_ns",
-                "coordinate_frame",
-                "position_gap_m",
-            ]
-        )
-        writer.writerows(rows)
-
-
-def _assumed_csv_row(
-    recording: str,
-    frame: int,
-    stamp: int,
-    source: str,
-    center: np.ndarray,
-    gap: str,
-    init_frame: int,
-    init_timestamp_ns: int,
-    coordinate_frame: int,
-) -> list[object]:
-    return [
-        recording,
-        frame,
-        stamp,
-        source,
-        format_float64(float(center[0])),
-        format_float64(float(center[1])),
-        format_float64(float(center[2])),
-        ASSUMED_METHOD,
-        init_frame,
-        init_timestamp_ns,
-        coordinate_frame,
-        gap,
-    ]
 
 
 # 4: per-pair scoring uses the updated Basic gravity and bias initialization.
@@ -1905,26 +1624,15 @@ def _comparison_report(
     written: Sequence[tuple[TakeSpec, Path]],
     seed: int,
     selection: str = "",
-    overlays: Sequence[RecordingOverlay] = (),
 ) -> str:
-    if overlays:
-        position_sentence = (
-            "With `--assume-zero-initial-velocity`, each recording has one "
-            "`trajectory_comparison.svg`. IMU velocity is zero only at the first RGB "
-            "timestamp covered by both sensors, then carried into later clips and across "
-            "wind boundaries. A reviewed stationary interval is still preferred when one "
-            "exists. `orientation.svg` is rotation versus time."
-        )
-    else:
-        position_sentence = (
-            "`trajectory_comparison.svg` is written only when a reviewed stationary interval "
-            "supplies the IMU initial velocity. `orientation.svg` is rotation versus time."
-        )
+    position_sentence = (
+        "`trajectory_comparison.svg` is written only when a reviewed stationary interval "
+        "supplies the IMU initial velocity. `orientation.svg` is rotation versus time."
+    )
     lines = [
         "# Moving camera: VO compared with one IMU reference",
         "",
-        "Rerun: `.venv/bin/python -m scripts.analysis.visual_inertial.wind_trajectory --all"
-        + (" --assume-zero-initial-velocity`" if overlays else "`"),
+        "Rerun: `.venv/bin/python -m scripts.analysis.visual_inertial.wind_trajectory --all`",
         "",
         "Each continuous take is one chain. The plotted RGB-D line uses selection `off`.",
         "Visible wind and no visible wind are labeled portions of that chain, "
@@ -1968,8 +1676,6 @@ def _comparison_report(
     if selection:
         lines.insert(4, selection)
         lines.insert(5, "")
-    if overlays:
-        lines.extend(_overlay_section(overlays))
     stable = [(take, path) for take, path in written if take.clips[0].lighting == "stable"]
     uncertain = [(take, path) for take, path in written if take.clips[0].lighting == "uncertain"]
     lines.extend(["## Stable light", ""])
@@ -1977,7 +1683,7 @@ def _comparison_report(
         lines.append("No stable-light take was selected.")
         lines.append("")
     for take, path in stable:
-        lines.extend(_take_lines(take, path, assumed=bool(overlays)))
+        lines.extend(_take_lines(take, path))
     lines.extend(
         [
             "## Uncertain light",
@@ -1990,34 +1696,12 @@ def _comparison_report(
         lines.append("No uncertain-light take was selected.")
         lines.append("")
     for take, path in uncertain:
-        lines.extend(_take_lines(take, path, assumed=bool(overlays)))
+        lines.extend(_take_lines(take, path))
     lines.extend(_answer_lines(stable, uncertain))
     return "\n".join(lines) + "\n"
 
 
-def _overlay_section(overlays: Sequence[RecordingOverlay]) -> list[str]:
-    lines = [
-        "## Position overlay",
-        "",
-        "One figure per recording. The two RGB-D colors are labeled portions of one path. "
-        "Unclassified intervals are left uncolored. The position gap is the distance between "
-        "the RGB-D estimate and the IMU estimate under the stated initialization. "
-        "It is not a ground-truth error.",
-        "",
-    ]
-    for overlay in overlays:
-        lines.append(f"### {overlay.recording}")
-        lines.append("")
-        lines.append(overlay.text)
-        lines.append("")
-        if overlay.path is not None:
-            relative = overlay.path.parent.name + "/" + overlay.path.name
-            lines.append(f"![IMU and RGB-D position overlay]({relative})")
-            lines.append("")
-    return lines
-
-
-def _take_lines(take: TakeSpec, path: Path, *, assumed: bool = False) -> list[str]:
+def _take_lines(take: TakeSpec, path: Path) -> list[str]:
     summary = _read_csv(path / "summary.csv")
     first = summary[0]
     relative = path.name
@@ -2037,13 +1721,8 @@ def _take_lines(take: TakeSpec, path: Path, *, assumed: bool = False) -> list[st
         "",
     ]
     overlay_path = path / "overlay.txt"
-    if overlay_path.is_file() and not assumed:
+    if overlay_path.is_file():
         lines.append(overlay_path.read_text(encoding="utf-8").strip())
-    elif assumed:
-        lines.append(
-            "The take tables above keep the gyro-only reference. "
-            f"The position overlay is `{take.recording}/trajectory_comparison.svg`."
-        )
     elif first["translation_reference"] == UNAVAILABLE:
         lines.append("position_overlay_available = false")
     else:
@@ -2059,8 +1738,6 @@ def _take_lines(take: TakeSpec, path: Path, *, assumed: bool = False) -> list[st
                 "`orientation.svg` is rotation versus time and is not that overlay.",
             ]
         )
-    elif assumed:
-        lines.append("`orientation.svg` is rotation versus time and is not the position overlay.")
     else:
         lines.append(
             "`trajectory_portions.svg` is the RGB-D path only. "
@@ -2410,15 +2087,6 @@ def _comparison_main(argv: list[str]) -> int:
         action="store_true",
         help="Recompute poses even when comparison_settings.json matches this schema.",
     )
-    parser.add_argument(
-        "--assume-zero-initial-velocity",
-        action="store_true",
-        help=(
-            "When no reviewed stationary interval exists, set IMU velocity to zero once "
-            "at the first covered RGB frame and draw one position overlay per recording. "
-            "Writes under out/analysis/visual_inertial/wind_trajectory/assumed_zero_velocity unless --out is set."  # noqa: E501
-        ),
-    )
     args = parser.parse_args(argv)
     try:
         takes = discover_takes(read_segments(args.labels))
@@ -2426,7 +2094,7 @@ def _comparison_main(argv: list[str]) -> int:
             print(format_take_list(takes))
             print(f"Labels: {args.labels}")
             return 0
-        run_all = args.all or (args.assume_zero_initial_velocity and not args.bag)
+        run_all = args.all
         chosen = choose_recordings(
             tuple(dict.fromkeys(take.recording for take in takes)), args.bag, run_all
         )
@@ -2434,17 +2102,13 @@ def _comparison_main(argv: list[str]) -> int:
             print(selection_help("python -m scripts.analysis.visual_inertial.wind_trajectory"))
             return 2
         selected = [take for take in takes if take.recording in chosen]
-        output = assumed_output(
-            default_out,
-            args.out,
-            partial=bool(args.bag) and not args.all,
-            assume=args.assume_zero_initial_velocity,
-        )
+        if args.out is not None:
+            output = args.out
+        elif args.bag and not args.all:
+            output = default_out / "selected"
+        else:
+            output = default_out
         selection = f"Labels: {args.labels}. Selected: {', '.join(dict.fromkeys(chosen))}."
-        if args.assume_zero_initial_velocity:
-            selection += (
-                " Initialization: assumed zero initial velocity when no reviewed rest exists."
-            )
         print(selection)
         run_comparisons(
             output,
@@ -2454,7 +2118,6 @@ def _comparison_main(argv: list[str]) -> int:
             args.seed,
             selected,
             selection,
-            assume_zero_initial_velocity=args.assume_zero_initial_velocity,
             reuse_from=None if output == default_out else default_out,
             force=args.force,
         )

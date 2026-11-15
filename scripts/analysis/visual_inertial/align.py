@@ -3,8 +3,8 @@
 ``align`` fits initial velocity, gravity, and the accelerometer and gyroscope
 biases to the whole-sequence SIFT RGB-D poses, then re-integrates. Each IMU
 relative pose is converted into the RGB camera frame with
-``motion_imu_to_color`` once. The saved table is keyed by the RGB pair's start
-and end timestamps so both entry points read the same rows.
+``motion_imu_to_color`` once. A saved table is reused only when every adjacent
+RGB pair matches ``(frame_a, frame_b, t0_ns, t1_ns)`` in order.
 
 The plotted difference is agreement after that fit. Reliability scoring keeps
 its own IMU reference and does not read this table.
@@ -41,8 +41,7 @@ ALIGNED_NOTE = (
     "once. Pairs are matched by the RGB frame pair's start and end timestamps. "
     "A pair the gyroscope or accelerometer does not cover is left blank. "
     "The plotted gap is agreement after that alignment. "
-    "Reliability experiments keep a separate IMU reference and do not use this fit. "
-    "`--initial-velocity zero` and `--initial-velocity rgbd` remain explicit older experiments."
+    "Reliability experiments keep a separate IMU reference and do not use this fit."
 )
 PAIR_FIELDS = (
     "recording",
@@ -92,6 +91,17 @@ class RelativeStep:
 class ChainedCenter:
     frame: int
     timestamp_ns: int
+    center_m: np.ndarray
+
+
+@dataclass(frozen=True)
+class ChainedPose:
+    """One accumulated pose. ``center_m`` is ``-R.T @ t`` of that pose."""
+
+    frame: int
+    timestamp_ns: int
+    rotation: np.ndarray
+    translation: np.ndarray
     center_m: np.ndarray
 
 
@@ -154,40 +164,93 @@ def center_distance_mm(rotation: np.ndarray, translation: np.ndarray) -> float:
     return float(np.linalg.norm(center)) * 1000.0
 
 
-def chain_centers(steps: Sequence[RelativeStep]) -> list[ChainedCenter]:
-    """Accumulate ``P_b = R_ba @ P_a + t_ba`` and return camera centers.
+def chain_poses(steps: Sequence[RelativeStep]) -> list[ChainedPose]:
+    """Accumulate ``P_b = R_ba @ P_a + t_ba``.
 
-    The first center is the origin of ``steps[0].frame_a``. Each later center
-    is ``-R.T @ t`` of the composed pose. A missing pose, or a step that does
-    not start at the previous frame, ends the chain. Later frames stay absent.
+    The first pose is the origin of ``steps[0].frame_a``. A missing pose, or a
+    step that does not start at the previous frame, ends the chain. Later frames
+    stay absent.
     """
     if not steps:
         return []
     first = steps[0]
-    centers = [ChainedCenter(first.frame_a, first.t0_ns, np.zeros(3))]
     rotation = np.eye(3)
     translation = np.zeros(3)
+    poses = [
+        ChainedPose(
+            first.frame_a,
+            first.t0_ns,
+            rotation.copy(),
+            translation.copy(),
+            np.zeros(3),
+        )
+    ]
     for step in steps:
-        if step.frame_a != centers[-1].frame:
+        if step.frame_a != poses[-1].frame:
             break
         if step.rotation is None or step.translation is None:
             break
         rotation, translation = compose_pose(step.rotation, step.translation, rotation, translation)
-        centers.append(
-            ChainedCenter(
+        poses.append(
+            ChainedPose(
                 step.frame_b,
                 step.t1_ns,
+                rotation.copy(),
+                translation.copy(),
                 camera_center(rotation, translation),
             )
         )
-    return centers
+    return poses
+
+
+def chain_centers(steps: Sequence[RelativeStep]) -> list[ChainedCenter]:
+    """Camera centers from :func:`chain_poses`."""
+    return [
+        ChainedCenter(pose.frame, pose.timestamp_ns, pose.center_m) for pose in chain_poses(steps)
+    ]
+
+
+def imu_chain(table: AlignmentTable) -> tuple[int, list[ChainedPose]]:
+    """IMU poses from the first interval where SIFT and the aligned IMU both exist.
+
+    The whole-sequence fit is already in ``table``. This only accumulates that
+    table's IMU steps. The returned frame is the coordinate origin.
+    """
+    start = next(
+        (
+            pair
+            for pair in table.pairs
+            if pair.visual_rotation is not None and pair.imu_rotation is not None
+        ),
+        None,
+    )
+    if start is None:
+        raise FeatureError(
+            f"{table.recording} has no RGB interval where both SIFT and the aligned IMU "
+            "have a pose."
+        )
+    suffix = tuple(pair for pair in table.pairs if pair.frame_a >= start.frame_a)
+    poses = chain_poses(tuple(_imu_step(pair) for pair in suffix))
+    if len(poses) < 2:
+        raise FeatureError(
+            f"{table.recording} cannot accumulate two camera centers from the aligned poses."
+        )
+    return start.frame_a, poses
+
+
+def _intervals(frames: Sequence[Frame]) -> tuple[tuple[int, int, int, int], ...]:
+    """Adjacent ``(frame_a, frame_b, t0_ns, t1_ns)`` in RGB order."""
+    return tuple(
+        (left.index, right.index, left.global_timestamp_ns, right.global_timestamp_ns)
+        for left, right in zip(frames[:-1], frames[1:], strict=True)
+    )
 
 
 def _cached_visual(
     path: Path,
     frames: Sequence[Frame],
 ) -> list[tuple[str, str, np.ndarray | None, np.ndarray | None]] | None:
-    """Return saved SIFT poses when every RGB interval is already in the table."""
+    """Return saved SIFT poses only when each current frame pair is in the table."""
     import csv
 
     if not path.is_file():
@@ -196,10 +259,20 @@ def _cached_visual(
         rows = list(csv.DictReader(handle))
     if not rows or "vo_r00" not in rows[0]:
         return None
-    by_time = {(int(row["t0_ns"]), int(row["t1_ns"])): row for row in rows}
+    by_pair: dict[tuple[int, int, int, int], dict[str, str]] = {}
+    for row in rows:
+        frame_a = row.get("frame_a", "")
+        frame_b = row.get("frame_b", "")
+        t0_ns = row.get("t0_ns", "")
+        t1_ns = row.get("t1_ns", "")
+        if not frame_a or not frame_b or not t0_ns or not t1_ns:
+            return None
+        by_pair[(int(frame_a), int(frame_b), int(t0_ns), int(t1_ns))] = row
     stored: list[tuple[str, str, np.ndarray | None, np.ndarray | None]] = []
     for left, right in zip(frames[:-1], frames[1:], strict=True):
-        row = by_time.get((left.global_timestamp_ns, right.global_timestamp_ns))
+        row = by_pair.get(
+            (left.index, right.index, left.global_timestamp_ns, right.global_timestamp_ns)
+        )
         if row is None:
             return None
         if row.get("visual_status") == "ok" and row.get("vo_r00"):
@@ -231,20 +304,87 @@ def _integration_version(path: Path) -> str:
 
 
 def ensure_alignment(dataset: Path, out: Path | None = None) -> AlignmentTable:
-    """Load the shared alignment, or fit it and write it under ``out``."""
+    """Load a cached alignment whose RGB intervals match, or fit this input.
+
+    A different frame count or any different ``(frame_a, frame_b, t0_ns, t1_ns)``
+    is fit again. When this input cannot be fit, the error names the missing
+    files and the previous ``aligned_pairs.csv`` stays in place.
+    """
     directory = out if out is not None else default_alignment_dir(dataset.name)
     csv_path = directory / "aligned_pairs.csv"
-    if csv_path.is_file() and _integration_version(csv_path) == INTEGRATION_VERSION:
-        table = load_alignment(csv_path)
-        if table.recording == dataset.name and table.pairs:
-            return table
+    frames = _input_frames(dataset, csv_path)
+    cached = _matching_cache(csv_path, dataset.name, frames)
+    if cached is not None:
+        return cached
+    missing = _missing_refit_files(dataset, frames)
+    if missing:
+        raise FeatureError(_refit_error(dataset, csv_path, frames, missing))
     directory.mkdir(parents=True, exist_ok=True)
     try:
         _write_alignment(dataset, directory)
     except FeatureError as exc:
         command = alignment_command(dataset, directory)
-        raise FeatureError(f"{exc} Run: {command}") from exc
+        raise FeatureError(f"{exc}{_unchanged(csv_path)} Run: {command}") from exc
     return load_alignment(csv_path)
+
+
+def _input_frames(dataset: Path, csv_path: Path) -> tuple[Frame, ...]:
+    try:
+        return tuple(read_frames(dataset / "rgb_timestamps.csv"))
+    except FeatureError as exc:
+        raise FeatureError(f"{exc}{_unchanged(csv_path)}") from exc
+
+
+def _unchanged(csv_path: Path) -> str:
+    if csv_path.is_file():
+        return f" {csv_path} was left unchanged."
+    return ""
+
+
+def _matching_cache(
+    csv_path: Path,
+    recording: str,
+    frames: Sequence[Frame],
+) -> AlignmentTable | None:
+    if not csv_path.is_file() or _integration_version(csv_path) != INTEGRATION_VERSION:
+        return None
+    table = load_alignment(csv_path)
+    cached = tuple((pair.frame_a, pair.frame_b, pair.t0_ns, pair.t1_ns) for pair in table.pairs)
+    if table.recording == recording and cached and cached == _intervals(frames):
+        return table
+    return None
+
+
+def _missing_refit_files(dataset: Path, frames: Sequence[Frame]) -> list[str]:
+    missing: list[str] = []
+    if len(frames) < 2:
+        missing.append("at least two RGB frames")
+    for name in ("gyro.csv", "accel.csv", "depth_timestamps.csv"):
+        if not (dataset / name).is_file():
+            missing.append(name)
+    return missing
+
+
+def _refit_error(
+    dataset: Path,
+    csv_path: Path,
+    frames: Sequence[Frame],
+    missing: list[str],
+) -> str:
+    mismatch = ""
+    if csv_path.is_file() and _integration_version(csv_path) == INTEGRATION_VERSION:
+        table = load_alignment(csv_path)
+        cached = tuple((pair.frame_a, pair.frame_b, pair.t0_ns, pair.t1_ns) for pair in table.pairs)
+        if table.recording == dataset.name and cached != _intervals(frames):
+            mismatch = (
+                f"{dataset.name} RGB intervals do not match {csv_path}. "
+                "Each row must equal the input (frame_a, frame_b, t0_ns, t1_ns) in order. "
+            )
+    command = alignment_command(dataset, csv_path.parent)
+    return (
+        f"{mismatch}{dataset.name} cannot fit visual-inertial alignment again. "
+        f"Missing {', '.join(missing)}.{_unchanged(csv_path)} Run: {command}"
+    )
 
 
 def load_alignment(path: Path) -> AlignmentTable:
@@ -263,28 +403,21 @@ def load_alignment(path: Path) -> AlignmentTable:
 def write_aligned_trajectory(dataset: Path, folder: Path) -> str:
     """Chain the shared color-frame poses into ``folder/aligned_centers.csv``.
 
-    The alignment table is written in ``folder`` as well, so a compare run keeps
-    ``aligned_pairs.csv`` next to the centers it produces.
+    The alignment table stays in the shared alignment directory. ``folder`` receives
+    the accumulated centers.
     """
-    table = ensure_alignment(dataset, folder)
-    start = next(
-        (
-            pair
-            for pair in table.pairs
-            if pair.visual_rotation is not None and pair.imu_rotation is not None
-        ),
-        None,
-    )
-    if start is None:
+    table = ensure_alignment(dataset)
+    try:
+        origin, inertial_poses = imu_chain(table)
+    except FeatureError as exc:
         command = alignment_command(dataset)
-        raise FeatureError(
-            f"{dataset.name} has no RGB interval where both SIFT and the aligned IMU "
-            f"have a pose. Run: {command}"
-        )
-    suffix = tuple(pair for pair in table.pairs if pair.frame_a >= start.frame_a)
+        raise FeatureError(f"{exc} Run: {command}") from exc
+    suffix = tuple(pair for pair in table.pairs if pair.frame_a >= origin)
     visual = chain_centers(tuple(_visual_step(pair) for pair in suffix))
-    inertial = chain_centers(tuple(_imu_step(pair) for pair in suffix))
-    if len(visual) < 2 or len(inertial) < 2:
+    inertial = [
+        ChainedCenter(pose.frame, pose.timestamp_ns, pose.center_m) for pose in inertial_poses
+    ]
+    if len(visual) < 2:
         command = alignment_command(dataset)
         raise FeatureError(
             f"{dataset.name} cannot accumulate two camera centers from the aligned poses. "
@@ -293,8 +426,8 @@ def write_aligned_trajectory(dataset: Path, folder: Path) -> str:
     common = {item.frame for item in visual} & {item.frame for item in inertial}
     last = max(common)
     folder.mkdir(parents=True, exist_ok=True)
-    _write_centers(folder / "aligned_centers.csv", visual, inertial, start.frame_a)
-    sentence = _distance_sentence(dataset.name, start.frame_a, last, visual, inertial, table)
+    _write_centers(folder / "aligned_centers.csv", visual, inertial, origin)
+    sentence = _distance_sentence(dataset.name, origin, last, visual, inertial, table)
     (folder / "aligned_summary.txt").write_text(sentence + "\n", encoding="utf-8")
     print(f"wrote {folder / 'aligned_centers.csv'}")
     return sentence
@@ -377,7 +510,8 @@ def _write_alignment(dataset: Path, directory: Path) -> None:
         params.initial_velocity,
     )
     csv_path = directory / "aligned_pairs.csv"
-    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+    partial = directory / "aligned_pairs.csv.partial"
+    with partial.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=PAIR_FIELDS)
         writer.writeheader()
         for index, (left, right) in enumerate(zip(frames[:-1], frames[1:], strict=True)):
@@ -409,6 +543,7 @@ def _write_alignment(dataset: Path, directory: Path) -> None:
                     vo_t,
                 )
             )
+    partial.replace(csv_path)
     (directory / "alignment.txt").write_text(
         _note(dataset, directory, params),
         encoding="utf-8",

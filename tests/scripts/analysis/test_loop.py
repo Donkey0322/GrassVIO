@@ -221,42 +221,5 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("not integers", str(raised.exception))
 
 
-class InitialVelocityFlagTests(unittest.TestCase):
-    def test_conflicting_flags_are_rejected(self) -> None:
-        from scripts.analysis.rgbd.trajectory.loop import main
-
-        code = main(
-            [
-                "--assume-zero-initial-velocity",
-                "--initial-velocity",
-                "rgbd",
-                "--bag",
-                "20261026_172644",
-            ]
-        )
-        self.assertEqual(code, 2)
-
-    def test_assume_zero_selects_the_zero_mode(self) -> None:
-        from argparse import Namespace
-
-        from scripts.analysis.rgbd.trajectory.loop import _initial_velocity_mode
-
-        mode, error = _initial_velocity_mode(
-            Namespace(assume_zero_initial_velocity=True, initial_velocity=None)
-        )
-        self.assertEqual((mode, error), ("zero", None))
-        mode, error = _initial_velocity_mode(
-            Namespace(assume_zero_initial_velocity=False, initial_velocity=None)
-        )
-        self.assertEqual((mode, error), (None, None))
-
-    def test_a_missing_rgb_pair_is_not_replaced_with_zero(self) -> None:
-        from scripts.analysis.visual_inertial.initial_velocity import estimate_rgbd_initial_velocity
-
-        with self.assertRaises(FeatureError) as raised:
-            estimate_rgbd_initial_velocity(Path("."), [], [], [])
-        self.assertIn("not replaced with zero", str(raised.exception))
-
-
 if __name__ == "__main__":
     unittest.main()

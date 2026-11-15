@@ -21,7 +21,7 @@ MATCHERS: dict[str, FeatureMethod] = {
 }
 METHOD_NAMES: tuple[str, ...] = tuple(MATCHERS)
 METHOD_COLORS = {
-    "orb": "#2563eb",
+    "orb": "#ea580c",
     "sift": "#dc2626",
     "hog": "#16a34a",
     "bfm": "#9333ea",

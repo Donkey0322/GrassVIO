@@ -68,7 +68,8 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 
 `loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
 accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,
-fits visual-inertial alignment, and writes `aligned_centers.csv`.
+fits visual-inertial alignment, and writes `aligned_centers.csv`. `imu-trajectory` reuses the
+same `aligned_pairs.csv` and writes `out/analysis/imu/trajectory/<recording>/trajectory.csv`.
 
 ## Output tree
 
@@ -124,8 +125,8 @@ Their translations differ by at most about 0.12 mm.
 Reliability modes are `off`, `residual`, `spatial`, and `random`.
 Synthetic loop routes are `exact`, `near`, and `open`.
 
-`--initial-velocity zero|rgbd` and `--assume-zero-initial-velocity` stay on the loop report.
-The IMU estimator still accepts `--v0`.
+`imu-trajectory`, `compare-trajectories`, and `compare-motion` use that whole-sequence
+alignment. `loop` stays RGB-D. The per-pair IMU estimator still accepts `--v0`.
 
 ## Experiment
 

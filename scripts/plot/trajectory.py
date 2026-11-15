@@ -47,9 +47,6 @@ _REVISIT = "#0369a1"
 _END = "#b91c1c"
 _VO = "#1d4ed8"
 _IMU_ESTIMATE = "#ea580c"
-_IMU_ZERO = "#0f766e"
-_ZERO_INIT = "assumed_zero_initial_velocity"
-_RGBD_INIT = "rgbd_initial_velocity"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -87,38 +84,14 @@ def main(argv: list[str] | None = None) -> int:
             "Marks the start and the last frame. Does not rerun VO or the IMU."
         ),
     )
-    parser.add_argument(
-        "--compare-with",
-        type=Path,
-        default=None,
-        help=(
-            "Second loop_drift directory. With --loop-overview, overlay RGB-D VO, "
-            "the zero-velocity IMU, and the RGB-D-velocity IMU."
-        ),
-    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.aligned_overview:
-        if args.loop_overview or args.compare_with is not None:
+        if args.loop_overview:
             print("error: --aligned-overview is separate from --loop-overview.", file=sys.stderr)
             return 1
         destination = args.out or args.input
         try:
             written = aligned_overview(args.input, destination)
-        except (OSError, ValueError, KeyError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        for path in written:
-            print(f"wrote {path}")
-        return 0
-    if args.compare_with is not None:
-        if not args.loop_overview:
-            print("error: --compare-with is used with --loop-overview.", file=sys.stderr)
-            return 1
-        destination = args.out or args.input
-        try:
-            written = loop_velocity_comparison(
-                args.input, args.compare_with, destination, args.labels
-            )
         except (OSError, ValueError, KeyError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
@@ -826,10 +799,6 @@ def _overview_subtitle(common: int, initialization: str, imu: Sequence[object]) 
 
 
 def _initialization_phrase(initialization: str) -> str:
-    if initialization == "assumed_zero_initial_velocity":
-        return "IMU initial velocity assumed zero"
-    if initialization == "rgbd_initial_velocity":
-        return "IMU initial velocity from the first RGB-D frame pair"
     if initialization == "reviewed_stationary":
         return "IMU initial velocity from a reviewed stationary interval"
     if initialization:
@@ -846,219 +815,6 @@ def _imu_missing_reason(folder: Path) -> str:
     if not (folder / "imu_position.csv").is_file():
         return "imu_position.csv is missing, so the IMU position was not drawn."
     return "imu_position.csv has no IMU position rows."
-
-
-def loop_velocity_comparison(
-    first: Path,
-    second: Path,
-    destination: Path,
-    labels: Path | None,
-) -> list[Path]:
-    """Overview of one RGB-D path and two IMU initializations."""
-    left = _saved_positions(first)
-    right = _saved_positions(second)
-    if not left or not right:
-        raise ValueError("Both directories need imu_position.csv with position rows.")
-    mode_left = _saved_initialization(left)
-    mode_right = _saved_initialization(right)
-    if {mode_left, mode_right} != {_ZERO_INIT, _RGBD_INIT}:
-        raise ValueError(
-            "The comparison needs one assumed_zero_initial_velocity result and one "
-            f"rgbd_initial_velocity result. Found {mode_left} and {mode_right}."
-        )
-    zero_rows = left if mode_left == _ZERO_INIT else right
-    rgbd_rows = right if zero_rows is left else left
-    zero_folder = first if mode_left == _ZERO_INIT else second
-    visual, zero_imu, _zero_mode = _split_saved(zero_rows)
-    other_visual, rgbd_imu, _rgbd_mode = _split_saved(rgbd_rows)
-    if not _same_positions(visual, other_visual):
-        raise ValueError(
-            "The two folders do not share one RGB-D trajectory, so they were not drawn together."
-        )
-    common = _common_many(visual, zero_imu, rgbd_imu)
-    drawn_visual = _from_frame(visual, common)
-    drawn_zero = _from_frame(zero_imu, common)
-    drawn_rgbd = _from_frame(rgbd_imu, common)
-    if min(len(drawn_visual), len(drawn_zero), len(drawn_rgbd)) < 2:
-        raise ValueError("Each path needs two positions from the common start.")
-    recording = _overview_recording(zero_folder, zero_rows)
-    revisit_path = labels or (_REPO / "data" / "recording_labels" / "revisits.csv")
-    revisits = _revisit_frames(revisit_path, recording)
-    last = drawn_visual[-1][0]
-    frames: list[int] = []
-    for frame in [*revisits, last]:
-        if frame not in frames:
-            frames.append(frame)
-    footer_lines = [
-        _comparison_line(frame, drawn_visual, drawn_zero, drawn_rgbd) for frame in frames
-    ]
-    subtitle = (
-        f"Common start frame {common}. "
-        "Zero initial velocity and RGB-D initial velocity, in the start camera frame."
-    )
-    destination.mkdir(parents=True, exist_ok=True)
-    output = destination / "trajectory_overview.png"
-    _draw_velocity_overview(
-        output,
-        recording,
-        subtitle,
-        "\n".join(footer_lines),
-        drawn_visual,
-        drawn_zero,
-        drawn_rgbd,
-        revisits,
-        last,
-    )
-    print(f"recording: {recording}")
-    print(f"common start frame: {common}")
-    print(f"labeled revisit frames: {', '.join(str(frame) for frame in revisits) or 'none'}")
-    print(f"last frame: {last}")
-    for line in footer_lines:
-        print(line)
-    sample = next((row for row in rgbd_rows if row.get("initial_vx_m_s")), None)
-    if sample is not None:
-        print(
-            "RGB-D initial velocity "
-            f"[{sample.get('initial_vx_m_s')}, {sample.get('initial_vy_m_s')}, "
-            f"{sample.get('initial_vz_m_s')}] m/s, "
-            f"frames {sample.get('velocity_source_pair')}, "
-            f"dt {sample.get('velocity_dt_s')} s."
-        )
-    return [output]
-
-
-def _draw_velocity_overview(
-    output: Path,
-    recording: str,
-    subtitle: str,
-    footer: str,
-    visual: list[tuple[int, np.ndarray]],
-    zero_imu: list[tuple[int, np.ndarray]],
-    rgbd_imu: list[tuple[int, np.ndarray]],
-    revisits: list[int],
-    last: int,
-) -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(12.8, 7.4))
-    fig.suptitle(recording, fontsize=16, y=0.98)
-    fig.text(0.5, 0.935, subtitle, ha="center", va="center", fontsize=10)
-    _draw_three(axes[0], visual, zero_imu, rgbd_imu)
-    _draw_vo_detail(axes[1], visual, revisits, last)
-    fig.text(0.5, 0.012, footer, ha="center", va="bottom", fontsize=8)
-    fig.tight_layout(rect=(0.0, 0.14, 1.0, 0.90))
-    output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output, dpi=160)
-    plt.close(fig)
-
-
-def _draw_three(
-    axis: Axes,
-    visual: list[tuple[int, np.ndarray]],
-    zero_imu: list[tuple[int, np.ndarray]],
-    rgbd_imu: list[tuple[int, np.ndarray]],
-) -> None:
-    vo = _stack(visual)
-    zero = _stack(zero_imu)
-    rgbd = _stack(rgbd_imu)
-    axis.plot(vo[:, 0], vo[:, 2], color=_VO, lw=1.6, label="RGB-D VO")
-    axis.plot(zero[:, 0], zero[:, 2], color=_IMU_ZERO, lw=1.6, label="IMU (zero initial velocity)")
-    axis.plot(
-        rgbd[:, 0],
-        rgbd[:, 2],
-        color=_IMU_ESTIMATE,
-        lw=1.6,
-        label="IMU (RGB-D initial velocity)",
-    )
-    axis.scatter(
-        [zero[-1, 0]],
-        [zero[-1, 2]],
-        s=36,
-        color=_IMU_ZERO,
-        marker="s",
-        zorder=4,
-        label="Zero IMU end",
-    )
-    axis.scatter(
-        [rgbd[-1, 0]],
-        [rgbd[-1, 2]],
-        s=36,
-        color=_IMU_ESTIMATE,
-        marker="s",
-        zorder=4,
-        label="RGB-D IMU end",
-    )
-    _equal_xz(axis, np.vstack([vo, zero, rgbd]))
-    axis.set_title("RGB-D VO and IMU estimates")
-    axis.legend(fontsize=7)
-
-
-def _saved_initialization(rows: list[dict[str, str]]) -> str:
-    for row in rows:
-        if row.get("source") == "imu" and row.get("initialization"):
-            return row["initialization"]
-    return ""
-
-
-def _same_positions(
-    left: list[tuple[int, np.ndarray]],
-    right: list[tuple[int, np.ndarray]],
-) -> bool:
-    if [frame for frame, _point in left] != [frame for frame, _point in right]:
-        return False
-    if not left:
-        return False
-    return bool(
-        np.allclose(
-            np.vstack([point for _frame, point in left]),
-            np.vstack([point for _frame, point in right]),
-            rtol=0.0,
-            atol=1e-6,
-        )
-    )
-
-
-def _common_many(*paths: list[tuple[int, np.ndarray]]) -> int:
-    shared = set(_frames(paths[0]))
-    for path in paths[1:]:
-        shared &= set(_frames(path))
-    if not shared:
-        return paths[0][0][0]
-    return min(shared)
-
-
-def _comparison_line(
-    frame: int,
-    visual: list[tuple[int, np.ndarray]],
-    zero_imu: list[tuple[int, np.ndarray]],
-    rgbd_imu: list[tuple[int, np.ndarray]],
-) -> str:
-    return (
-        f"Frame {frame} from the common start: "
-        f"RGB-D {_from_start(visual, frame)}, "
-        f"zero IMU {_from_start(zero_imu, frame)}, "
-        f"RGB-D IMU {_from_start(rgbd_imu, frame)}. "
-        f"Same-frame 3D distance to RGB-D: "
-        f"zero IMU {_between(visual, zero_imu, frame)}, "
-        f"RGB-D IMU {_between(visual, rgbd_imu, frame)}."
-    )
-
-
-def _from_start(points: list[tuple[int, np.ndarray]], frame: int) -> str:
-    point = _point_at(points, frame)
-    if not points or point is None:
-        return "unavailable"
-    return f"{float(np.linalg.norm(point - points[0][1])):.2f} m"
-
-
-def _between(
-    left: list[tuple[int, np.ndarray]],
-    right: list[tuple[int, np.ndarray]],
-    frame: int,
-) -> str:
-    start = _point_at(left, frame)
-    other = _point_at(right, frame)
-    if start is None or other is None:
-        return "unavailable"
-    return f"{float(np.linalg.norm(start - other)):.2f} m"
 
 
 if __name__ == "__main__":
