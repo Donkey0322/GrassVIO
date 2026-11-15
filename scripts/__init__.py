@@ -1,1 +1,1 @@
-"""Command-line scripts installed as grassvio-* plot and comparison commands."""
+"""Analysis, plot, and development commands. Run them with ``python -m`` or Poe."""

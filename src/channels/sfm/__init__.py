@@ -1,0 +1,1 @@
+"""RGB-only structure from motion is not implemented. Feature matching lives in channels.rgbd.method. Visual-inertial alignment of SIFT RGB-D poses is an analysis entry, not an SfM pipeline."""  # noqa: E501

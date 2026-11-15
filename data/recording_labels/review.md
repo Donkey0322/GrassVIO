@@ -15,11 +15,11 @@ This pass does not verify loop closures, compare trajectories, or change the rel
 
 ## Time and frame indexes
 
-- A frame index is the 0-based RGB index of that recording. It matches `rgb/NNNNNN.png` from `extract_bag` and the `index` column of `rgb_timestamps.csv`.
+- A frame index is the 0-based RGB index of that recording. It matches `rgb/NNNNNN.png` from `python -m extract` and the `index` column of `rgb_timestamps.csv`.
 - Time in seconds is that frame's RGB `global_timestamp_ns` minus the first RGB frame's `global_timestamp_ns`. The first frame is 0 s.
 - `start_frame` and `end_frame` are inclusive. `end_s` is the time of `end_frame`.
 - `duration_s` is the time of the last RGB frame. It does not include that frame's exposure interval.
-- To reproduce a view: `python -m extract_bag data/<rec>.db3 --output out/source/<rec>`, then open `out/source/<rec>/rgb/` by frame index.
+- To reproduce a view: `python -m extract data/<rec>.db3 --output out/extract/<rec>`, then open `out/extract/<rec>/rgb/` by frame index.
 
 ## Image location
 
@@ -166,4 +166,4 @@ Recordings that are not fully reviewed (`review_state` in `recordings.csv` is no
 
 `20260926_153610` (needs_review), `20260926_155411` (needs_review), `20260926_155419` (needs_review), `20260926_155430` (needs_review), `20260926_155507` (needs_review), `20260926_155614` (partial), `20261007_075947` (needs_review), `20261007_080033` (needs_review), `20261026_172532` (needs_review), `20261026_172642` (needs_review), `20261026_172644` (needs_review), `20261026_172739` (needs_review), `20261026_172828` (needs_review), `20261026_172859` (needs_review), `20261026_172912` (needs_review), `20261026_172955` (needs_review), `20261026_173017` (needs_review), `20261026_173045` (needs_review), `20261026_173124` (needs_review), `20261026_173154` (needs_review), `20261026_173220` (needs_review), `20261026_173250` (needs_review), `20261026_173403` (needs_review), `20261026_173507` (needs_review), `20261026_173540` (needs_review), `20261026_173603` (needs_review), `20261026_173628` (needs_review), `20261026_173701` (needs_review), `20261026_173807` (needs_review), `20261030_174702` (needs_review), `20261030_174745` (needs_review), `20261030_174818` (needs_review), `20261030_174847` (needs_review), `20261030_174918` (needs_review), `20261106_084741` (partial), `20261106_085301` (partial)
 
-Also, `out/source/20260926_155555` is a local extract, but `data/` has no matching `.db3`, so it is not listed.
+Also, a local extract named `20260926_155555` has no matching `.db3` in `data/`, so it is not listed.
