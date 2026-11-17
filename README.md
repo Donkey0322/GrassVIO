@@ -52,6 +52,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `reliability-validate` | `scripts.analysis.rgbd.reliability.validate` | `out/analysis/rgbd/reliability/validation/` |
 | `imu-pairs` | `scripts.analysis.imu.pairs` | `out/analysis/imu/pairs/<recording>/` |
 | `imu-trajectory` | `scripts.analysis.imu.trajectory` | `out/analysis/imu/trajectory/<recording>/` |
+| `imu-drift` | `scripts.analysis.imu.drift` | `out/analysis/imu/drift/<recording>/` |
 | `align` | `scripts.analysis.visual_inertial.align` | `out/analysis/visual_inertial/alignment/<recording>/` |
 | `compare-motion` | `scripts.analysis.visual_inertial.compare_pairs` | `out/analysis/visual_inertial/compare_pairs/<run>/` |
 | `compare-trajectories` | `scripts.analysis.visual_inertial.compare_trajectories` | `out/analysis/visual_inertial/compare_trajectories/` |

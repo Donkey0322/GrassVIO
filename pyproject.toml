@@ -45,6 +45,7 @@ reliability-score = { cmd = "python -m scripts.analysis.rgbd.reliability.score",
 reliability-validate = { cmd = "python -m scripts.analysis.rgbd.reliability.validate", help = "Validate reliability on wind scenes" }
 imu-pairs = { cmd = "python -m scripts.analysis.imu.pairs", help = "Estimate inter-frame IMU motion" }
 imu-trajectory = { cmd = "python -m scripts.analysis.imu.trajectory", help = "IMU trajectory from the SIFT visual-inertial alignment" }
+imu-drift = { cmd = "python -m scripts.analysis.imu.drift", help = "Locate IMU drift onset timestamps" }
 align = { cmd = "python -m scripts.analysis.visual_inertial.align", help = "Fit visual-inertial alignment" }
 compare-motion = { cmd = "python -m scripts.analysis.visual_inertial.compare_pairs", help = "Compare RGB-D and IMU motion" }
 compare-trajectories = { cmd = "python -m scripts.analysis.visual_inertial.compare_trajectories", help = "Compare accumulated RGB-D and IMU trajectories" }
