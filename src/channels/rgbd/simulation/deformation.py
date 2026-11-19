@@ -92,6 +92,81 @@ def score_still_wind(
     return WindScore(_side_score(still_ids), _side_score(wind_ids))
 
 
+def support_radius_px(width: int, height: int, area_fraction: float) -> float:
+    """Radius whose disk covers ``area_fraction`` of a ``width`` by ``height`` image."""
+    if area_fraction < 0.0 or area_fraction > 1.0:
+        raise ValueError("area_fraction must be in [0, 1]")
+    if area_fraction == 0.0:
+        return 0.0
+    return math.sqrt(area_fraction * width * height / math.pi)
+
+
+def compact_support_mask(
+    x: np.ndarray,
+    y: np.ndarray,
+    center_x: float,
+    center_y: float,
+    radius_px: float,
+    *,
+    plateau_px: float = 0.0,
+) -> np.ndarray:
+    """Raised-cosine mask that is exactly 0 at and outside ``radius_px``.
+
+    ``plateau_px`` is an interior disk of weight 1. The cosine decays only
+    between that disk and ``radius_px``. A zero plateau decays from the center.
+    """
+    distance = np.hypot(
+        np.asarray(x, dtype=np.float64) - center_x,
+        np.asarray(y, dtype=np.float64) - center_y,
+    )
+    mask = np.zeros(distance.shape, dtype=np.float64)
+    if radius_px <= 0.0:
+        return mask
+    if plateau_px <= 0.0:
+        inside = distance < radius_px
+        mask[inside] = 0.5 * (1.0 + np.cos(np.pi * distance[inside] / radius_px))
+        return mask
+    if plateau_px >= radius_px:
+        mask[distance < radius_px] = 1.0
+        return mask
+    mask[distance <= plateau_px] = 1.0
+    rim = (distance > plateau_px) & (distance < radius_px)
+    span = radius_px - plateau_px
+    mask[rim] = 0.5 * (1.0 + np.cos(np.pi * (distance[rim] - plateau_px) / span))
+    return mask
+
+
+def field_displacement(
+    x: np.ndarray,
+    y: np.ndarray,
+    *,
+    amplitude_px: float,
+    wavelength_px: float,
+    phase: float,
+    direction_rad: float,
+    mask: np.ndarray,
+    coherent: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Tangential displacement. ``mask`` is 0 outside the moving region.
+
+    A coherent field is one translation inside the mask. Otherwise the
+    displacement is the existing sinusoidal field, rotated by ``direction_rad``.
+    A negative ``amplitude_px`` reverses that vector. The unsigned profile
+    amplitude is checked when the profile is built; the time envelope may
+    make this value negative.
+    """
+    weight = np.asarray(mask, dtype=np.float64) * amplitude_px
+    cosine = math.cos(direction_rad)
+    sine = math.sin(direction_rad)
+    if coherent or wavelength_px <= 0.0:
+        return weight * cosine, weight * sine
+    horizontal = np.sin(2.0 * math.pi * np.asarray(y, dtype=np.float64) / wavelength_px + phase)
+    vertical = np.cos(2.0 * math.pi * np.asarray(x, dtype=np.float64) / wavelength_px + phase)
+    along = weight * horizontal
+    across = weight * vertical
+    return along * cosine - across * sine, along * sine + across * cosine
+
+
 def wind_displacement(
     x: np.ndarray,
     y: np.ndarray,

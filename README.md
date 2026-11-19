@@ -54,6 +54,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `synthetic-loop` | `scripts.analysis.rgbd.trajectory.synthetic_loop` | `out/analysis/rgbd/trajectory/synthetic_loop/` |
 | `reliability-score` | `scripts.analysis.rgbd.reliability.score` | `out/analysis/rgbd/reliability/<recording>/` |
 | `reliability-validate` | `scripts.analysis.rgbd.reliability.validate` | `out/analysis/rgbd/reliability/validation/` |
+| `reliability-tune` | `scripts.analysis.rgbd.reliability.tune` | `out/analysis/rgbd/reliability/tuning/<run>/` |
 | `imu-pairs` | `scripts.analysis.imu.pairs` | `out/analysis/imu/pairs/<recording>/` |
 | `imu-trajectory` | `scripts.analysis.imu.trajectory` | `out/analysis/imu/trajectory/<recording>/` |
 | `imu-drift` | `scripts.analysis.imu.drift` | `out/analysis/imu/drift/<recording>/` |
@@ -73,6 +74,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `plot-motion` | `scripts.plot.motion` | beside `--input`, or `--out` |
 | `plot-trajectory` | `scripts.plot.trajectory` | beside `--input`, or `--out` |
 | `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
+| `plot-reliability-tuning` | `scripts.plot.reliability_tuning` | `--out` |
 | `plot-alignment` | `scripts.plot.alignment` | beside the alignment table, or `--out` |
 | `plot-openvins` | `scripts.plot.openvins` | `<comparison>/figures/` |
 | `plot-openvins-effect` | `scripts.plot.openvins_effect` | `<filtered comparison>/effect_figures/` |
@@ -86,6 +88,21 @@ gyro and accelerometer topics, generates a mono camera-plus-IMU configuration, a
 recording through ROS 2. Camera-IMU calibration is fixed for the first reliability ablation.
 The current X/Y/Z comparison uses OpenVINS only for translation compensation. Rotation remains
 the existing GrassVIO visual-inertial result; OpenVINS rotation compensation is not used.
+
+`reliability-tune` searches the two spatial weights of the two-frame SIFT filter on
+synthetic planar motion. Train ranks the grid, validation chooses once, and the test
+split is reported after that choice. `--profile smoke` uses the smaller scenario list
+in `data/experiments/reliability_tuning.json`.
+
+```bash
+poe reliability-tune --list
+poe reliability-tune --profile smoke
+poe reliability-tune --config data/experiments/reliability_tuning.json --jobs 2
+poe plot-reliability-tuning --input out/analysis/rgbd/reliability/tuning/<run_id> --out out/plots/reliability_tuning/<run_id>
+python -m scripts.analysis.rgbd.reliability.tune --profile smoke
+python -m scripts.plot.reliability_tuning --input out/analysis/rgbd/reliability/tuning/<run_id> --out out/plots/reliability_tuning/<run_id>
+poe wind-trajectory --bag 20261106_085224 --weights out/analysis/rgbd/reliability/tuning/<run_id>/selected_weights.json --out out/analysis/visual_inertial/wind_trajectory/tuned
+```
 
 `loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
 accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,

@@ -34,6 +34,7 @@ from channels.rgbd.reliability.scoring import (
     RESIDUAL_SCALE_PX,
     SPATIAL_SCALE_PX,
     PredictedMotion,
+    ReliabilityWeights,
     fused_score,
     predict_pixels,
 )
@@ -41,6 +42,20 @@ from channels.rgbd.reliability.scoring import (
 KEEP_FRACTION = 0.9
 RELIABILITY_MODES = ("off", "residual", "spatial", "random")
 SELECTION_LABEL = "IMU-aided selection, RGB-D PnP pose"
+
+
+@dataclass(frozen=True)
+class MatchCues:
+    """Raw pair cues. Scorability does not depend on the fusion weights."""
+
+    index: int
+    residual_px: float | None
+    innovation_px: float | None
+    neighborhood_px: float | None
+    residual_only: float | None
+    spatial_cue: float | None
+    deformation_cue: float | None
+    scorable: bool
 
 
 @dataclass(frozen=True)
@@ -77,27 +92,35 @@ def kept_scorable_count(count: int, fraction: float = KEEP_FRACTION) -> int:
     return math.ceil(fraction * count - 1e-9)
 
 
-def score_match_pairs(
+def match_cues(
     matches: tuple[MatchPair, ...] | list[MatchPair],
     depth_mm: np.ndarray,
     motion: PredictedMotion | None,
     camera_matrix: np.ndarray,
     radius_px: float = NEIGHBORHOOD_PX,
-) -> tuple[PairScore, ...]:
-    """Score ``matches`` from source to target. ``None`` motion scores nothing."""
+) -> tuple[MatchCues, ...]:
+    """Residual, innovation, and neighborhood spread for one pair.
+
+    ``None`` motion leaves every candidate unscorable. The result does not
+    depend on fusion weights.
+    """
     if radius_px <= 0:
         raise ValueError("radius_px must be positive")
     if motion is None:
-        return tuple(PairScore(index, None, None, False) for index in range(len(matches)))
+        return tuple(
+            MatchCues(index, None, None, None, None, None, None, False)
+            for index in range(len(matches))
+        )
     if not matches:
         return ()
     source = np.array([(pair["x_a"], pair["y_a"]) for pair in matches], dtype=np.float64)
     observed = np.array([(pair["x_b"], pair["y_b"]) for pair in matches], dtype=np.float64)
     depth_m = bilinear_depth(np.asarray(depth_mm, dtype=np.float64) * DEPTH_UNIT_M, source)
     usable = np.isfinite(depth_m) & (depth_m > MIN_DEPTH_M)
+    residual_px = np.full(len(matches), np.nan, dtype=np.float64)
     residual_only = np.full(len(matches), np.nan, dtype=np.float64)
-    spatial = np.full(len(matches), np.nan, dtype=np.float64)
-    scorable = np.zeros(len(matches), dtype=bool)
+    innovation_px = np.full(len(matches), np.nan, dtype=np.float64)
+    spread_px = np.full(len(matches), np.nan, dtype=np.float64)
     chosen = np.flatnonzero(usable)
     if len(chosen):
         rotation = np.asarray(motion.rotation, dtype=np.float64)
@@ -110,8 +133,8 @@ def score_match_pairs(
             np.asarray(camera_matrix, dtype=np.float64),
         )
         residual_vectors = observed[chosen] - predicted
-        residual_px = np.linalg.norm(residual_vectors, axis=1)
-        finite = np.isfinite(residual_px)
+        gaps = np.linalg.norm(residual_vectors, axis=1)
+        finite = np.isfinite(gaps)
         finite_ids = np.flatnonzero(finite)
         innovation, spread = _neighborhood(
             source[chosen][finite],
@@ -119,27 +142,71 @@ def score_match_pairs(
             radius_px,
         )
         for local, track in enumerate(finite_ids):
-            gap = float(residual_px[track])
-            residual_only[int(chosen[track])] = _cue(gap, RESIDUAL_SCALE_PX)
-            local_gap = float(innovation[local])
-            local_spread = float(spread[local])
-            if not math.isfinite(local_gap) or not math.isfinite(local_spread):
-                continue
-            spatial[int(chosen[track])] = fused_score(
-                _cue(local_gap, SPATIAL_SCALE_PX),
-                _cue(local_spread, DEFORMATION_SCALE_PX),
-                1.0,
-                1.0,
-                1.0,
-                1.0,
-            )
-            scorable[int(chosen[track])] = True
-    rows: list[PairScore] = []
+            slot = int(chosen[track])
+            residual_px[slot] = float(gaps[track])
+            residual_only[slot] = _cue(float(gaps[track]), RESIDUAL_SCALE_PX)
+            innovation_px[slot] = float(innovation[local])
+            spread_px[slot] = float(spread[local])
+    rows: list[MatchCues] = []
     for index in range(len(matches)):
+        gap = _finite_score(float(residual_px[index]))
+        local_gap = _finite_score(float(innovation_px[index]))
+        local_spread = _finite_score(float(spread_px[index]))
         residual_score = _finite_score(float(residual_only[index]))
-        spatial_score = _finite_score(float(spatial[index]))
-        rows.append(PairScore(index, residual_score, spatial_score, bool(scorable[index])))
+        spatial_cue = None if local_gap is None else _cue(local_gap, SPATIAL_SCALE_PX)
+        deformation_cue = None if local_spread is None else _cue(local_spread, DEFORMATION_SCALE_PX)
+        scorable = spatial_cue is not None and deformation_cue is not None and gap is not None
+        rows.append(
+            MatchCues(
+                index,
+                gap,
+                local_gap,
+                local_spread,
+                residual_score,
+                spatial_cue,
+                deformation_cue,
+                scorable,
+            )
+        )
     return tuple(rows)
+
+
+def fuse_match_cues(
+    cues: tuple[MatchCues, ...] | list[MatchCues],
+    weights: ReliabilityWeights | None = None,
+) -> tuple[PairScore, ...]:
+    """Fuse stored cues. Unscorable rows stay unscorable for every weight."""
+    rows: list[PairScore] = []
+    for cue in cues:
+        spatial = None
+        if cue.scorable and cue.spatial_cue is not None and cue.deformation_cue is not None:
+            spatial = fused_score(
+                cue.spatial_cue,
+                cue.deformation_cue,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                weights,
+            )
+        rows.append(PairScore(cue.index, cue.residual_only, spatial, cue.scorable))
+    return tuple(rows)
+
+
+def score_match_pairs(
+    matches: tuple[MatchPair, ...] | list[MatchPair],
+    depth_mm: np.ndarray,
+    motion: PredictedMotion | None,
+    camera_matrix: np.ndarray,
+    radius_px: float = NEIGHBORHOOD_PX,
+    *,
+    weights: ReliabilityWeights | None = None,
+) -> tuple[PairScore, ...]:
+    """Score ``matches`` from source to target. ``None`` motion scores nothing."""
+    return fuse_match_cues(
+        match_cues(matches, depth_mm, motion, camera_matrix, radius_px),
+        weights,
+    )
 
 
 def filter_scored_matches(
