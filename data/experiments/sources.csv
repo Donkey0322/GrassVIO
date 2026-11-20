@@ -6,3 +6,6 @@ synthetic_loop,20260926_102608b,20,texture
 reliability_tuning,20260926_102608b,20,source
 reliability_tuning,20260926_155419,20,source
 reliability_tuning,20261007_075947,30,source
+reliability_trajectory,20260926_102608b,20,texture
+reliability_trajectory,20260926_155419,20,texture
+reliability_trajectory,20261007_075947,30,texture

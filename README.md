@@ -55,6 +55,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `reliability-score` | `scripts.analysis.rgbd.reliability.score` | `out/analysis/rgbd/reliability/<recording>/` |
 | `reliability-validate` | `scripts.analysis.rgbd.reliability.validate` | `out/analysis/rgbd/reliability/validation/` |
 | `reliability-tune` | `scripts.analysis.rgbd.reliability.tune` | `out/analysis/rgbd/reliability/tuning/<run>/` |
+| `reliability-trajectory` | `scripts.analysis.rgbd.reliability.trajectory` | `out/analysis/rgbd/reliability/trajectory/<run>/` |
 | `imu-pairs` | `scripts.analysis.imu.pairs` | `out/analysis/imu/pairs/<recording>/` |
 | `imu-trajectory` | `scripts.analysis.imu.trajectory` | `out/analysis/imu/trajectory/<recording>/` |
 | `imu-drift` | `scripts.analysis.imu.drift` | `out/analysis/imu/drift/<recording>/` |
@@ -75,6 +76,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `plot-trajectory` | `scripts.plot.trajectory` | beside `--input`, or `--out` |
 | `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
 | `plot-reliability-tuning` | `scripts.plot.reliability_tuning` | `--out` |
+| `plot-reliability-trajectory` | `scripts.plot.reliability_trajectory` | `--out` |
 | `plot-alignment` | `scripts.plot.alignment` | beside the alignment table, or `--out` |
 | `plot-openvins` | `scripts.plot.openvins` | `<comparison>/figures/` |
 | `plot-openvins-effect` | `scripts.plot.openvins_effect` | `<filtered comparison>/effect_figures/` |
@@ -97,12 +99,21 @@ in `data/experiments/reliability_tuning.json`.
 ```bash
 poe reliability-tune --list
 poe reliability-tune --profile smoke
+poe reliability-trajectory --profile smoke
+poe plot-reliability-trajectory --input out/analysis/rgbd/reliability/trajectory/<run_id> --out out/plots/reliability_trajectory/<run_id>
 poe reliability-tune --config data/experiments/reliability_tuning.json --jobs 2
 poe plot-reliability-tuning --input out/analysis/rgbd/reliability/tuning/<run_id> --out out/plots/reliability_tuning/<run_id>
 python -m scripts.analysis.rgbd.reliability.tune --profile smoke
 python -m scripts.plot.reliability_tuning --input out/analysis/rgbd/reliability/tuning/<run_id> --out out/plots/reliability_tuning/<run_id>
 poe wind-trajectory --bag 20261106_085224 --weights out/analysis/rgbd/reliability/tuning/<run_id>/selected_weights.json --out out/analysis/visual_inertial/wind_trajectory/tuned
+python -m scripts.analysis.rgbd.reliability.trajectory --profile smoke
+python -m scripts.plot.reliability_trajectory --input out/analysis/rgbd/reliability/trajectory/<run_id> --out out/plots/reliability_trajectory/<run_id>
 ```
+
+`reliability-trajectory` compares ground truth, unfiltered RGB-D VO, and reliability-filtered
+RGB-D VO on synthetic wind sequences with known camera motion. Weights stay frozen.
+`--profile main` retains 90% of scorable matches. `--profile retention` repeats 100%, 95%,
+90%, 80%, and 70% without searching new weights. The plot command only reads the tables.
 
 `loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
 accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,
