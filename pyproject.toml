@@ -46,6 +46,7 @@ reliability-score = { cmd = "python -m scripts.analysis.rgbd.reliability.score",
 reliability-validate = { cmd = "python -m scripts.analysis.rgbd.reliability.validate", help = "Validate reliability on wind scenes" }
 reliability-tune = { cmd = "python -m scripts.analysis.rgbd.reliability.tune", help = "Search two-frame reliability weights" }
 reliability-trajectory = { cmd = "python -m scripts.analysis.rgbd.reliability.trajectory", help = "Compare known trajectories before and after reliability filtering" }
+reliability-loop = { cmd = "python -m scripts.analysis.rgbd.reliability.loop", help = "Compare reliability filtering on known closed routes" }
 imu-pairs = { cmd = "python -m scripts.analysis.imu.pairs", help = "Estimate inter-frame IMU motion" }
 imu-trajectory = { cmd = "python -m scripts.analysis.imu.trajectory", help = "IMU trajectory from the SIFT visual-inertial alignment" }
 imu-drift = { cmd = "python -m scripts.analysis.imu.drift", help = "Locate IMU drift onset timestamps" }
@@ -67,6 +68,7 @@ plot-trajectory = { cmd = "python -m scripts.plot.trajectory", help = "Redraw a 
 plot-reliability = { cmd = "python -m scripts.plot.reliability", help = "Redraw a saved reliability table" }
 plot-reliability-tuning = { cmd = "python -m scripts.plot.reliability_tuning", help = "Redraw a saved reliability-weight search" }
 plot-reliability-trajectory = { cmd = "python -m scripts.plot.reliability_trajectory", help = "Redraw a saved reliability trajectory comparison" }
+plot-reliability-loop = { cmd = "python -m scripts.plot.reliability_loop", help = "Redraw a saved closed-route reliability comparison" }
 plot-alignment = { cmd = "python -m scripts.plot.alignment", help = "Redraw a saved visual-inertial alignment" }
 plot-openvins = { cmd = "python -m scripts.plot.openvins", help = "Plot aligned OpenVINS and visual trajectories" }
 plot-openvins-effect = { cmd = "python -m scripts.plot.openvins_effect", help = "Compare baseline and GrassVIO-filtered OpenVINS" }

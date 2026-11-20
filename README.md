@@ -115,6 +115,16 @@ RGB-D VO on synthetic wind sequences with known camera motion. Weights stay froz
 `--profile main` retains 90% of scorable matches. `--profile retention` repeats 100%, 95%,
 90%, 80%, and 70% without searching new weights. The plot command only reads the tables.
 
+`reliability-loop` repeats that three-series comparison on known closed routes. Development
+textures choose a filtering policy. Confirmation textures are held out from that choice.
+`--profile full` runs calibration, diagnostics, development, confirmation, and three laps.
+
+```bash
+poe reliability-loop --profile full --dry-run
+poe reliability-loop --profile full --jobs 4
+poe plot-reliability-loop --input out/analysis/rgbd/reliability/loop/full/confirmation --out out/plots/reliability_loop/confirmation
+```
+
 `loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
 accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,
 fits visual-inertial alignment, and writes `aligned_centers.csv`. `imu-trajectory` reuses the

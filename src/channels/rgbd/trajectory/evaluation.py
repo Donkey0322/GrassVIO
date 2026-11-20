@@ -205,6 +205,149 @@ def position_rmse(errors_m: list[float]) -> float | None:
     return math.sqrt(sum(value * value for value in errors_m) / len(errors_m))
 
 
+def continuous_errors(
+    estimate: tuple[AccumulatedFrame, ...],
+    truth: tuple[AccumulatedFrame, ...],
+) -> tuple[list[float], list[float]]:
+    """Position and orientation errors after frame 0, until the first gap."""
+    positions: list[float] = []
+    angles: list[float] = []
+    limit = min(len(estimate), len(truth))
+    for index in range(1, limit):
+        if not estimate[index].reached:
+            break
+        position, angle = frame_errors(estimate[index], truth[index])
+        if position is None or angle is None:
+            break
+        positions.append(position)
+        angles.append(angle)
+    return positions, angles
+
+
+def orientation_rms(errors_deg: list[float]) -> float | None:
+    """Root mean square of orientation errors. This is not an endpoint angle."""
+    return position_rmse(errors_deg)
+
+
+def terminal_errors(
+    estimate: tuple[AccumulatedFrame, ...],
+    truth: tuple[AccumulatedFrame, ...],
+) -> tuple[float | None, float | None]:
+    """Endpoint errors. They are blank unless the scheduled last frame was reached."""
+    if not completed(estimate, len(truth)):
+        return None, None
+    return frame_errors(estimate[-1], truth[-1])
+
+
+def traveled_distance_m(frames: tuple[AccumulatedFrame, ...]) -> float | None:
+    """Length of the continuous camera-center path. A gap ends the measurement."""
+    if not frames or frames[0].center is None:
+        return None
+    total = 0.0
+    previous = frames[0].center
+    for frame in frames[1:]:
+        if not frame.reached or frame.center is None:
+            break
+        total += float(np.linalg.norm(frame.center - previous))
+        previous = frame.center
+    return total
+
+
+def window_errors(
+    estimate: tuple[AccumulatedFrame, ...],
+    truth: tuple[AccumulatedFrame, ...],
+    window: int,
+) -> tuple[list[float], list[float]]:
+    """Full-matrix rotation and camera-center errors over a fixed frame window."""
+    if window < 1:
+        raise ValueError("window must be >= 1")
+    angles: list[float] = []
+    shifts: list[float] = []
+    limit = min(len(estimate), len(truth)) - window
+    for start in range(max(0, limit)):
+        end = start + window
+        if not _span_reached(estimate, start, end) or not _span_reached(truth, start, end):
+            continue
+        estimated = _relative_step(estimate[start], estimate[end])
+        actual = _relative_step(truth[start], truth[end])
+        angle, shift = pair_errors(estimated, actual)
+        if angle is None or shift is None:
+            continue
+        angles.append(angle)
+        shifts.append(shift)
+    return angles, shifts
+
+
+def return_errors(
+    estimate: tuple[AccumulatedFrame, ...],
+    truth: tuple[AccumulatedFrame, ...],
+    frames: tuple[int, ...],
+) -> dict[int, tuple[float | None, float | None]]:
+    """Position and orientation error at selected frames, usually lap boundaries."""
+    result: dict[int, tuple[float | None, float | None]] = {}
+    for index in frames:
+        if index < 0 or index >= len(estimate) or index >= len(truth):
+            result[index] = (None, None)
+            continue
+        if not estimate[index].reached:
+            result[index] = (None, None)
+            continue
+        result[index] = frame_errors(estimate[index], truth[index])
+    return result
+
+
+def within_engineering_tolerance(
+    position_rmse_m: float | None,
+    orientation_rms_deg: float | None,
+    terminal_position_m: float | None,
+    terminal_orientation_deg: float | None,
+    complete: bool,
+    *,
+    position_limit_m: float = 0.005,
+    orientation_limit_deg: float = 0.1,
+    terminal_position_limit_m: float = 0.005,
+    terminal_orientation_limit_deg: float = 0.1,
+) -> bool:
+    """Declared synthetic tolerances. A close endpoint alone is not enough."""
+    if not complete:
+        return False
+    values = (
+        position_rmse_m,
+        orientation_rms_deg,
+        terminal_position_m,
+        terminal_orientation_deg,
+    )
+    if any(value is None or not math.isfinite(value) for value in values):
+        return False
+    assert position_rmse_m is not None
+    assert orientation_rms_deg is not None
+    assert terminal_position_m is not None
+    assert terminal_orientation_deg is not None
+    return (
+        position_rmse_m <= position_limit_m
+        and orientation_rms_deg <= orientation_limit_deg
+        and terminal_position_m <= terminal_position_limit_m
+        and terminal_orientation_deg <= terminal_orientation_limit_deg
+    )
+
+
+def _span_reached(frames: tuple[AccumulatedFrame, ...], start: int, end: int) -> bool:
+    return all(frames[index].reached for index in range(start, end + 1))
+
+
+def _relative_step(start: AccumulatedFrame, end: AccumulatedFrame) -> RelativeStep:
+    if (
+        start.rotation is None
+        or start.translation is None
+        or end.rotation is None
+        or end.translation is None
+    ):
+        return RelativeStep(False, None, None)
+    rotation = end.rotation @ start.rotation.T
+    translation = end.translation - rotation @ start.translation
+    return RelativeStep(True, rotation, translation)
+
+
 def quantile(values: list[float], fraction: float) -> float | None:
     if not values:
         return None

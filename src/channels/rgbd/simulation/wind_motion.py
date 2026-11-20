@@ -75,10 +75,24 @@ class WindField:
     radius_px: float
     period_frames: int = PERIOD_FRAMES
     interior_radius_px: float = 0.0
+    # ``period_s`` is the closed-route clock. ``None`` keeps the legacy frame sine.
+    period_s: float | None = None
+    temporal_phase: float = 0.0
+    frame_interval_ns: int = 33_333_333
 
     def envelope(self, frame: int) -> float:
-        """Signed sine. A negative half-cycle moves the field the other way."""
-        return math.sin(2.0 * math.pi * frame / self.period_frames)
+        """Signed sine. A negative half-cycle moves the field the other way.
+
+        The legacy clock is ``sin(2*pi*frame/period_frames)`` with zero phase.
+        A set ``period_s`` uses the saved timestamp and an independent phase.
+        ``phase`` on this object stays the spatial field phase.
+        """
+        if self.period_s is None:
+            return math.sin(2.0 * math.pi * frame / self.period_frames)
+        if self.period_s <= 0.0:
+            raise ValueError("period_s must be positive")
+        seconds = frame * self.frame_interval_ns * 1e-9
+        return math.sin(2.0 * math.pi * seconds / self.period_s + self.temporal_phase)
 
     def displacement(
         self, x: np.ndarray, y: np.ndarray, frame: int
@@ -360,6 +374,198 @@ def expected_pixel(
     return pixel
 
 
+@dataclass(frozen=True)
+class CorrespondenceTruth:
+    """Diagnostic label. Selectors other than the oracle must not read it."""
+
+    category: str
+    dynamic: bool
+    correspondence_correct: bool
+    static_correct: bool
+    mismatched: bool
+    invisible: bool
+    unavailable: bool
+    error_px: float | None
+    within_sensitivity: bool
+
+
+def classify_correspondence(
+    homography_a: np.ndarray,
+    homography_b: np.ndarray,
+    field: WindField,
+    frame_a: int,
+    frame_b: int,
+    x: float,
+    y: float,
+    observed_x: float,
+    observed_y: float,
+    *,
+    width: int,
+    height: int,
+    border_px: int = BORDER_PX,
+    dynamic_px: float = 0.5,
+    correct_px: float = 1.0,
+    sensitivity_px: float = 3.0,
+) -> CorrespondenceTruth:
+    """Label one candidate. The observed match is compared with the material target."""
+    target = expected_pixel(
+        homography_a,
+        homography_b,
+        field,
+        frame_a,
+        frame_b,
+        x,
+        y,
+        width=width,
+        height=height,
+        border_px=border_px,
+    )
+    if target is None:
+        texture = _apply_inverse(homography_a, x, y)
+        unavailable = texture is None
+        return CorrespondenceTruth(
+            "unavailable" if unavailable else "invisible",
+            False,
+            False,
+            False,
+            False,
+            not unavailable,
+            unavailable,
+            None,
+            False,
+        )
+    static = camera_only_pixel(
+        homography_a,
+        homography_b,
+        x,
+        y,
+        width=width,
+        height=height,
+        border_px=border_px,
+    )
+    error = math.hypot(observed_x - target[0], observed_y - target[1])
+    correct = error <= correct_px
+    shift = None if static is None else math.hypot(target[0] - static[0], target[1] - static[1])
+    dynamic = shift is not None and shift > dynamic_px
+    mismatched = not correct
+    category = "mismatched"
+    if correct and not dynamic:
+        category = "static-correct"
+    elif correct and dynamic:
+        category = "dynamic-correct"
+    elif dynamic:
+        category = "dynamic"
+    return CorrespondenceTruth(
+        category,
+        dynamic,
+        correct,
+        correct and not dynamic,
+        mismatched,
+        False,
+        False,
+        error,
+        error <= sensitivity_px,
+    )
+
+
+PRIOR_VERSION = "center-preserving-rotation-bias-1"
+TIMED_FIELD_VERSION = "timed-wind-clock-1"
+
+
+def temporal_clock(seed: int, low_s: float = 0.29, high_s: float = 0.73) -> tuple[float, float]:
+    """Period and temporal phase from ``seed``. This stream is not ``realize_field``."""
+    if high_s <= low_s:
+        raise ValueError("wind period range must be increasing")
+    entropy = np.random.SeedSequence([int(seed), 0x710E])
+    generator = np.random.default_rng(entropy)
+    period_s = float(generator.uniform(low_s, high_s))
+    temporal_phase = float(generator.uniform(0.0, 2.0 * math.pi))
+    return period_s, temporal_phase
+
+
+def realize_timed_field(
+    profile: WindProfile,
+    seed: int,
+    shape: tuple[int, int],
+    *,
+    interval_ns: int = 33_333_333,
+    low_s: float = 0.29,
+    high_s: float = 0.73,
+) -> WindField:
+    """Same placement as ``realize_field``, plus an unsynchronized time clock."""
+    spatial = realize_field(profile, seed, shape)
+    period_s, temporal_phase = temporal_clock(seed, low_s, high_s)
+    return WindField(
+        spatial.profile,
+        spatial.amplitude_px,
+        spatial.wavelength_px,
+        spatial.area_fraction,
+        spatial.coherent,
+        spatial.center_xy,
+        spatial.direction_rad,
+        spatial.phase,
+        spatial.radius_px,
+        spatial.period_frames,
+        interior_radius_px=spatial.interior_radius_px,
+        period_s=period_s,
+        temporal_phase=temporal_phase,
+        frame_interval_ns=interval_ns,
+    )
+
+
+def center_preserving_prior(
+    rotation: np.ndarray,
+    translation: np.ndarray,
+    bias_deg: float,
+    axis: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Rotation-biased prior that keeps the true camera-center step.
+
+    ``R_pred = DeltaR @ R_gt`` and ``t_pred = -R_pred @ dC_gt``. This is not
+    ``prediction_motion``, which sets ``t_pred = t_gt``.
+    """
+    true_rotation = np.asarray(rotation, dtype=np.float64)
+    true_translation = np.asarray(translation, dtype=np.float64).reshape(3)
+    delta = _rodrigues(axis, math.radians(bias_deg))
+    predicted_rotation = delta @ true_rotation
+    center_step = -true_rotation.T @ true_translation
+    predicted_translation = -predicted_rotation @ center_step
+    return predicted_rotation, predicted_translation.reshape(3)
+
+
+def deformation_sample(
+    field: WindField,
+    frame: int,
+    points: tuple[tuple[float, float], ...] | list[tuple[float, float]],
+    *,
+    step_px: float = 0.5,
+) -> tuple[bool, float | None, int]:
+    """Return whether a sample folds, the worst inverse error, and unsupported points.
+
+    The map is ``F(y) = y - d(y)``. A nonpositive Jacobian determinant is a fold.
+    Inverse error is ``|W(F(p)) - p|`` in pixels. Unsupported points are counted
+    separately and are not part of the inverse-error maximum.
+    """
+    folded = False
+    worst: float | None = None
+    unsupported = 0
+    for x_value, y_value in points:
+        jacobian = _displacement_jacobian(field, frame, x_value, y_value, step_px)
+        determinant = (1.0 - jacobian[0][0]) * (1.0 - jacobian[1][1]) - (
+            jacobian[0][1] * jacobian[1][0]
+        )
+        if determinant <= 0.0:
+            folded = True
+        material_x, material_y = material_coordinate(field, frame, x_value, y_value)
+        appeared = inverse_material(field, frame, material_x, material_y)
+        if appeared is None:
+            unsupported += 1
+            continue
+        error = math.hypot(appeared[0] - x_value, appeared[1] - y_value)
+        worst = error if worst is None else max(worst, error)
+    return folded, worst, unsupported
+
+
 def prediction_motion(
     rotation: np.ndarray,
     translation: np.ndarray,
@@ -443,6 +649,24 @@ def _sample_displacement(field: WindField, frame: int, x: float, y: float) -> tu
         frame,
     )
     return float(dx[0]), float(dy[0])
+
+
+def _displacement_jacobian(
+    field: WindField,
+    frame: int,
+    x_value: float,
+    y_value: float,
+    step_px: float,
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    dx_x, dy_x = _sample_displacement(field, frame, x_value + step_px, y_value)
+    dx_x0, dy_x0 = _sample_displacement(field, frame, x_value - step_px, y_value)
+    dx_y, dy_y = _sample_displacement(field, frame, x_value, y_value + step_px)
+    dx_y0, dy_y0 = _sample_displacement(field, frame, x_value, y_value - step_px)
+    span = 2.0 * step_px
+    return (
+        ((dx_x - dx_x0) / span, (dx_y - dx_y0) / span),
+        ((dy_x - dy_x0) / span, (dy_y - dy_y0) / span),
+    )
 
 
 def _rodrigues(axis: np.ndarray, angle: float) -> np.ndarray:

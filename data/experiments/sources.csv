@@ -9,3 +9,9 @@ reliability_tuning,20261007_075947,30,source
 reliability_trajectory,20260926_102608b,20,texture
 reliability_trajectory,20260926_155419,20,texture
 reliability_trajectory,20261007_075947,30,texture
+reliability_loop,20260926_102608b,20,development
+reliability_loop,20260926_155419,20,development
+reliability_loop,20261007_075947,30,development
+reliability_loop,20260926_102631c,20,confirmation
+reliability_loop,20260926_102737a,20,confirmation
+reliability_loop,20260926_153825,20,confirmation
