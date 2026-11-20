@@ -166,6 +166,23 @@ python -m scripts.analysis.imu.drift --mode raw --input dataset/20261106_085422
 intervals (z-test on 0.1 s block means), and splits median-residual spikes into single-sample
 `glitch` and wider or cross-stream `motion_impulse` events.
 
+`scripts.analysis.imu.drift_axes` draws six panels: translation X/Y/Z in the top row and
+rotation X/Y/Z in the bottom row. Every panel overlays raw IMU, compensated IMU, and visual
+SIFT RGB-D motion. It also writes the drift before/after compensation, the full numeric table,
+and a method report:
+
+```bash
+python -m scripts.analysis.imu.drift_axes dataset/20261007_075947
+python -m scripts.analysis.imu.drift_axes dataset/20261007_075947 \
+  --out out/analysis/imu/drift_axes/20261007_075947
+```
+
+The compensation fit estimates gravity, accelerometer bias, gyroscope bias, and initial
+velocity from the SIFT RGB-D relative poses, then re-integrates the strapdown. It can remove
+IMU-specific systematic drift but not drift shared with the visual reference. The fit uses the
+full visual sequence, so post-fit agreement is a compensation diagnostic rather than an
+independent held-out accuracy measurement.
+
 ## Experiment
 
 Thirty evenly spaced source frames from each recording are paired with simulated views of a

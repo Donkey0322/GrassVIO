@@ -1,17 +1,36 @@
-"""Plot IMU-vs-RGB-D drift separated by x, y, and z axes.
+"""Compare per-axis IMU and RGB-D motion and show visual-inertial drift compensation.
 
-The top row shows the camera-center position error for each axis; the bottom
-row shows the relative rotation error decomposed into Euler x/y/z angles.
+The requested six views are drawn in one figure:
+
+* translation x, y, and z in the top row;
+* rotation x, y, and z in the bottom row.
+
+Every panel overlays raw IMU, compensated IMU, and visual SIFT RGB-D motion.
+The raw IMU is not fitted to the visual sequence. Compensation then estimates
+gravity, accelerometer bias, gyroscope bias, and initial velocity against the
+SIFT RGB-D relative poses and re-integrates the strapdown.
+
+Compensation uses the existing whole-sequence visual-inertial fit. Gravity,
+accelerometer bias, gyroscope bias, and initial velocity are estimated against
+the SIFT RGB-D relative poses, then the strapdown solution is re-integrated.
+This removes IMU-specific systematic drift; drift shared with the visual
+trajectory remains and is not claimed to be corrected.
 """
 
-# Pyright and scipy stubs are partial.
-# pyright: reportUnknownMemberType=false, reportMissingTypeStubs=false
+# Numpy, Matplotlib, SciPy, and CSV rows have partial stubs.
+# pyright: reportUnknownArgumentType=false, reportUnknownMemberType=false
+# pyright: reportUnknownVariableType=false, reportMissingTypeStubs=false
 
 from __future__ import annotations
 
 import argparse
+import csv
+import json
 import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 
@@ -20,76 +39,541 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from scripts.analysis.imu.drift import prepare_chains
+from scripts.analysis.imu.drift import DriftChains, prepare_chains
+from scripts.analysis.visual_inertial.align import (
+    AlignmentTable,
+    ChainedPose,
+    ensure_alignment,
+    imu_chain,
+)
+
+AXIS_NAMES = ("x", "y", "z")
+AXIS_COLORS = {
+    "x": "#2563eb",
+    "y": "#16a34a",
+    "z": "#dc2626",
+}
+RAW_COLOR = "#64748b"
+COMPENSATED_COLOR = "#0f766e"
+VISUAL_COLOR = "#b45309"
 
 
-def _euler_deg(relative_rotation: np.ndarray) -> tuple[float, float, float]:
-    values = Rotation.from_matrix(relative_rotation).as_euler("xyz", degrees=True)
-    return float(values[0]), float(values[1]), float(values[2])
+@dataclass(frozen=True)
+class MotionTrack:
+    """Translation and orientation sampled on the same RGB frames."""
+
+    frames: np.ndarray
+    timestamps_ns: np.ndarray
+    times_s: np.ndarray
+    translation_m: np.ndarray
+    rotation_deg: np.ndarray
+    rotation_matrix: np.ndarray
 
 
-def plot_axes(dataset: Path) -> None:
-    chains = prepare_chains(dataset)
-    raw_chain = chains.imu_chain
-    visual_chain = chains.visual_chain
-    raw_by_frame = {pose.frame: pose for pose in raw_chain}
-    visual_by_frame = {pose.frame: pose for pose in visual_chain}
-    common = sorted(set(raw_by_frame) & set(visual_by_frame))
-    if len(common) < 2:
-        raise RuntimeError(f"{dataset.name} has too few common frames")
+@dataclass(frozen=True)
+class MotionTracks:
+    """Unfitted IMU, visual reference, and compensated IMU on common frames."""
 
-    origin_ns = raw_by_frame[common[0]].timestamp_ns
-    times: list[float] = []
-    position = np.zeros((len(common), 3), dtype=float)
-    rotation = np.zeros((len(common), 3), dtype=float)
-    for index, frame in enumerate(common):
-        imu_pose = raw_by_frame[frame]
-        visual_pose = visual_by_frame[frame]
-        times.append((imu_pose.timestamp_ns - origin_ns) / 1e9)
-        position[index] = imu_pose.center_m - visual_pose.center_m
-        rotation[index] = _euler_deg(visual_pose.rotation.T @ imu_pose.rotation)
+    unfitted: MotionTrack
+    visual: MotionTrack
+    compensated: MotionTrack
 
-    times_array = np.asarray(times)
-    fig, axes = plt.subplots(2, 3, figsize=(14, 7))
-    axes = np.asarray(axes).reshape(2, 3)
-    labels = ("x", "y", "z")
-    for column, axis in enumerate(labels):
-        axes[0, column].plot(times_array, position[:, column], ".-", ms=2)
-        axes[0, column].axhline(0.03, color="#c44e52", ls="--", lw=1)
-        axes[0, column].set_title(f"position error {axis} (m)")
-        axes[1, column].plot(times_array, rotation[:, column], ".-", ms=2)
-        axes[1, column].set_title(f"rotation error {axis} (deg)")
-    axes[1, 0].set_xlabel("time from common start (s)")
-    axes[1, 1].set_xlabel("time from common start (s)")
-    axes[1, 2].set_xlabel("time from common start (s)")
-    fig.suptitle(f"{dataset.name}: per-axis drift")
-    plt.tight_layout()
-    out = dataset / "drift_axes.png"
-    fig.savefig(out, dpi=160, bbox_inches="tight")
-    plt.close(fig)
-    print(f"wrote {out}")
-    print(
-        "peak |position|: "
-        + ", ".join(
-            f"{axis}={np.max(np.abs(position[:, index])):.4f}" for index, axis in enumerate(labels)
-        )
+
+def _euler_deg(relative_rotation: np.ndarray) -> np.ndarray:
+    """Euler x/y/z angles in degrees from one relative rotation matrix."""
+    values = Rotation.from_matrix(relative_rotation).as_euler(
+        "xyz", degrees=True
+    )  # pyright: ignore[reportUnknownMemberType]
+    return np.asarray(values, dtype=np.float64).reshape(3)
+
+
+def _track(poses: Sequence[ChainedPose], frames: Sequence[int], origin_ns: int) -> MotionTrack:
+    """Build a motion track for the requested common frames."""
+    by_frame = {pose.frame: pose for pose in poses}
+    ordered = [by_frame[frame] for frame in frames]
+    first = ordered[0]
+    translations = np.asarray(
+        [pose.center_m - first.center_m for pose in ordered], dtype=np.float64
+    ).reshape(-1, 3)
+    rotations = np.asarray([pose.rotation for pose in ordered], dtype=np.float64).reshape(-1, 3, 3)
+    euler = np.asarray(
+        [_euler_deg(first.rotation.T @ rotation) for rotation in rotations], dtype=np.float64
+    ).reshape(-1, 3)
+    # Euler values can wrap at +/-180 degrees even though the orientation is continuous.
+    euler = np.rad2deg(np.unwrap(np.deg2rad(euler), axis=0))
+    timestamps = np.asarray([pose.timestamp_ns for pose in ordered], dtype=np.int64)
+    return MotionTrack(
+        np.asarray(frames, dtype=np.int64),
+        timestamps,
+        (timestamps - origin_ns).astype(np.float64) / 1e9,
+        translations,
+        euler,
+        rotations,
     )
-    print(
-        "peak |rotation|: "
-        + ", ".join(
-            f"{axis}={np.max(np.abs(rotation[:, index])):.3f}" for index, axis in enumerate(labels)
+
+
+def load_tracks(
+    dataset: Path,
+) -> tuple[MotionTracks, DriftChains, AlignmentTable, int]:
+    """Load unfitted and compensated IMU chains plus the visual reference."""
+    unfitted_chains = prepare_chains(dataset)
+    alignment = ensure_alignment(dataset)
+    aligned_start, aligned_poses = imu_chain(alignment)
+    raw_by_frame = {pose.frame for pose in unfitted_chains.imu_chain}
+    visual_by_frame = {pose.frame for pose in unfitted_chains.visual_chain}
+    aligned_by_frame = {pose.frame for pose in aligned_poses}
+    common = sorted(raw_by_frame & visual_by_frame & aligned_by_frame)
+    if len(common) < 3:
+        raise RuntimeError(f"{dataset.name} has too few common IMU/visual/aligned frames")
+
+    first_stamps = [
+        next(pose.timestamp_ns for pose in poses if pose.frame == common[0])
+        for poses in (
+            unfitted_chains.imu_chain,
+            unfitted_chains.visual_chain,
+            aligned_poses,
         )
+    ]
+    origin_ns = min(first_stamps)
+    tracks = MotionTracks(
+        _track(unfitted_chains.imu_chain, common, origin_ns),
+        _track(unfitted_chains.visual_chain, common, origin_ns),
+        _track(aligned_poses, common, origin_ns),
+    )
+    return tracks, unfitted_chains, alignment, aligned_start
+
+
+def _rotation_error_deg(reference: MotionTrack, estimate: MotionTrack) -> np.ndarray:
+    """Relative rotation x/y/z angles and magnitude for every common frame."""
+    relative = np.asarray(
+        [
+            reference.rotation_matrix[index].T @ estimate.rotation_matrix[index]
+            for index in range(len(reference.frames))
+        ],
+        dtype=np.float64,
+    ).reshape(-1, 3, 3)
+    per_axis = np.asarray([_euler_deg(rotation) for rotation in relative], dtype=np.float64)
+    rotvec = Rotation.from_matrix(relative).as_rotvec()
+    magnitude = np.rad2deg(np.linalg.norm(np.asarray(rotvec, dtype=np.float64), axis=1))
+    return np.column_stack((per_axis, magnitude))
+
+
+def _position_error(reference: MotionTrack, estimate: MotionTrack) -> np.ndarray:
+    """Translation x/y/z errors and magnitude for every common frame."""
+    per_axis = estimate.translation_m - reference.translation_m
+    magnitude = np.linalg.norm(per_axis, axis=1)
+    return np.column_stack((per_axis, magnitude))
+
+
+def _alignment_parameters(alignment: AlignmentTable) -> dict[str, list[float]]:
+    """Read the fitted gravity, biases, and initial velocity from ``alignment.txt``."""
+    wanted = {
+        "gravity_imu_m_s2",
+        "accel_bias_m_s2",
+        "gyro_bias_rad_s",
+        "initial_velocity_imu_m_s",
+    }
+    found: dict[str, list[float]] = {}
+    path = alignment.directory / "alignment.txt"
+    if not path.is_file():
+        return found
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, separator, value = line.partition(":")
+        if separator and key.strip() in wanted:
+            try:
+                found[key.strip()] = [float(item) for item in value.split(",")]
+            except ValueError:
+                continue
+    return found
+
+
+def _summary(
+    tracks: MotionTracks,
+    parameters: dict[str, list[float]],
+) -> dict[str, object]:
+    raw_position = _position_error(tracks.visual, tracks.unfitted)
+    corrected_position = _position_error(tracks.visual, tracks.compensated)
+    raw_rotation = _rotation_error_deg(tracks.visual, tracks.unfitted)
+    corrected_rotation = _rotation_error_deg(tracks.visual, tracks.compensated)
+    return {
+        "frames": int(len(tracks.visual.frames)),
+        "duration_s": float(tracks.visual.times_s[-1]),
+        "unfitted_vs_visual": {
+            "final_translation_error_m": raw_position[-1, :3].tolist(),
+            "final_translation_error_norm_m": float(raw_position[-1, 3]),
+            "peak_translation_error_norm_m": float(np.max(raw_position[:, 3])),
+            "final_rotation_error_deg": raw_rotation[-1, :3].tolist(),
+            "final_rotation_error_norm_deg": float(raw_rotation[-1, 3]),
+            "peak_rotation_error_norm_deg": float(np.max(raw_rotation[:, 3])),
+        },
+        "compensated_vs_visual": {
+            "final_translation_error_m": corrected_position[-1, :3].tolist(),
+            "final_translation_error_norm_m": float(corrected_position[-1, 3]),
+            "peak_translation_error_norm_m": float(np.max(corrected_position[:, 3])),
+            "final_rotation_error_deg": corrected_rotation[-1, :3].tolist(),
+            "final_rotation_error_norm_deg": float(corrected_rotation[-1, 3]),
+            "peak_rotation_error_norm_deg": float(np.max(corrected_rotation[:, 3])),
+        },
+        "compensation": {
+            "method": (
+                "batch fit gravity, accelerometer bias, gyroscope bias, and initial "
+                "velocity to SIFT RGB-D relative poses; re-integrate strapdown"
+            ),
+            "fitted_parameters": parameters,
+            "caveat": (
+                "The fit uses the full visual sequence. Agreement is a compensation "
+                "diagnostic, not an independent held-out accuracy test. Drift shared "
+                "by the visual reference remains."
+            ),
+        },
+    }
+
+
+def _write_csv(path: Path, tracks: MotionTracks) -> None:
+    raw_position = _position_error(tracks.visual, tracks.unfitted)
+    corrected_position = _position_error(tracks.visual, tracks.compensated)
+    raw_rotation = _rotation_error_deg(tracks.visual, tracks.unfitted)
+    corrected_rotation = _rotation_error_deg(tracks.visual, tracks.compensated)
+    fields = [
+        "frame",
+        "timestamp_ns",
+        "t_s",
+        *(
+            f"{source}_{kind}_{axis}{unit}"
+            for source in ("imu", "visual", "compensated")
+            for kind, unit in (("translation", "_m"), ("rotation", "_deg"))
+            for axis in AXIS_NAMES
+        ),
+        *(f"raw_position_error_{axis}_m" for axis in AXIS_NAMES),
+        "raw_position_error_m",
+        *(f"compensated_position_error_{axis}_m" for axis in AXIS_NAMES),
+        "compensated_position_error_m",
+        *(f"raw_rotation_error_{axis}_deg" for axis in AXIS_NAMES),
+        "raw_rotation_error_deg",
+        *(f"compensated_rotation_error_{axis}_deg" for axis in AXIS_NAMES),
+        "compensated_rotation_error_deg",
+    ]
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(fields)
+        for index, frame in enumerate(tracks.visual.frames):
+            sources = (
+                tracks.unfitted.translation_m[index],
+                tracks.unfitted.rotation_deg[index],
+                tracks.visual.translation_m[index],
+                tracks.visual.rotation_deg[index],
+                tracks.compensated.translation_m[index],
+                tracks.compensated.rotation_deg[index],
+            )
+            writer.writerow(
+                [
+                    int(frame),
+                    int(tracks.visual.timestamps_ns[index]),
+                    f"{tracks.visual.times_s[index]:.9f}",
+                    *(f"{float(value):.12g}" for values in sources for value in values),
+                    *(f"{float(value):.12g}" for value in raw_position[index]),
+                    *(f"{float(value):.12g}" for value in corrected_position[index]),
+                    *(f"{float(value):.12g}" for value in raw_rotation[index]),
+                    *(f"{float(value):.12g}" for value in corrected_rotation[index]),
+                ]
+            )
+
+
+def _plot_axis_comparison(
+    axis: Any,
+    times: np.ndarray,
+    raw: np.ndarray,
+    compensated: np.ndarray,
+    visual: np.ndarray,
+    axis_index: int,
+    title: str,
+    ylabel: str,
+) -> None:
+    """Overlay raw IMU, compensated IMU, and visual for one component."""
+    axis.plot(
+        times,
+        raw[:, axis_index],
+        color=RAW_COLOR,
+        lw=1.4,
+        label="raw IMU",
+    )
+    axis.plot(
+        times,
+        compensated[:, axis_index],
+        color=COMPENSATED_COLOR,
+        lw=1.8,
+        ls="--",
+        label="compensated IMU",
+    )
+    axis.plot(
+        times,
+        visual[:, axis_index],
+        color=VISUAL_COLOR,
+        lw=1.7,
+        label="visual",
+    )
+    axis.set_title(title)
+    axis.set_ylabel(ylabel)
+    axis.grid(True, alpha=0.25)
+    axis.axhline(0.0, color="#94a3b8", lw=0.8, alpha=0.7)
+    axis.legend(fontsize=8, loc="best")
+
+
+def _plot_axes_figure(path: Path, dataset: str, tracks: MotionTracks) -> None:
+    """Draw three translation and three rotation panels, each with all three sources."""
+    figure, axes = plt.subplots(2, 3, figsize=(17, 9.5), sharex=True)
+    times = tracks.visual.times_s
+    for axis_index, name in enumerate(AXIS_NAMES):
+        _plot_axis_comparison(
+            axes[0, axis_index],
+            times,
+            tracks.unfitted.translation_m,
+            tracks.compensated.translation_m,
+            tracks.visual.translation_m,
+            axis_index,
+            f"Translation {name.upper()}",
+            f"camera center {name} from start (m)",
+        )
+        _plot_axis_comparison(
+            axes[1, axis_index],
+            times,
+            tracks.unfitted.rotation_deg,
+            tracks.compensated.rotation_deg,
+            tracks.visual.rotation_deg,
+            axis_index,
+            f"Rotation {name.upper()}",
+            f"rotation {name} from start (deg)",
+        )
+    for axis in axes[-1]:
+        axis.set_xlabel("time from common start (s)")
+
+    figure.suptitle(
+        f"{dataset}: X/Y/Z translation and rotation — raw IMU, compensated IMU, visual",
+        fontsize=15,
+    )
+    figure.tight_layout()
+    figure.savefig(path, dpi=160, bbox_inches="tight")
+    plt.close(figure)
+
+
+def _plot_compensation_figure(path: Path, dataset: str, tracks: MotionTracks) -> None:
+    raw_position = _position_error(tracks.visual, tracks.unfitted)
+    corrected_position = _position_error(tracks.visual, tracks.compensated)
+    raw_rotation = _rotation_error_deg(tracks.visual, tracks.unfitted)
+    corrected_rotation = _rotation_error_deg(tracks.visual, tracks.compensated)
+    figure, axes = plt.subplots(1, 3, figsize=(17, 5.4))
+
+    path_axis = axes[0]
+    path_axis.plot(
+        tracks.visual.translation_m[:, 0],
+        tracks.visual.translation_m[:, 2],
+        color=VISUAL_COLOR,
+        lw=2.0,
+        label="visual",
+    )
+    path_axis.plot(
+        tracks.unfitted.translation_m[:, 0],
+        tracks.unfitted.translation_m[:, 2],
+        color=RAW_COLOR,
+        lw=1.4,
+        label="IMU unfitted",
+    )
+    path_axis.plot(
+        tracks.compensated.translation_m[:, 0],
+        tracks.compensated.translation_m[:, 2],
+        color=COMPENSATED_COLOR,
+        lw=1.8,
+        ls="--",
+        label="IMU compensated",
+    )
+    path_axis.set_aspect("equal", adjustable="datalim")
+    path_axis.set_xlabel("x camera center (m)")
+    path_axis.set_ylabel("z camera center (m)")
+    path_axis.set_title("Horizontal trajectory: before and after")
+    path_axis.grid(True, alpha=0.25)
+    path_axis.legend(fontsize=8)
+
+    position_axis = axes[1]
+    position_axis.plot(
+        tracks.visual.times_s,
+        raw_position[:, 3],
+        color=RAW_COLOR,
+        lw=1.8,
+        label="unfitted",
+    )
+    position_axis.plot(
+        tracks.visual.times_s,
+        corrected_position[:, 3],
+        color=COMPENSATED_COLOR,
+        lw=2.0,
+        ls="--",
+        label="compensated",
+    )
+    position_axis.set_title("Translation drift |IMU - visual|")
+    position_axis.set_ylabel("position error (m)")
+    position_axis.legend(fontsize=8)
+
+    rotation_axis = axes[2]
+    rotation_axis.plot(
+        tracks.visual.times_s,
+        raw_rotation[:, 3],
+        color=RAW_COLOR,
+        lw=1.8,
+        label="unfitted",
+    )
+    rotation_axis.plot(
+        tracks.visual.times_s,
+        corrected_rotation[:, 3],
+        color=COMPENSATED_COLOR,
+        lw=2.0,
+        ls="--",
+        label="compensated",
+    )
+    rotation_axis.set_title("Rotation drift relative to visual")
+    rotation_axis.set_ylabel("rotation error (deg)")
+    rotation_axis.legend(fontsize=8)
+    for axis in axes[1:]:
+        axis.set_xlabel("time from common start (s)")
+        axis.grid(True, alpha=0.25)
+        axis.set_ylim(bottom=0.0)
+    figure.suptitle(f"{dataset}: drift before and after visual-inertial compensation")
+    figure.tight_layout()
+    figure.savefig(path, dpi=160, bbox_inches="tight")
+    plt.close(figure)
+
+
+def _report_text(dataset: str, summary: dict[str, object]) -> str:
+    raw = summary["unfitted_vs_visual"]
+    corrected = summary["compensated_vs_visual"]
+    compensation = summary["compensation"]
+    assert isinstance(raw, dict)
+    assert isinstance(corrected, dict)
+    assert isinstance(compensation, dict)
+    parameters = compensation["fitted_parameters"]
+    assert isinstance(parameters, dict)
+
+    def vector(key: str, values: dict[str, object]) -> str:
+        item = values[key]
+        assert isinstance(item, list)
+        return ", ".join(f"{float(value):.6g}" for value in item)
+
+    return (
+        f"# IMU and visual motion: {dataset}\n\n"
+        "## Views\n\n"
+        "The figure has six panels: translation X/Y/Z in the top row and rotation "
+        "X/Y/Z in the bottom row. Every panel overlays raw IMU, compensated IMU, "
+        "and visual SIFT RGB-D motion.\n\n"
+        "## Drift compensation\n\n"
+        "The unfitted IMU uses static calibration and a visual initial velocity, "
+        "but it is not fitted to the visual sequence. The compensated solution "
+        "batch-fits gravity, accelerometer bias, gyroscope bias, and initial velocity "
+        "to all SIFT RGB-D relative poses, then re-integrates the strapdown equations. "
+        "The corrections therefore act at the sensor/state level; they are not a "
+        "post-hoc subtraction of the plotted error.\n\n"
+        "```text\n"
+        "minimize sum_pairs  ||log(R_imu^T R_visual)||^2\n"
+        "                 + ||t_imu - t_visual||^2\n"
+        "over: gravity, accelerometer bias, gyroscope bias, initial velocity\n"
+        "then re-integrate using the fitted values\n"
+        "```\n\n"
+        "This removes IMU-specific systematic drift. It cannot remove drift shared "
+        "with the visual reference. Because the fit uses the full visual sequence, "
+        "the agreement is a compensation diagnostic, not an independent held-out "
+        "accuracy measurement.\n\n"
+        "## Results\n\n"
+        "| quantity | unfitted | compensated |\n"
+        "| --- | ---: | ---: |\n"
+        "| final translation error x/y/z (m) | "
+        f"{vector('final_translation_error_m', raw)} | "
+        f"{vector('final_translation_error_m', corrected)} |\n"
+        "| final translation error norm (m) | "
+        f"{float(raw['final_translation_error_norm_m']):.6g} | "
+        f"{float(corrected['final_translation_error_norm_m']):.6g} |\n"
+        "| peak translation error norm (m) | "
+        f"{float(raw['peak_translation_error_norm_m']):.6g} | "
+        f"{float(corrected['peak_translation_error_norm_m']):.6g} |\n"
+        "| final rotation error x/y/z (deg) | "
+        f"{vector('final_rotation_error_deg', raw)} | "
+        f"{vector('final_rotation_error_deg', corrected)} |\n"
+        "| final rotation error norm (deg) | "
+        f"{float(raw['final_rotation_error_norm_deg']):.6g} | "
+        f"{float(corrected['final_rotation_error_norm_deg']):.6g} |\n"
+        "| peak rotation error norm (deg) | "
+        f"{float(raw['peak_rotation_error_norm_deg']):.6g} | "
+        f"{float(corrected['peak_rotation_error_norm_deg']):.6g} |\n\n"
+        "## Fitted parameters\n\n"
+        f"- gravity_imu_m_s2: {vector('gravity_imu_m_s2', parameters)}\n"
+        f"- accel_bias_m_s2: {vector('accel_bias_m_s2', parameters)}\n"
+        f"- gyro_bias_rad_s: {vector('gyro_bias_rad_s', parameters)}\n"
+        f"- initial_velocity_imu_m_s: "
+        f"{vector('initial_velocity_imu_m_s', parameters)}\n"
+    )
+
+
+def plot_axes(
+    dataset: Path,
+    output: Path | None = None,
+) -> None:
+    """Write the six-panel comparison, compensated drift figure, table, and report."""
+    tracks, chains, alignment, aligned_start = load_tracks(dataset)
+    parameters = _alignment_parameters(alignment)
+    summary = _summary(tracks, parameters)
+    summary["start_frame"] = int(tracks.visual.frames[0])
+    summary["aligned_start_frame"] = aligned_start
+    summary["unfitted_static_state"] = {
+        "gravity_imu_m_s2": chains.state.gravity.tolist(),
+        "accel_offset_m_s2": chains.state.accel_bias.tolist(),
+        "gyro_bias_rad_s": chains.state.gyro_bias.tolist(),
+        "initial_velocity_color_m_s": chains.state.velocity_color.tolist(),
+    }
+    destination = dataset if output is None else output
+    destination.mkdir(parents=True, exist_ok=True)
+    axes_path = destination / "drift_axes.png"
+    compensation_path = destination / "drift_compensation.png"
+    _plot_axes_figure(axes_path, dataset.name, tracks)
+    _plot_compensation_figure(compensation_path, dataset.name, tracks)
+    _write_csv(destination / "drift_axes.csv", tracks)
+    (destination / "drift_axes.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
+    (destination / "drift_axes.md").write_text(
+        _report_text(dataset.name, summary), encoding="utf-8"
+    )
+    print(f"wrote {axes_path}")
+    print(f"wrote {compensation_path}")
+    print(f"wrote {destination / 'drift_axes.csv'}")
+    print(f"wrote {destination / 'drift_axes.md'}")
+    raw = summary["unfitted_vs_visual"]
+    corrected = summary["compensated_vs_visual"]
+    assert isinstance(raw, dict)
+    assert isinstance(corrected, dict)
+    print(
+        "final drift: "
+        f"translation {float(raw['final_translation_error_norm_m']):.4f} m -> "
+        f"{float(corrected['final_translation_error_norm_m']):.4f} m, "
+        f"rotation {float(raw['final_rotation_error_norm_deg']):.3f} deg -> "
+        f"{float(corrected['final_rotation_error_norm_deg']):.3f} deg"
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory. Default: the dataset directory.",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if not (args.dataset / "rgb_timestamps.csv").is_file():
         print(f"error: no RGB timestamps in {args.dataset}", file=sys.stderr)
         return 2
-    plot_axes(args.dataset)
+    try:
+        plot_axes(args.dataset, args.out)
+    except (FileNotFoundError, RuntimeError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
