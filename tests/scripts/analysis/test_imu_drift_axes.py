@@ -5,7 +5,9 @@ from __future__ import annotations
 # The helper functions are intentionally private to the plotting module.
 # pyright: reportPrivateUsage=false
 import math
+import tempfile
 import unittest
+from pathlib import Path
 
 import matplotlib
 import numpy as np
@@ -18,6 +20,7 @@ from scripts.analysis.imu.drift_axes import (
     _plot_axis_comparison,
     _position_error,
     _rotation_error_deg,
+    remove_image_streams,
 )
 
 
@@ -88,6 +91,37 @@ class ErrorTest(unittest.TestCase):
         error = _rotation_error_deg(reference, estimate)
         self.assertAlmostEqual(float(error[1, 2]), 10.0, places=6)
         self.assertAlmostEqual(float(error[1, 3]), 10.0, places=6)
+
+
+class ImageCleanupTest(unittest.TestCase):
+    def test_removes_rgb_and_depth_files_but_keeps_timestamps(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "recording"
+            for relative in (
+                "rgb/000000.png",
+                "rgb/nested/000001.png",
+                "depth/000000.png",
+                "depth/nested/000001.png",
+            ):
+                path = dataset / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"image")
+            for relative in ("rgb_timestamps.csv", "depth_timestamps.csv", "gyro.csv"):
+                (dataset / relative).write_text("kept\n", encoding="utf-8")
+
+            removed, removed_bytes = remove_image_streams(dataset)
+
+            self.assertEqual(removed, 4)
+            self.assertEqual(removed_bytes, 20)
+            remaining_images = [
+                path
+                for name in ("rgb", "depth")
+                for path in (dataset / name).rglob("*.png")
+            ]
+            self.assertEqual(remaining_images, [])
+            self.assertTrue((dataset / "rgb_timestamps.csv").is_file())
+            self.assertTrue((dataset / "depth_timestamps.csv").is_file())
+            self.assertTrue((dataset / "gyro.csv").is_file())
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ Results under `out/` are local and are not committed.
 src/extract/                 bag extraction; no resampling or pairing
 src/channels/rgbd/           descriptors, pose, simulation, reliability, trajectory
 src/channels/imu/            IMU IO, integration, and alignment fit
+src/channels/openvins/       OpenVINS data, calibration, and config adapter
+src/channels/trajectory/     shared visual/OpenVINS trajectory tables
 src/channels/sfm/            reserved; no RGB-only SfM pipeline
 src/channels/geometry.py     shared pose geometry
 src/channels/calibration.py  stored D455f matrices
@@ -58,14 +60,28 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `compare-trajectories` | `scripts.analysis.visual_inertial.compare_trajectories` | `out/analysis/visual_inertial/compare_trajectories/` |
 | `wind-trajectory` | `scripts.analysis.visual_inertial.wind_trajectory` | `out/analysis/visual_inertial/wind_trajectory/` |
 | `simulate-motion` | `scripts.analysis.rgbd.simulate_motion` | the directory passed to `--out` |
+| `openvins-export` | `scripts.analysis.openvins.export` | `out/openvins/<recording>/` |
+| `openvins-replay` | `scripts.analysis.openvins.replay` | ROS 2 topics; no file output |
+| `openvins-record` | `scripts.analysis.openvins.record` | `out/analysis/openvins/<recording>/runtime/` |
+| `openvins-visual` | `scripts.analysis.openvins.visual_trajectory` | `out/analysis/openvins/<recording>/visual/` |
+| `openvins-filter-visual` | `scripts.analysis.openvins.visual_mask` | `out/openvins/<recording>_grassvio-<mode>/` |
+| `openvins-compare` | `scripts.analysis.openvins.compare` | comparison directory passed to `--out` |
 | `plot-matches` | `scripts.plot.matches` | beside `--input`, or `--out` |
 | `plot-benchmark` | `scripts.plot.benchmark` | `--out` |
 | `plot-motion` | `scripts.plot.motion` | beside `--input`, or `--out` |
 | `plot-trajectory` | `scripts.plot.trajectory` | beside `--input`, or `--out` |
 | `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
 | `plot-alignment` | `scripts.plot.alignment` | beside the alignment table, or `--out` |
+| `plot-openvins` | `scripts.plot.openvins` | `<comparison>/figures/` |
 
 `poe test`, `poe lint`, and `poe typecheck` run the unit tests, Ruff, and Pyright.
+
+The OpenVINS baseline adapter is described in
+[`integrations/openvins/README.md`](integrations/openvins/README.md). It merges the separate
+gyro and accelerometer topics, generates a mono camera-plus-IMU configuration, and replays the
+recording through ROS 2. Camera-IMU calibration is fixed for the first reliability ablation.
+The current X/Y/Z comparison uses OpenVINS only for translation compensation. Rotation remains
+the existing GrassVIO visual-inertial result; OpenVINS rotation compensation is not used.
 
 `loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
 accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,
@@ -82,6 +98,8 @@ out/simulation/rgbd/<scenario>/<recording>/
 out/analysis/rgbd/{method,pose,reliability,trajectory}/<run>/
 out/analysis/imu/{pairs,trajectory}/<run>/
 out/analysis/visual_inertial/{alignment,compare_pairs,compare_trajectories,wind_trajectory}/<run>/
+out/openvins/<recording>/
+out/analysis/openvins/<recording>/{runtime,visual}/
 out/plots/<producer>/<run>/
 out/dev/previews/<recording>/
 ```

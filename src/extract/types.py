@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from typing import NotRequired, TypedDict
+from typing import TypedDict
+
+try:
+    from typing import NotRequired  # pyright: ignore[reportAssignmentType]
+except ImportError:
+    # ROS 2 Humble runs Python 3.10, where NotRequired is not in typing.
+    class NotRequired:
+        def __class_getitem__(cls, item: object) -> object:
+            return item
 
 
 class Topic(TypedDict):

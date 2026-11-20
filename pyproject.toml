@@ -51,12 +51,19 @@ compare-motion = { cmd = "python -m scripts.analysis.visual_inertial.compare_pai
 compare-trajectories = { cmd = "python -m scripts.analysis.visual_inertial.compare_trajectories", help = "Compare accumulated RGB-D and IMU trajectories" }
 wind-trajectory = { cmd = "python -m scripts.analysis.visual_inertial.wind_trajectory", help = "Compare trajectories with and without wind" }
 simulate-motion = { cmd = "python -m scripts.analysis.rgbd.simulate_motion", help = "Simulate a known planar motion" }
+openvins-export = { cmd = "python -m scripts.analysis.openvins.export", help = "Prepare a recording and OpenVINS config" }
+openvins-replay = { cmd = "python -m scripts.analysis.openvins.replay", help = "Replay a prepared recording to OpenVINS over ROS 2" }
+openvins-record = { cmd = "python -m scripts.analysis.openvins.record", help = "Record OpenVINS poses as backend trajectory tables" }
+openvins-visual = { cmd = "python -m scripts.analysis.openvins.visual_trajectory", help = "Create the matching RGB-D visual trajectory" }
+openvins-filter-visual = { cmd = "python -m scripts.analysis.openvins.visual_mask", help = "Generate an OpenVINS dataset filtered by GrassVIO visual scores" }
+openvins-compare = { cmd = "python -m scripts.analysis.openvins.compare", help = "Align OpenVINS and visual trajectories" }
 plot-matches = { cmd = "python -m scripts.plot.matches", help = "Redraw saved matches" }
 plot-benchmark = { cmd = "python -m scripts.plot.benchmark", help = "Redraw benchmark charts from saved tables" }
 plot-motion = { cmd = "python -m scripts.plot.motion", help = "Plot saved motion tables" }
 plot-trajectory = { cmd = "python -m scripts.plot.trajectory", help = "Redraw a saved trajectory" }
 plot-reliability = { cmd = "python -m scripts.plot.reliability", help = "Redraw a saved reliability table" }
 plot-alignment = { cmd = "python -m scripts.plot.alignment", help = "Redraw a saved visual-inertial alignment" }
+plot-openvins = { cmd = "python -m scripts.plot.openvins", help = "Plot aligned OpenVINS and visual trajectories" }
 test = { cmd = "python -m unittest discover -s tests -t .", help = "Run unit tests" }
 lint = { cmd = "ruff check src scripts tests preview", help = "Run Ruff" }
 typecheck = { cmd = "pyright", help = "Run strict type checks" }

@@ -10,6 +10,10 @@ The raw IMU is not fitted to the visual sequence. Compensation then estimates
 gravity, accelerometer bias, gyroscope bias, and initial velocity against the
 SIFT RGB-D relative poses and re-integrates the strapdown.
 
+After the figures, tables, and report are written, the extracted RGB and depth
+image files are removed by default. Their timestamp tables and all IMU data are
+kept, and ``--keep-images`` preserves the images when they are needed again.
+
 Compensation uses the existing whole-sequence visual-inertial fit. Gravity,
 accelerometer bias, gyroscope bias, and initial velocity are estimated against
 the SIFT RGB-D relative poses, then the strapdown solution is re-integrated.
@@ -163,6 +167,34 @@ def _position_error(reference: MotionTrack, estimate: MotionTrack) -> np.ndarray
     per_axis = estimate.translation_m - reference.translation_m
     magnitude = np.linalg.norm(per_axis, axis=1)
     return np.column_stack((per_axis, magnitude))
+
+
+def remove_image_streams(dataset: Path) -> tuple[int, int]:
+    """Delete files under ``rgb/`` and ``depth/`` while keeping their timestamps.
+
+    The stream directories stay in place. Only files inside a recording's own
+    ``rgb`` or ``depth`` directory are eligible; any resolved path that escapes
+    the dataset root is rejected before deletion.
+    """
+    root = dataset.resolve()
+    removed_files = 0
+    removed_bytes = 0
+    for name in ("rgb", "depth"):
+        stream_dir = (root / name).resolve()
+        if stream_dir.name != name or stream_dir.parent != root:
+            raise RuntimeError(f"Refusing unexpected image directory: {stream_dir}")
+        if not stream_dir.is_dir():
+            continue
+        for path in stream_dir.rglob("*"):
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if not resolved.is_relative_to(stream_dir):
+                raise RuntimeError(f"Refusing image path outside {stream_dir}: {resolved}")
+            removed_bytes += path.stat().st_size
+            path.unlink()
+            removed_files += 1
+    return removed_files, removed_bytes
 
 
 def _alignment_parameters(alignment: AlignmentTable) -> dict[str, list[float]]:
@@ -442,7 +474,11 @@ def _plot_compensation_figure(path: Path, dataset: str, tracks: MotionTracks) ->
     plt.close(figure)
 
 
-def _report_text(dataset: str, summary: dict[str, object]) -> str:
+def _report_text(
+    dataset: str,
+    summary: dict[str, object],
+    cleanup_images: bool,
+) -> str:
     raw = summary["unfitted_vs_visual"]
     corrected = summary["compensated_vs_visual"]
     compensation = summary["compensation"]
@@ -457,6 +493,13 @@ def _report_text(dataset: str, summary: dict[str, object]) -> str:
         assert isinstance(item, list)
         return ", ".join(f"{float(value):.6g}" for value in item)
 
+    cleanup_note = (
+        "RGB and depth image files are removed after this report is written. "
+        "Their timestamps and all IMU data remain. Rerun with `--keep-images` "
+        "to retain the images."
+        if cleanup_images
+        else "RGB and depth image files were retained by `--keep-images`."
+    )
     return (
         f"# IMU and visual motion: {dataset}\n\n"
         "## Views\n\n"
@@ -480,6 +523,7 @@ def _report_text(dataset: str, summary: dict[str, object]) -> str:
         "with the visual reference. Because the fit uses the full visual sequence, "
         "the agreement is a compensation diagnostic, not an independent held-out "
         "accuracy measurement.\n\n"
+        f"{cleanup_note}\n\n"
         "## Results\n\n"
         "| quantity | unfitted | compensated |\n"
         "| --- | ---: | ---: |\n"
@@ -513,6 +557,7 @@ def _report_text(dataset: str, summary: dict[str, object]) -> str:
 def plot_axes(
     dataset: Path,
     output: Path | None = None,
+    cleanup_images: bool = True,
 ) -> None:
     """Write the six-panel comparison, compensated drift figure, table, and report."""
     tracks, chains, alignment, aligned_start = load_tracks(dataset)
@@ -526,6 +571,10 @@ def plot_axes(
         "gyro_bias_rad_s": chains.state.gyro_bias.tolist(),
         "initial_velocity_color_m_s": chains.state.velocity_color.tolist(),
     }
+    summary["image_retention"] = {
+        "remove_rgb_and_depth_after_report": cleanup_images,
+        "keep_timestamps": True,
+    }
     destination = dataset if output is None else output
     destination.mkdir(parents=True, exist_ok=True)
     axes_path = destination / "drift_axes.png"
@@ -537,12 +586,18 @@ def plot_axes(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
     (destination / "drift_axes.md").write_text(
-        _report_text(dataset.name, summary), encoding="utf-8"
+        _report_text(dataset.name, summary, cleanup_images), encoding="utf-8"
     )
     print(f"wrote {axes_path}")
     print(f"wrote {compensation_path}")
     print(f"wrote {destination / 'drift_axes.csv'}")
     print(f"wrote {destination / 'drift_axes.md'}")
+    if cleanup_images:
+        removed_files, removed_bytes = remove_image_streams(dataset)
+        print(
+            f"removed {removed_files} RGB/depth image files "
+            f"({removed_bytes / 1024**3:.3f} GiB); timestamps and IMU retained"
+        )
     raw = summary["unfitted_vs_visual"]
     corrected = summary["compensated_vs_visual"]
     assert isinstance(raw, dict)
@@ -565,13 +620,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Output directory. Default: the dataset directory.",
     )
+    parser.add_argument(
+        "--keep-images",
+        action="store_true",
+        help="Keep extracted RGB and depth images after the report succeeds.",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if not (args.dataset / "rgb_timestamps.csv").is_file():
         print(f"error: no RGB timestamps in {args.dataset}", file=sys.stderr)
         return 2
     try:
-        plot_axes(args.dataset, args.out)
-    except (FileNotFoundError, RuntimeError, ValueError) as exc:
+        plot_axes(args.dataset, args.out, cleanup_images=not args.keep_images)
+    except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
