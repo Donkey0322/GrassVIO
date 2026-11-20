@@ -115,7 +115,9 @@ simulation. `--force` rebuilds simulations and scores and leaves the extract in 
 ## Pose and IMU
 
 Two-frame pose uses `P_b = R_ba @ P_a + t_ba`. The camera center is `-R.T @ t`. A trajectory
-chains `T_ba @ T_a0`. IMU integration is `r10_transpose_vseq`. Extrinsics are applied once.
+chains `T_ba @ T_a0`. IMU integration is `trapezoid_so3_rest_init`: the gyro is integrated with
+the trapezoid rule (interval edges interpolated) and composed on SO(3), and each accelerometer
+segment adds `v dt + ½ a dt²`. Extrinsics are applied once.
 PnP uses a 2 px RANSAC threshold. Homography verification uses 3 px. Those thresholds stay
 separate.
 
@@ -128,6 +130,41 @@ Synthetic loop routes are `exact`, `near`, and `open`.
 
 `imu-trajectory`, `compare-trajectories`, and `compare-motion` use that whole-sequence
 alignment. `loop` stays RGB-D. The per-pair IMU estimator still accepts `--v0`.
+
+## IMU drift
+
+`imu-drift` dead-reckons the IMU from the first frame with a SIFT RGB-D pose, without fitting it
+to the visual sequence, and compares camera centres with the RGB-D chain.
+
+- Static initialisation (`channels/imu/strapdown.py`): gyro bias, gravity, and accelerometer
+  offset come from the whole rest period, not a fixed window. A rest period is where a 0.2 s
+  window has gyro spread below 0.008 rad/s and accelerometer spread below 0.1 m/s²; the period
+  at the start wins, else the longest one, else the quietest 1 s window (its visual mean
+  acceleration removed). The same rule initialises `basic`, `align`, and `imu-drift`.
+- Starting at rest: the rest axes are the start axes and the initial velocity is zero.
+  Not starting at rest: the initial velocity is the regression slope of the first 0.2 s of RGB-D
+  camera centres, and gravity is carried from the rest period to the start with the gyro.
+  `--gravity-carry rgbd` uses the RGB-D attitude instead; on the 2026-11-06 session that was
+  worse on 6 of 7 such recordings, because the RGB-D rotation drifts more than the gyro.
+- Onset: the first frame where the error exceeds `max(--floor-m, k·σ(t))` for
+  `--min-confirm-frames` frames. `σ(t)` is the per-axis noise envelope (initial velocity, VRW,
+  accelerometer offset, gyro bias and ARW anchored at the calibration time, visual step noise),
+  and `k = sqrt(χ²₃⁻¹(--confidence))`. A fixed `--horizon-m` crossing is reported separately as
+  the usable dead-reckoning horizon.
+- Diagnostics: growth exponent and a `v t + a t²/2 + j t³/6` fit; an attitude ablation that
+  integrates the same specific force with the visual attitude (`attitude_share` is the error it
+  removes, i.e. gravity leaked by gyro attitude error).
+- Recordings without a still window should borrow the session bias with `--bias-from`:
+
+```bash
+python -m scripts.analysis.imu.drift --input dataset/20261106_085422 \
+  --bias-from dataset/20261106_084852 --bias-from dataset/20261106_085611
+python -m scripts.analysis.imu.drift --mode raw --input dataset/20261106_085422
+```
+
+`--mode raw` tests gyro bias per axis and accelerometer magnitude between consecutive still
+intervals (z-test on 0.1 s block means), and splits median-residual spikes into single-sample
+`glitch` and wider or cross-stream `motion_impulse` events.
 
 ## Experiment
 

@@ -22,6 +22,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from channels.calibration import motion_imu_to_color
+from channels.imu.strapdown import (
+    calibration_period,
+    rest_periods,
+    trapezoid_attitude,
+    trapezoid_rotation,
+)
 
 GRAVITY_MAGNITUDE = 9.80665
 
@@ -32,21 +38,6 @@ class AlignParams:
     accel_bias: np.ndarray
     gyro_bias: np.ndarray
     initial_velocity: np.ndarray
-
-
-def _exp_so3(rotation_vector: np.ndarray) -> np.ndarray:
-    angle = float(np.linalg.norm(rotation_vector))
-    if angle < 1e-12:
-        return np.eye(3)
-    axis = rotation_vector / angle
-    skew = np.array(
-        [
-            [0.0, -axis[2], axis[1]],
-            [axis[2], 0.0, -axis[0]],
-            [-axis[1], axis[0], 0.0],
-        ]
-    )
-    return np.eye(3) + np.sin(angle) * skew + (1.0 - np.cos(angle)) * (skew @ skew)
 
 
 def _log_so3(rotation: np.ndarray) -> np.ndarray:
@@ -69,30 +60,6 @@ def _interp(stamps: np.ndarray, values: np.ndarray, stamp_ns: float) -> np.ndarr
     return values[index] + fraction * (values[index + 1] - values[index])
 
 
-def _integrate_rotation(
-    gyro_stamps: np.ndarray,
-    omega: np.ndarray,
-    t0_ns: float,
-    t1_ns: float,
-) -> np.ndarray:
-    """Trapezoidal integral with sample-and-hold at the interval edges."""
-    if len(gyro_stamps) == 0:
-        return np.zeros(3)
-    left = int(np.searchsorted(gyro_stamps, t0_ns))
-    right = int(np.searchsorted(gyro_stamps, t1_ns))
-    times = [t0_ns]
-    values = [omega[min(left, len(gyro_stamps) - 1)]]
-    mask = (gyro_stamps > t0_ns) & (gyro_stamps < t1_ns)
-    times.extend(gyro_stamps[mask].tolist())
-    values.extend(list(omega[mask]))
-    times.append(t1_ns)
-    values.append(omega[max(right - 1, 0)])
-    total = np.zeros(3)
-    for start, end, value_a, value_b in zip(times[:-1], times[1:], values[:-1], values[1:]):  # noqa: B905
-        total = total + 0.5 * (value_a + value_b) * ((end - start) / 1e9)
-    return total
-
-
 def _forward(
     gyro_stamps: np.ndarray,
     gyro_omega: np.ndarray,
@@ -106,11 +73,14 @@ def _forward(
 ) -> list[tuple[np.ndarray, np.ndarray]]:
     """Re-integrate the sequence; returns per-pair (R10, t10) in the IMU frame.
 
-    Attitude is accumulated body-to-start, ``r_seq <- r_seq @ exp(delta)``.
-    The exported pose follows ``P_next = R10 @ P_prev + t10``, so
-    ``R10 = exp(delta).T`` and ``t10 = -R10 @ position``. Velocity is
-    integrated in the pair-start frame and mapped back with that same
-    ``r_seq``; the updated attitude would rotate it a second time.
+    Attitude is the trapezoidal gyro track composed on SO(3)
+    (``channels.imu.strapdown``), accumulated body-to-start,
+    ``r_seq <- r_seq @ R_pair``. The exported pose follows
+    ``P_next = R10 @ P_prev + t10``, so ``R10 = R_pair.T`` and
+    ``t10 = -R10 @ position``. Each accelerometer segment advances
+    ``v += a dt`` and ``p += (v_old + v_new) / 2 * dt = v_old dt + 1/2 a dt^2``.
+    Velocity is integrated in the pair-start frame and mapped back with that
+    same ``r_seq``; the updated attitude would rotate it a second time.
     """
     omega = gyro_omega - gyro_bias
     force = accel_force - accel_bias
@@ -118,25 +88,12 @@ def _forward(
     v_seq = initial_velocity.copy()
     output: list[tuple[np.ndarray, np.ndarray]] = []
     for start, end in zip(frame_stamps[:-1], frame_stamps[1:]):  # noqa: B905
-        delta = _integrate_rotation(gyro_stamps, omega, start, end)
-        r_start_from_body = _exp_so3(delta)
+        track = trapezoid_attitude(gyro_stamps, omega, start, end)
+        r_start_from_body = track.final
         r1 = r_seq @ r_start_from_body
         gravity_local = r_seq.T @ gravity
         velocity = r_seq.T @ v_seq
         position = np.zeros(3)
-
-        theta_stamps = [start]
-        theta_values = [np.zeros(3)]
-        theta = np.zeros(3)
-        previous_time = start
-        previous_omega = _interp(gyro_stamps, omega, start)
-        inside = (gyro_stamps > start) & (gyro_stamps < end)
-        for stamp, value in zip(gyro_stamps[inside], omega[inside]):  # noqa: B905
-            theta = theta + 0.5 * (previous_omega + value) * ((stamp - previous_time) / 1e9)
-            theta_stamps.append(stamp)
-            theta_values.append(theta.copy())
-            previous_time = stamp
-            previous_omega = value
 
         times = (
             [start] + accel_stamps[(accel_stamps > start) & (accel_stamps < end)].tolist() + [end]
@@ -146,13 +103,7 @@ def _forward(
                 continue
             midpoint = 0.5 * (left + right)
             specific_force = _interp(accel_stamps, force, midpoint)
-            r0k = _exp_so3(
-                _interp(
-                    np.asarray(theta_stamps),
-                    np.asarray(theta_values),
-                    midpoint,
-                )
-            )
+            r0k = track.at(midpoint)
             acceleration = r0k @ specific_force + gravity_local
             dt = (right - left) / 1e9
             new_velocity = velocity + acceleration * dt
@@ -205,34 +156,63 @@ def _unpack(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarr
     return x[0:3], x[3:6], x[6:9], x[9:12]
 
 
+QUIET_WINDOW_NS = 1_000_000_000
+QUIET_STEP_NS = 200_000_000
+
+
+def quietest_window(
+    gyro_stamps: np.ndarray,
+    gyro_omega: np.ndarray,
+    window_ns: int = QUIET_WINDOW_NS,
+    step_ns: int = QUIET_STEP_NS,
+) -> tuple[float, float]:
+    """Return ``(start_ns, mean |omega|)`` of the window with the least rotation."""
+    norms = np.linalg.norm(gyro_omega, axis=1)
+    best_start, best_mean = float(gyro_stamps[0]), float("inf")
+    start = float(gyro_stamps[0])
+    while start + window_ns <= gyro_stamps[-1]:
+        left = int(np.searchsorted(gyro_stamps, start))
+        right = int(np.searchsorted(gyro_stamps, start + window_ns))
+        if right - left >= 20:
+            mean = float(norms[left:right].mean())
+            if mean < best_mean:
+                best_start, best_mean = start, mean
+        start += step_ns
+    return best_start, best_mean
+
+
 def initial_guess(
     gyro_stamps: np.ndarray,
     gyro_omega: np.ndarray,
     accel_stamps: np.ndarray,
     accel_force: np.ndarray,
     visual_v0: np.ndarray,
+    start_ns: float | None = None,
 ) -> AlignParams:
-    """Quietest-window heuristics, plus the visual first-pair velocity."""
-    norms = np.linalg.norm(gyro_omega, axis=1)
-    window = 1_000_000_000
-    best_start, best_mean = gyro_stamps[0], float("inf")
-    start = gyro_stamps[0]
-    while start + window <= gyro_stamps[-1]:
-        left = int(np.searchsorted(gyro_stamps, start))
-        right = int(np.searchsorted(gyro_stamps, start + window))
-        if right - left >= 20:
-            mean = float(norms[left:right].mean())
-            if mean < best_mean:
-                best_start, best_mean = start, mean
-        start += 200_000_000
-    g_mask = (gyro_stamps >= best_start) & (gyro_stamps < best_start + window)
-    a_mask = (accel_stamps >= best_start) & (accel_stamps < best_start + window)
-    if best_mean <= math.radians(3.0):
-        gyro_bias = gyro_omega[g_mask].mean(axis=0)
+    """Static initialisation from the rest period, plus the RGB-D velocity.
+
+    The calibration window is the whole rest period (``strapdown.rest_periods``)
+    containing ``start_ns``, else the longest rest period, else the quietest
+    one-second window. Gravity is measured in that window's body axes and
+    carried to ``start_ns`` with the trapezoidal gyro track. A sequence that
+    starts at rest gets zero initial velocity; otherwise ``visual_v0``.
+    """
+    periods = rest_periods(gyro_stamps, gyro_omega, accel_stamps, accel_force)
+    anchor = float(gyro_stamps[0]) if start_ns is None else float(start_ns)
+    period, at_rest = calibration_period(periods, anchor)
+    if period is not None:
+        window_start, window_end = float(period.start_ns), float(period.end_ns)
+        still = True
     else:
-        # The "quietest" window is still rotating; its mean is motion, not
-        # bias. Start from zero and let the optimizer find the bias.
-        gyro_bias = np.zeros(3)
+        window_start, best_mean = quietest_window(gyro_stamps, gyro_omega)
+        window_end = window_start + QUIET_WINDOW_NS
+        still = best_mean <= math.radians(3.0)
+        at_rest = False
+    g_mask = (gyro_stamps >= window_start) & (gyro_stamps <= window_end)
+    a_mask = (accel_stamps >= window_start) & (accel_stamps <= window_end)
+    # A moving "quietest" window's mean rate is motion, not bias: start from
+    # zero and let the optimizer find the bias.
+    gyro_bias = gyro_omega[g_mask].mean(axis=0) if still else np.zeros(3)
     mean_force = accel_force[a_mask].mean(axis=0)
     norm = float(np.linalg.norm(mean_force))
     if norm < 1e-6:
@@ -240,7 +220,16 @@ def initial_guess(
     else:
         gravity = -mean_force / norm * GRAVITY_MAGNITUDE
     accel_bias = mean_force + gravity
-    return AlignParams(gravity, accel_bias, gyro_bias, visual_v0)
+    velocity = np.asarray(visual_v0, dtype=float).reshape(3)
+    if start_ns is not None:
+        if at_rest:
+            # At rest through the start: same body axes, zero velocity.
+            velocity = np.zeros(3)
+        else:
+            middle = 0.5 * (window_start + window_end)
+            carry = trapezoid_rotation(gyro_stamps, gyro_omega - gyro_bias, float(start_ns), middle)
+            gravity = carry @ gravity
+    return AlignParams(gravity, accel_bias, gyro_bias, velocity)
 
 
 def align(

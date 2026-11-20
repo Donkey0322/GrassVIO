@@ -30,6 +30,7 @@ TASKS = (
     "reliability-validate",
     "imu-pairs",
     "imu-trajectory",
+    "imu-drift",
     "align",
     "compare-motion",
     "compare-trajectories",

@@ -15,6 +15,7 @@ import csv
 import json
 import math
 from pathlib import Path
+from typing import cast
 
 import matplotlib
 import numpy as np
@@ -108,6 +109,19 @@ def load_raw_anomalies(stem: str) -> dict[str, object]:
     return json.loads(path.read_text())
 
 
+def _nested(data: object, *keys: str) -> object:
+    value = data
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = cast(dict[str, object], value).get(key)
+    return value
+
+
+def _rounded(value: object, digits: int) -> object:
+    return round(value, digits) if isinstance(value, (int, float)) else ""
+
+
 def _first_onset(events: list[dict[str, object]], stream: str) -> object:
     for event in events:
         if event.get("stream") == stream and event.get("anomaly_type") == "bias_shift":
@@ -127,8 +141,12 @@ def collect() -> list[dict[str, object]]:
         slope, max_error, n_valid = load_drift(stem)
         onset = load_drift_onset(stem)
         raw = load_raw_anomalies(stem)
-        raw_events = raw.get("events", []) if isinstance(raw.get("events"), list) else []
-        raw_counts = raw.get("counts", {}) if isinstance(raw.get("counts"), dict) else {}
+        events_value = raw.get("events")
+        counts_value = raw.get("counts")
+        raw_events = (
+            cast(list[dict[str, object]], events_value) if isinstance(events_value, list) else []
+        )
+        raw_counts = cast(dict[str, object], counts_value) if isinstance(counts_value, dict) else {}
         slope_value = None if math.isnan(slope) else slope
         records.append(
             {
@@ -144,11 +162,22 @@ def collect() -> list[dict[str, object]]:
                 "drift_onset_t_s": onset.get("onset_t_s", ""),
                 "drift_onset_frame": onset.get("onset_frame", ""),
                 "drift_onset_timestamp_ns": onset.get("onset_timestamp_ns", ""),
+                "drift_onset_z_margin": _rounded(onset.get("onset_z_margin"), 2),
+                "drift_horizon_t_s": onset.get("horizon_t_s", ""),
                 "drift_max_position_error_m": onset.get("max_position_error_m", ""),
+                "drift_max_z_score": _rounded(onset.get("max_z_score"), 2),
+                "drift_growth_exponent": _rounded(_nested(onset, "growth", "loglog_exponent"), 2),
+                "drift_attitude_share": _rounded(
+                    _nested(onset, "attitude_ablation", "attitude_share"), 2
+                ),
+                "drift_quiet_window_still": _nested(onset, "initial_state", "quiet_window_static"),
+                "raw_bias_observable": raw.get("bias_observable", ""),
                 "raw_gyro_bias_shift_onset_t_s": _first_onset(raw_events, "gyro"),
                 "raw_accel_bias_shift_onset_t_s": _first_onset(raw_events, "accel"),
-                "raw_gyro_spike_events": raw_counts.get("gyro_spikes", ""),
-                "raw_accel_spike_events": raw_counts.get("accel_spikes", ""),
+                "raw_gyro_glitches": raw_counts.get("gyro_glitches", ""),
+                "raw_accel_glitches": raw_counts.get("accel_glitches", ""),
+                "raw_gyro_motion_impulses": raw_counts.get("gyro_motion_impulses", ""),
+                "raw_accel_motion_impulses": raw_counts.get("accel_motion_impulses", ""),
             }
         )
     return records
@@ -169,11 +198,20 @@ def write_summary(records: list[dict[str, object]]) -> None:
         "drift_onset_t_s",
         "drift_onset_frame",
         "drift_onset_timestamp_ns",
+        "drift_onset_z_margin",
+        "drift_horizon_t_s",
         "drift_max_position_error_m",
+        "drift_max_z_score",
+        "drift_growth_exponent",
+        "drift_attitude_share",
+        "drift_quiet_window_still",
+        "raw_bias_observable",
         "raw_gyro_bias_shift_onset_t_s",
         "raw_accel_bias_shift_onset_t_s",
-        "raw_gyro_spike_events",
-        "raw_accel_spike_events",
+        "raw_gyro_glitches",
+        "raw_accel_glitches",
+        "raw_gyro_motion_impulses",
+        "raw_accel_motion_impulses",
     ]
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
