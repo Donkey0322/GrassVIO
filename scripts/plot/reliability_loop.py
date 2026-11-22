@@ -55,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
             _read(args.input / "pairs.csv"),
             _read(args.input / "trajectories.csv"),
             cases,
+            _selection(args.input),
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -94,25 +95,43 @@ def gallery_cases(
     ]
     if not pool:
         pool = [row for row in cases if row["policy_id"] == display]
-    chosen: list[dict[str, str]] = []
     none = [row for row in pool if row["wind"] == "none"]
-    if none:
-        chosen.append(none[0])
-    for prefix in ("local", "coherent"):
-        group = [row for row in pool if row["wind"].startswith(prefix)]
-        typical = _median_row(group, "unfiltered_position_rmse_m")
-        if typical is not None:
-            chosen.append(typical)
+    unique: dict[str, dict[str, str]] = {}
+    roles: dict[str, list[str]] = {}
+
+    def add(role: str, row: dict[str, str] | None) -> None:
+        if row is None:
+            return
+        roles.setdefault(row["case_id"], [])
+        if role not in roles[row["case_id"]]:
+            roles[row["case_id"]].append(role)
+        unique.setdefault(row["case_id"], dict(row))
+
+    add("no-wind reference", none[0] if none else None)
+    add(
+        "typical local",
+        _median_row(
+            [row for row in pool if row["wind"].startswith("local")], "unfiltered_position_rmse_m"
+        ),
+    )
+    add(
+        "typical coherent",
+        _median_row(
+            [row for row in pool if row["wind"].startswith("coherent")],
+            "unfiltered_position_rmse_m",
+        ),
+    )
     finite = [row for row in pool if _optional(row.get("position_rmse_m")) is not None]
     if finite:
         ordered = sorted(finite, key=lambda row: _optional(row["position_rmse_m"]) or 0.0)
-        chosen.append(ordered[0])
-        if ordered[-1]["case_id"] != ordered[0]["case_id"]:
-            chosen.append(ordered[-1])
-    unique: dict[str, dict[str, str]] = {}
-    for row in chosen:
-        unique.setdefault(row["case_id"], row)
-    return list(unique.values())
+        add("post-evaluation best", ordered[0])
+        add("post-evaluation worst", ordered[-1])
+    result = []
+    for case_id, row in unique.items():
+        annotated = dict(row)
+        annotated["gallery_role"] = "; ".join(roles[case_id])
+        result.append(annotated)
+    return result
 
 
 def plot_directory(
@@ -122,9 +141,19 @@ def plot_directory(
     pairs: list[dict[str, str]],
     trajectories: list[dict[str, str]],
     cases: list[dict[str, str]],
+    selection: dict[str, object] | None = None,
 ) -> list[Path]:
-    destination.mkdir(parents=True, exist_ok=True)
     by_id = {row["case_id"]: row for row in cases}
+    missing = [case_id for case_id in case_ids if case_id not in by_id]
+    if missing:
+        raise ValueError(f"requested cases are missing: {', '.join(missing)}")
+    destination.mkdir(parents=True, exist_ok=True)
+    folders = [_readable(by_id[case_id]) for case_id in case_ids]
+    if len(folders) != len(set(folders)):
+        raise ValueError(
+            "case folders are not unique; refusing to overwrite one figure with another"
+        )
+    roles = {row["case_id"]: row["gallery_role"] for row in gallery_cases(cases, selection)}
     written: list[Path] = []
     index = [
         "# Closed-route reliability figures",
@@ -136,22 +165,31 @@ def plot_directory(
         "unfiltered position RMSE.",
         "",
     ]
+    manifest: list[dict[str, str]] = []
     for case_id in case_ids:
         case_pairs = [row for row in pairs if row["case_id"] == case_id]
         case_frames = [row for row in trajectories if row["case_id"] == case_id]
         if not case_pairs or not case_frames:
             raise ValueError(f"{case_id} is missing pair or trajectory rows")
-        folder = destination / "cases" / _readable(by_id.get(case_id, case_pairs[0]))
+        row = by_id[case_id]
+        folder = destination / "cases" / _readable(row)
         folder.mkdir(parents=True, exist_ok=True)
-        written.extend(
-            _draw_motion(case_pairs, by_id.get(case_id, {}), folder / "motion_comparison")
+        written.extend(_draw_motion(case_pairs, row, folder / "motion_comparison"))
+        written.extend(_draw_trajectory(case_frames, row, folder / "trajectory_comparison"))
+        role = roles.get(case_id, "requested")
+        index.append(
+            "- "
+            f"{role}: {row.get('recording', '')} frame {row.get('source_frame', '')}, "
+            f"{row.get('route', '')}, {row.get('wind', '')}, field {row.get('field_seed', '')}, "
+            f"PnP {row.get('pnp_seed', '')}, bias {row.get('bias_deg', '')} deg, "
+            f"{row.get('policy_id', '')} "
+            f"[{folder.name}](cases/{folder.name}/motion_comparison.png)"
         )
-        written.extend(
-            _draw_trajectory(case_frames, by_id.get(case_id, {}), folder / "trajectory_comparison")
-        )
-        index.append(f"- [{folder.name}](cases/{folder.name}/motion_comparison.png)")
+        manifest.append({"case_id": case_id, "folder": folder.name, "gallery_role": role})
     (destination / "index.md").write_text("\n".join(index) + "\n", encoding="utf-8")
+    _write_manifest(destination / "figures_manifest.csv", manifest)
     written.append(destination / "index.md")
+    written.append(destination / "figures_manifest.csv")
     return written
 
 
@@ -198,22 +236,22 @@ def _draw_trajectory(rows: list[dict[str, str]], case: dict[str, str], stem: Pat
     axes[1].set_xlabel("camera x (m)")
     axes[1].set_ylabel("camera z (m)")
     axes[1].set_title("x-z in the first camera frame")
-    axes[1].text(
-        0.02,
-        0.02,
-        "World camera height is constant.",
-        transform=axes[1].transAxes,
-        fontsize=8,
-    )
     for axis in axes:
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, alpha=0.3)
-        axis.legend(fontsize=8)
+    axes[1].legend(fontsize=8, loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
+    figure.text(
+        0.01,
+        0.01,
+        "World camera height is constant. The x-z panel keeps equal scale and is not a zoom.",
+        fontsize=8,
+        color="#64748b",
+    )
     note = ""
     if case.get("route") == "square":
         note = "\nTrue rotation is zero. Side displacement is piecewise constant."
     figure.suptitle(_title(rows[0], case) + note, fontsize=10)
-    figure.tight_layout()
+    figure.tight_layout(rect=(0.0, 0.05, 0.78, 0.94))
     return _save(figure, stem)
 
 
@@ -282,7 +320,11 @@ def _title(row: dict[str, str], case: dict[str, str]) -> str:
     note = ""
     if case.get("selection_status") == "no_supported_filtering_policy":
         note = " | reference, not a recommended policy"
-    return f"{_route_name(route)} | {wind} | prior {float(bias):.1f} deg | {policy}{note}"
+    return (
+        f"{case.get('recording', '')} frame {case.get('source_frame', '')} | "
+        f"{_route_name(route)} | {wind} | field {case.get('field_seed', '')} | "
+        f"PnP {case.get('pnp_seed', '')} | prior {float(bias):.1f} deg | {policy}{note}"
+    )
 
 
 def _route_name(route: str) -> str:
@@ -298,12 +340,11 @@ def _route_name(route: str) -> str:
 
 
 def _readable(row: dict[str, str]) -> str:
-    bias = float(row.get("bias_deg", "0") or 0.0)
-    policy = row.get("policy_id", "policy").replace(".", "p")
-    return (
-        f"{row.get('recording', 'source')}_{row.get('route', 'route')}_"
-        f"{row.get('wind', 'wind')}_b{bias:.1f}_{policy}"
+    text = row.get("case_id", "case")
+    safe = "".join(
+        character if character.isalnum() or character in "-_." else "_" for character in text
     )
+    return safe[:180]
 
 
 def _display_policy(cases: list[dict[str, str]], selection: dict[str, object] | None) -> str:
@@ -355,6 +396,13 @@ def _optional(value: str | None) -> float | None:
     if not math.isfinite(parsed):
         return None
     return parsed
+
+
+def _write_manifest(path: Path, rows: list[dict[str, str]]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["case_id", "folder", "gallery_role"])
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def _read(path: Path) -> list[dict[str, str]]:

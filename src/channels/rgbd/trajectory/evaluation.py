@@ -21,6 +21,7 @@ from channels.geometry import (
     relative_transform,
     rotation_angle_deg,
 )
+from channels.rgbd.reliability.settings import EngineeringTolerances
 from channels.rgbd.simulation.loop_route import CameraView
 
 FloatArray = NDArray[np.float64]
@@ -303,12 +304,18 @@ def within_engineering_tolerance(
     terminal_orientation_deg: float | None,
     complete: bool,
     *,
+    tolerances: EngineeringTolerances | None = None,
     position_limit_m: float = 0.005,
     orientation_limit_deg: float = 0.1,
     terminal_position_limit_m: float = 0.005,
     terminal_orientation_limit_deg: float = 0.1,
 ) -> bool:
     """Declared synthetic tolerances. A close endpoint alone is not enough."""
+    if tolerances is not None:
+        position_limit_m = tolerances.position_rmse_m
+        orientation_limit_deg = tolerances.orientation_rms_deg
+        terminal_position_limit_m = tolerances.terminal_position_m
+        terminal_orientation_limit_deg = tolerances.terminal_orientation_deg
     if not complete:
         return False
     values = (

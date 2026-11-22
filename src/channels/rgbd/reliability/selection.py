@@ -21,6 +21,12 @@ from channels.rgbd.reliability.matches import (
     PairScore,
     kept_scorable_count,
 )
+from channels.rgbd.reliability.settings import (
+    DEFAULT_GUARDRAILS,
+    DEFAULT_OBJECTIVE,
+    GuardrailSettings,
+    ObjectiveSettings,
+)
 
 POLICY_VERSION = "reliability-loop-policy-1"
 FAILURE_PENALTY = 20.0
@@ -34,22 +40,27 @@ class SelectionPolicy:
     parameter: float
     seed: int = 0
     budget_of: str = ""
+    residual_weight: float = 0.0
 
     @property
     def policy_id(self) -> str:
         if self.kind == "unfiltered":
-            return "unfiltered"
-        if self.kind == "ranked":
-            return f"ranked-{self.parameter:.2f}"
-        if self.kind == "score":
-            return f"score-{self.parameter:.2f}"
-        if self.kind == "residual":
-            return f"residual-{self.budget_of}"
-        if self.kind == "random":
-            return f"random-{self.seed}-{self.budget_of}"
-        if self.kind == "oracle":
-            return "oracle-static-correct"
-        raise ValueError(f"unknown policy kind {self.kind!r}")
+            base = "unfiltered"
+        elif self.kind == "ranked":
+            base = f"ranked-{self.parameter:.2f}"
+        elif self.kind == "score":
+            base = f"score-{self.parameter:.2f}"
+        elif self.kind == "residual":
+            base = f"residual-{self.budget_of}"
+        elif self.kind == "random":
+            base = f"random-{self.seed}-{self.budget_of}"
+        elif self.kind == "oracle":
+            base = "oracle-static-correct"
+        else:
+            raise ValueError(f"unknown policy kind {self.kind!r}")
+        if self.residual_weight == 0.0:
+            return base
+        return f"rw{self.residual_weight:.2f}-{base}"
 
 
 def ranked_indexes(scores: Sequence[PairScore], fraction: float) -> tuple[int, ...]:
@@ -146,6 +157,8 @@ class PolicyObservation:
 def choose_policy(
     cases: Sequence[PolicyObservation],
     development_recordings: Sequence[str],
+    objective: ObjectiveSettings = DEFAULT_OBJECTIVE,
+    guardrails: GuardrailSettings = DEFAULT_GUARDRAILS,
 ) -> dict[str, object]:
     """Pick an operating policy from development cases only.
 
@@ -153,6 +166,8 @@ def choose_policy(
     is lower than unfiltered. Otherwise the status is
     ``no_supported_filtering_policy``.
     """
+    objective.validate()
+    guardrails.validate()
     allowed = set(development_recordings)
     if not allowed:
         raise ValueError("development recordings are required")
@@ -166,20 +181,22 @@ def choose_policy(
     for case in cases:
         grouped.setdefault(case.policy_id, []).append(case)
     unfiltered = grouped["unfiltered"]
-    unfiltered_objective = _mean_objective(unfiltered)
+    unfiltered_objective = _mean_objective(unfiltered, objective)
     unfiltered_completion = _completion(unfiltered)
     candidates: list[dict[str, object]] = []
     for policy_id, rows in sorted(grouped.items()):
-        objective = _mean_objective(rows)
+        objective_value_for_rows = _mean_objective(rows, objective)
         completion = _completion(rows)
         reasons: list[str] = []
         if completion + 1e-12 < unfiltered_completion:
             reasons.append("completion is worse than unfiltered")
-        if not _guardrails(rows, unfiltered):
+        if not _guardrails(rows, unfiltered, guardrails):
             reasons.append("no-wind guardrail failed")
         eligible = not reasons
         improves = (
-            eligible and policy_id != "unfiltered" and objective < unfiltered_objective - 1e-12
+            eligible
+            and policy_id != "unfiltered"
+            and objective_value_for_rows < unfiltered_objective - 1e-12
         )
         if policy_id == "unfiltered":
             improves = False
@@ -188,7 +205,7 @@ def choose_policy(
                 "policy_id": policy_id,
                 "policy_kind": rows[0].policy_kind,
                 "parameter": rows[0].parameter,
-                "objective": objective,
+                "objective": objective_value_for_rows,
                 "completion": completion,
                 "kept_fraction": sum(row.kept_fraction for row in rows) / len(rows),
                 "eligible": eligible,
@@ -227,22 +244,25 @@ def objective_value(
     complete: bool,
     *,
     failure_penalty: float = FAILURE_PENALTY,
+    objective: ObjectiveSettings = DEFAULT_OBJECTIVE,
 ) -> float:
     """Preregistered development objective. An incomplete path scores the penalty."""
-    if (
-        not complete
-        or position_rmse_m is None
-        or orientation_rms_deg is None
-        or terminal_position_m is None
-        or not math.isfinite(position_rmse_m)
-        or not math.isfinite(orientation_rms_deg)
-        or not math.isfinite(terminal_position_m)
-    ):
-        return failure_penalty
-    return (
-        0.50 * position_rmse_m / 0.005
-        + 0.25 * orientation_rms_deg / 0.1
-        + 0.25 * terminal_position_m / 0.005
+    settings = objective
+    if failure_penalty != FAILURE_PENALTY or objective is not DEFAULT_OBJECTIVE:
+        settings = ObjectiveSettings(
+            position_weight=objective.position_weight,
+            orientation_weight=objective.orientation_weight,
+            terminal_weight=objective.terminal_weight,
+            position_scale_m=objective.position_scale_m,
+            orientation_scale_deg=objective.orientation_scale_deg,
+            terminal_scale_m=objective.terminal_scale_m,
+            failure_penalty=failure_penalty,
+        )
+    return settings.value(
+        position_rmse_m,
+        orientation_rms_deg,
+        terminal_position_m,
+        complete,
     )
 
 
@@ -268,14 +288,16 @@ def _budget_indexes(
     return tuple(score.index for score in scores if not score.scorable or score.index in chosen)
 
 
-def _mean_objective(rows: Sequence[PolicyObservation]) -> float:
+def _mean_objective(
+    rows: Sequence[PolicyObservation], objective: ObjectiveSettings = DEFAULT_OBJECTIVE
+) -> float:
     if not rows:
-        return FAILURE_PENALTY
+        return objective.failure_penalty
     cells: dict[tuple[str, str, float], list[float]] = {}
     for row in rows:
         key = (row.recording, row.wind, row.prior_deg)
         cells.setdefault(key, []).append(
-            objective_value(
+            objective.value(
                 row.position_rmse_m,
                 row.orientation_rms_deg,
                 row.terminal_position_m,
@@ -291,8 +313,12 @@ def _completion(rows: Sequence[PolicyObservation]) -> float:
     return sum(1 for row in rows if row.complete) / len(rows)
 
 
-def _guardrails(rows: Sequence[PolicyObservation], unfiltered: Sequence[PolicyObservation]) -> bool:
-    """No-wind error may not exceed the paired unfiltered case by the fixed margin."""
+def _guardrails(
+    rows: Sequence[PolicyObservation],
+    unfiltered: Sequence[PolicyObservation],
+    guardrails: GuardrailSettings = DEFAULT_GUARDRAILS,
+) -> bool:
+    """No-wind error may not exceed the paired unfiltered case by the configured margin."""
     paired = {row.identity: row for row in unfiltered if row.wind == "none"}
     for row in rows:
         if row.wind != "none":
@@ -307,9 +333,12 @@ def _guardrails(rows: Sequence[PolicyObservation], unfiltered: Sequence[PolicyOb
             or reference.orientation_rms_deg is None
         ):
             return False
-        if row.position_rmse_m > reference.position_rmse_m + 0.0005:
+        if row.position_rmse_m > reference.position_rmse_m + guardrails.position_extra_m:
             return False
-        if row.orientation_rms_deg > reference.orientation_rms_deg + 0.02:
+        if (
+            row.orientation_rms_deg
+            > reference.orientation_rms_deg + guardrails.orientation_extra_deg
+        ):
             return False
     return True
 

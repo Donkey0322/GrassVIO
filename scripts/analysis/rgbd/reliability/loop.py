@@ -28,7 +28,7 @@ from typing import Any, cast
 import cv2
 import numpy as np
 
-from channels.calibration import COLOR
+from channels.calibration import COLOR, DEPTH, DEPTH_SCALE, DEPTH_TO_COLOR
 from channels.geometry import format_float64
 from channels.rgbd.method.errors import FeatureError
 from channels.rgbd.method.registry import match_method
@@ -38,7 +38,19 @@ from channels.rgbd.pose.backprojection import DEPTH_UNIT_M, MIN_DEPTH_M, bilinea
 from channels.rgbd.pose.depth_alignment import align_depth_to_color
 from channels.rgbd.pose.pnp import MIN_POINTS, RANSAC_ITERATIONS, RANSAC_PX, estimate_pose
 from channels.rgbd.reliability.config import load_weight_artifact
+from channels.rgbd.reliability.fingerprint import (
+    LEGACY_CALIBRATION,
+    LEGACY_CUE_SCALES,
+    LEGACY_MATCHER_CODE,
+    LEGACY_RENDERER_CODE,
+    LEGACY_SOLVER_CODE,
+    canonical_json,
+    code_digest,
+    legacy_cache_allowed,
+    schedule_hash,
+)
 from channels.rgbd.reliability.matches import MatchCues, fuse_match_cues, match_cues
+from channels.rgbd.reliability.residual_fusion import adjust_pair_scores
 from channels.rgbd.reliability.scoring import (
     DEFORMATION_SCALE_PX,
     MIN_NEIGHBORS,
@@ -60,6 +72,13 @@ from channels.rgbd.reliability.selection import (
     scorable_kept,
     score_indexes,
 )
+from channels.rgbd.reliability.settings import (
+    DEFAULT_GUARDRAILS,
+    DEFAULT_OBJECTIVE,
+    guardrails_from_document,
+    objective_from_document,
+    tolerances_from_document,
+)
 from channels.rgbd.simulation.closed_routes import (
     endpoint_residual,
     legacy_control_views,
@@ -74,6 +93,9 @@ from channels.rgbd.simulation.sequence import (
     read_color,
     render_known_sequence,
     texture_hash,
+)
+from channels.rgbd.simulation.sequence import (
+    _known_identity as known_sequence_identity,  # pyright: ignore[reportPrivateUsage]
 )
 from channels.rgbd.simulation.wind_motion import (
     PRIOR_VERSION,
@@ -104,7 +126,9 @@ from channels.rgbd.trajectory.evaluation import (
     window_errors,
     within_engineering_tolerance,
 )
+from extract.recording import ensure_extract
 from extract.repo import repo_root
+from scripts.analysis.support.inputs import source_assignments
 
 MODULE = "scripts.analysis.rgbd.reliability.loop"
 METRIC_VERSION = "reliability-loop-metric-1"
@@ -131,7 +155,7 @@ class SequenceTask:
     frame_limit: int | None
     priors: tuple[float, ...]
     pnp_seeds: tuple[int, ...]
-    policies: tuple[tuple[str, float, int, str], ...]
+    policies: tuple[tuple[Any, ...], ...]
     schedule_hash: str
     force: bool
 
@@ -151,11 +175,9 @@ def main(argv: list[str] | None = None) -> int:
 def run_sequence_task(task: SequenceTask) -> dict[str, str]:
     """Render, match, and solve one sequence. Completed checkpoints are reused."""
     checkpoint = Path(task.checkpoint_dir)
-    done = checkpoint / "done.json"
-    if done.is_file() and not task.force:
-        saved = json.loads(done.read_text(encoding="utf-8"))
-        if saved.get("schedule_hash") == task.schedule_hash:
-            return {"sequence_id": str(saved["sequence_id"]), "status": "reused"}
+    if checkpoint_reusable(checkpoint, task.schedule_hash) and not task.force:
+        saved = json.loads((checkpoint / "done.json").read_text(encoding="utf-8"))
+        return {"sequence_id": str(saved["sequence_id"]), "status": "reused"}
     config = _read_json(Path(task.config_path))
     views = _route_views(config, task.route, task.frame_limit)
     texture = read_color(Path(task.texture_path))
@@ -197,22 +219,23 @@ def run_sequence_task(task: SequenceTask) -> dict[str, str]:
         force=False,
     )
     sequence_id = Path(task.simulation_dir).name
-    policies = tuple(
-        SelectionPolicy(kind, parameter, seed, budget)
-        for kind, parameter, seed, budget in task.policies
-    )
+    policies = tuple(_policy_from_task(item) for item in task.policies)
     _solve_sequence(
         task, rendered.path, views, policies, artifact.weights, artifact.radius_px, config
     )
     checkpoint.mkdir(parents=True, exist_ok=True)
     _write_json(
-        done,
+        checkpoint / "done.json",
         {
             "sequence_id": sequence_id,
             "schedule_hash": task.schedule_hash,
             "frames": len(views),
             "minimum_valid_fraction": rendered.minimum_valid_fraction,
             "status": "complete",
+            "tables": {
+                name: _table_stat(checkpoint / name)
+                for name in ("cases.csv", "pairs.csv", "trajectory.csv", "diagnostics.csv")
+            },
         },
     )
     print(f"sequence {sequence_id}", flush=True)
@@ -268,9 +291,14 @@ def _solve_sequence(
                 radius_px,
                 task.force,
             )
-            scores = fuse_match_cues(cues, weights)
+            base_scores = fuse_match_cues(cues, weights)
+            scores_for_weight: dict[float, tuple[Any, ...]] = {0.0: base_scores}
             budgets: dict[str, int] = {}
             for policy in policies:
+                weight = float(policy.residual_weight)
+                if weight not in scores_for_weight:
+                    scores_for_weight[weight] = adjust_pair_scores(base_scores, cues, weight)
+                scores = scores_for_weight[weight]
                 indexes = _indexes(
                     policy,
                     matches,
@@ -361,7 +389,21 @@ def _run_profile(args: argparse.Namespace, profile: str, selection: Path | None)
     if needs_selection and (selection is None or not selection.is_file()):
         raise FeatureError(f"{profile} requires --selection from the development run")
     settings = _object(_object(config["profiles"], "profiles")[profile], profile)
-    sources = _assigned_sources(config, str(settings["role"]), args.recording)
+    source_root = (
+        _resolve(args.source_root) if args.source_root else repo_root() / "out" / "extract"
+    )
+    data_root = _resolve(args.data) if args.data else repo_root() / "data"
+    manifest = _resolve(args.sources)
+    dry_run = bool(args.dry_run or args.list)
+    sources = _assigned_sources(
+        config,
+        manifest,
+        source_root,
+        data_root,
+        str(settings["role"]),
+        args.recording,
+        dry_run,
+    )
     if bool(settings.get("first_source_only")):
         sources = sources[:1]
     policies = _policies(config, settings, selection)
@@ -381,11 +423,14 @@ def _run_profile(args: argparse.Namespace, profile: str, selection: Path | None)
         if args.simulation_root
         else repo_root() / "out" / "simulation" / "rgbd" / "reliability_loop"
     )
-    _reject_stale(out, schedule, bool(args.force))
     counts = _plan_counts(config, settings, sources, policies)
-    if args.list or args.dry_run:
+    if dry_run:
         _print_plan(profile, run_id, counts, out, simulation_root)
+        missing = [row["path"] for row in sources if row.get("missing") == "yes"]
+        for path in missing:
+            print(f"missing source image: {path}")
         return 0
+    _reject_stale(out, schedule, bool(args.force))
     if args.jobs < 1:
         raise FeatureError("--jobs must be at least 1")
     out.mkdir(parents=True, exist_ok=True)
@@ -491,6 +536,7 @@ def _write_checkpoint(
     interval_ns: Any,
     sequence_id: Any,
 ) -> None:
+    tolerances = _tolerances(_read_json(Path(task.config_path)))
     checkpoint = Path(task.checkpoint_dir)
     checkpoint.mkdir(parents=True, exist_ok=True)
     cases: list[dict[str, str]] = []
@@ -524,6 +570,7 @@ def _write_checkpoint(
                 baseline,
                 truth,
                 kept_fraction.get((policy_id, bias, pnp_seed), 0.0),
+                tolerances,
             )
         )
         pairs.extend(
@@ -560,6 +607,7 @@ def _summary_row(
     baseline: Any,
     truth: Any,
     kept_fraction: float,
+    tolerances: Any,
 ) -> dict[str, str]:
     positions, angles = continuous_errors(filtered, truth)
     base_positions, base_angles = continuous_errors(baseline, truth)
@@ -574,7 +622,12 @@ def _summary_row(
     returns = return_errors(filtered, truth, (120, 240, 360))
     windows = {window: window_errors(filtered, truth, window) for window in (1, 5, 15)}
     accurate = within_engineering_tolerance(
-        position, orientation, terminal_position, terminal_orientation, complete
+        position,
+        orientation,
+        terminal_position,
+        terminal_orientation,
+        complete,
+        tolerances=tolerances,
     )
     return {
         "case_id": case_id,
@@ -773,6 +826,34 @@ def _diagnostic_row(
     }
 
 
+def load_labeled_matches(
+    path: Path,
+    homographies: Any,
+    field: Any,
+    frame_a: int,
+    frame_b: int,
+    index: int,
+    dynamic_px: float,
+    correct_px: float,
+    sensitivity_px: float,
+    border_px: int,
+) -> Any:
+    """Load one cached pair. This does not solve a pose."""
+    return _pair_inputs(
+        path,
+        homographies,
+        field,
+        frame_a,
+        frame_b,
+        index,
+        dynamic_px,
+        correct_px,
+        sensitivity_px,
+        border_px,
+        False,
+    )
+
+
 def _pair_inputs(
     path: Any,
     homographies: Any,
@@ -792,14 +873,24 @@ def _pair_inputs(
     mask_a = _read_mask(path / "dataset" / "valid" / filename(frame_a, 6))
     mask_b = _read_mask(path / "dataset" / "valid" / filename(frame_b, 6))
     depth = align_depth_to_color(_read_depth(path / "dataset" / "depth" / filename(frame_a, 6)))
-    key = _digest(
+    legacy_key = _digest(
         image_a.tobytes(),
         image_b.tobytes(),
         mask_a.tobytes(),
         mask_b.tobytes(),
         f"{dynamic_px}:{correct_px}:{sensitivity_px}:{border_px}:{TIMED_FIELD_VERSION}".encode(),
     )
+    key = _digest(
+        legacy_key.encode(),
+        _matcher_code().encode(),
+        cv2.__version__.encode(),
+        canonical_json(_calibration_document()).encode(),
+    )
     loaded = None if force else _load_keyed(cache, key)
+    if loaded is None and not force and legacy_cache_allowed(_matcher_code(), LEGACY_MATCHER_CODE):
+        loaded = _load_keyed(cache, legacy_key)
+        if loaded is not None:
+            key = legacy_key
     if loaded is not None:
         matches = _pairs_from(loaded["x_a"], loaded["y_a"], loaded["x_b"], loaded["y_b"])
         labels = _labels_from(loaded["category"], loaded["error_px"])
@@ -861,15 +952,35 @@ def _cues_cached(
     radius_px: Any,
     force: Any,
 ) -> Any:
-    key = _digest(
+    scales = (
+        RESIDUAL_SCALE_PX,
+        SPATIAL_SCALE_PX,
+        DEFORMATION_SCALE_PX,
+        TEMPORAL_SCALE_PX,
+        float(radius_px),
+        float(MIN_NEIGHBORS),
+    )
+    legacy_key = _digest(
         match_key.encode(),
         depth_mm.tobytes(),
         rotation.tobytes(),
         translation.tobytes(),
         f"{radius_px}:{PRIOR_VERSION}".encode(),
     )
+    key = _digest(legacy_key.encode(), canonical_json(scales).encode(), _matcher_code().encode())
     cache = path / "cache" / "cues" / f"{key[:24]}.npz"
     loaded = None if force else _load_keyed(cache, key)
+    if (
+        loaded is None
+        and not force
+        and scales == LEGACY_CUE_SCALES
+        and legacy_cache_allowed(_matcher_code(), LEGACY_MATCHER_CODE)
+    ):
+        legacy_cache = path / "cache" / "cues" / f"{legacy_key[:24]}.npz"
+        loaded = _load_keyed(legacy_cache, legacy_key)
+        if loaded is not None:
+            key = legacy_key
+            cache = legacy_cache
     if loaded is not None:
         return _cues_from(loaded)
     cues = match_cues(
@@ -901,6 +1012,35 @@ def _cues_cached(
     return cues
 
 
+def cached_original_inliers(
+    path: Path,
+    match_key: str,
+    depth_mm: np.ndarray,
+    indexes: tuple[int, ...],
+    seed: int,
+    camera: np.ndarray,
+) -> tuple[int, ...] | None:
+    """Read a saved inlier list. A miss returns None and does not solve a pose."""
+    legacy_key = _digest(
+        match_key.encode(),
+        depth_mm.tobytes(),
+        np.array(indexes, dtype=np.int64).tobytes(),
+        f"{seed}:{SOLVER_VERSION}".encode(),
+        np.asarray(camera, dtype=np.float64).tobytes(),
+    )
+    key = _digest(
+        legacy_key.encode(),
+        _solver_code().encode(),
+        canonical_json(_calibration_document()).encode(),
+    )
+    loaded = _load_keyed(path / "cache" / "poses" / f"{key[:24]}.npz", key)
+    if loaded is None and legacy_cache_allowed(_solver_code(), LEGACY_SOLVER_CODE):
+        loaded = _load_keyed(path / "cache" / "poses" / f"{legacy_key[:24]}.npz", legacy_key)
+    if loaded is None:
+        return None
+    return tuple(int(value) for value in np.asarray(loaded["original_inliers"]).reshape(-1))
+
+
 def _solve_cached(
     path: Any,
     match_key: Any,
@@ -913,15 +1053,23 @@ def _solve_cached(
 ) -> Any:
     if indexes is None:
         return RelativeStep(False, None, None), (), 0, None
-    key = _digest(
+    legacy_key = _digest(
         match_key.encode(),
         depth_mm.tobytes(),
         np.array(indexes, dtype=np.int64).tobytes(),
         f"{seed}:{SOLVER_VERSION}".encode(),
         np.asarray(camera, dtype=np.float64).tobytes(),
     )
+    key = _digest(
+        legacy_key.encode(),
+        _solver_code().encode(),
+        canonical_json(_calibration_document()).encode(),
+    )
     cache = path / "cache" / "poses" / f"{key[:24]}.npz"
     loaded = None if force else _load_keyed(cache, key)
+    if loaded is None and not force and legacy_cache_allowed(_solver_code(), LEGACY_SOLVER_CODE):
+        legacy_cache = path / "cache" / "poses" / f"{legacy_key[:24]}.npz"
+        loaded = _load_keyed(legacy_cache, legacy_key)
     if loaded is not None:
         ok = bool(int(np.asarray(loaded["ok"]).reshape(-1)[0]))
         rotation = np.asarray(loaded["rotation"], dtype=np.float64).reshape(3, 3)
@@ -997,9 +1145,24 @@ def _write_selection(
         for row in rows
         if row["policy_kind"] in {"unfiltered", "ranked", "score"}
     ]
-    choice = choose_policy(observations, sorted(development))
+    objective = _objective(config)
+    guardrails = _guardrails(config)
+    choice = choose_policy(observations, sorted(development), objective, guardrails)
     choice["development_recordings"] = sorted(development)
     choice["weight_note"] = config.get("provenance_note", "")
+    choice["objective"] = {
+        "position_weight": objective.position_weight,
+        "orientation_weight": objective.orientation_weight,
+        "terminal_weight": objective.terminal_weight,
+        "position_scale_m": objective.position_scale_m,
+        "orientation_scale_deg": objective.orientation_scale_deg,
+        "terminal_scale_m": objective.terminal_scale_m,
+        "failure_penalty": objective.failure_penalty,
+    }
+    choice["guardrails"] = {
+        "position_extra_m": guardrails.position_extra_m,
+        "orientation_extra_deg": guardrails.orientation_extra_deg,
+    }
     _write_json(out / "policy_selection.json", choice)
     print(
         f"selection: {choice['selection_status']} {choice['selected_policy_id']}",
@@ -1021,7 +1184,7 @@ def _truth_endpoint_m(out: Path, case_id: str) -> float | None:
 
 
 def _write_calibration(out: Path, config: dict[str, object]) -> bool:
-    tolerances = _object(config["engineering_tolerances"], "engineering_tolerances")
+    tolerances = _tolerances(config)
     rows = [row for row in _read_csv(out / "cases.csv") if row["policy_id"] == "unfiltered"]
     checks: list[dict[str, object]] = []
     blocked = False
@@ -1037,10 +1200,7 @@ def _write_calibration(out: Path, config: dict[str, object]) -> bool:
             terminal,
             terminal_angle,
             complete,
-            position_limit_m=_number(tolerances, "position_rmse_m"),
-            orientation_limit_deg=_number(tolerances, "orientation_rms_deg"),
-            terminal_position_limit_m=_number(tolerances, "terminal_position_m"),
-            terminal_orientation_limit_deg=_number(tolerances, "terminal_orientation_deg"),
+            tolerances=tolerances,
         )
         required = row["route"] in {"primary", "square", "exact"}
         truth_endpoint = _truth_endpoint_m(out, row["case_id"])
@@ -1218,6 +1378,7 @@ def _policies(config: Any, settings: Any, selection: Path | None) -> tuple[Selec
         fused.append(SelectionPolicy("ranked", 0.70))
     if "frozen" in methods and selection is not None and selection.is_file():
         document = _read_json(selection)
+        _require_compatible_selection(document, config)
         policy_id = str(document["selected_policy_id"])
         if policy_id != "unfiltered":
             fused.append(_policy_from_id(policy_id))
@@ -1265,8 +1426,13 @@ def _task(
     frame = int(source["frame"])
     frame_limit = settings.get("frame_limit")
     limit = None if frame_limit is None else int(frame_limit)
-    views = _route_views(_read_json(config_path), route, limit)
-    sequence_id = f"{recording}_f{frame:06d}_{route}_{wind}_s{seed}_n{len(views)}"
+    config = _read_json(config_path)
+    views = _route_views(config, route, limit)
+    readable = f"{recording}_f{frame:06d}_{route}_{wind}_s{seed}_n{len(views)}"
+    destination = _simulation_destination(
+        config, Path(simulation_root), source, route, wind, int(seed), views, readable
+    )
+    sequence_id = destination.name
     return SequenceTask(
         recording,
         frame,
@@ -1276,7 +1442,7 @@ def _task(
         str(source["role"]),
         str(source["path"]),
         str(source["sha256"]),
-        str(simulation_root / sequence_id),
+        str(destination),
         str(out / "checkpoints" / sequence_id),
         str(config_path),
         str(weight_path),
@@ -1284,7 +1450,14 @@ def _task(
         _floats(settings, "priors_deg"),
         _integers(settings, "pnp_seeds"),
         tuple(
-            (policy.kind, policy.parameter, policy.seed, policy.budget_of) for policy in policies
+            (
+                policy.kind,
+                policy.parameter,
+                policy.seed,
+                policy.budget_of,
+                policy.residual_weight,
+            )
+            for policy in policies
         ),
         schedule,
         force,
@@ -1407,26 +1580,277 @@ def _write_documents(
     )
 
 
+def checkpoint_reusable(checkpoint: Path, schedule: str) -> bool:
+    """A done marker is not enough. The declared tables must still be intact."""
+    marker = checkpoint / "done.json"
+    if not marker.is_file():
+        return False
+    try:
+        saved = json.loads(marker.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    if saved.get("schedule_hash") != schedule or saved.get("status") != "complete":
+        return False
+    tables = saved.get("tables")
+    if not isinstance(tables, dict) or not tables:
+        return False
+    for name, expected in tables.items():
+        if not isinstance(expected, dict):
+            return False
+        file = checkpoint / str(name)
+        if not file.is_file() or file.stat().st_size != int(expected["bytes"]):
+            return False
+        rows = _read_csv(file)
+        if len(rows) != int(expected["rows"]):
+            return False
+        columns = list(rows[0]) if rows else []
+        if columns != list(expected["columns"]):
+            return False
+    return True
+
+
+def _table_stat(path: Path) -> dict[str, object]:
+    rows = _read_csv(path)
+    return {
+        "rows": len(rows),
+        "columns": list(rows[0]) if rows else [],
+        "bytes": path.stat().st_size,
+    }
+
+
+def _stored_identity(path: Path) -> str | None:
+    marker = path / "input.json"
+    if not marker.is_file():
+        return None
+    try:
+        saved = json.loads(marker.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    value = saved.get("input_hash")
+    return str(value) if isinstance(value, str) else None
+
+
+def resolve_simulation_directory(root: Path, readable: str, identity: str) -> Path:
+    """Reuse a directory with this identity. Never overwrite a different sequence."""
+    candidates = [root / readable, root / f"{readable}_{identity[:12]}"]
+    if root.is_dir():
+        candidates.extend(path for path in root.iterdir() if path.is_dir())
+    for candidate in candidates:
+        if _stored_identity(candidate) == identity:
+            return candidate
+    return root / f"{readable}_{identity[:12]}"
+
+
+def _simulation_destination(
+    config: dict[str, object],
+    root: Path,
+    source: dict[str, object],
+    route: str,
+    wind_name: str,
+    seed: int,
+    views: tuple[Any, ...],
+    readable: str,
+) -> Path:
+    texture = read_color(Path(str(source["path"])))
+    field = _realized_field(config, wind_name, seed)
+    identity = known_sequence_identity(
+        texture_hash=texture_hash(texture),
+        recording=str(source["recording"]),
+        source_frame=_as_int(source["frame"]),
+        route_name=route,
+        views=views,
+        field=field,
+        border_px=_integer(config, "border_px"),
+        interval_ns=_integer(config, "interval_ns"),
+    )
+    legacy_ok = legacy_cache_allowed(
+        _renderer_code(), LEGACY_RENDERER_CODE
+    ) and legacy_cache_allowed(_calibration_hash(), LEGACY_CALIBRATION)
+    if legacy_ok:
+        found = resolve_simulation_directory(root, readable, identity)
+        if _stored_identity(found) == identity:
+            return found
+    extended = _digest(identity.encode(), _renderer_code().encode(), _calibration_hash().encode())
+    return root / f"{readable}_{extended[:12]}"
+
+
+def _realized_field(config: dict[str, object], wind_name: str, seed: int) -> Any:
+    wind_document = _object(config["winds"], "winds")[wind_name]
+    wind = _object(wind_document, wind_name)
+    profile = WindProfile(
+        wind_name,
+        _number(wind, "amplitude_px"),
+        _number(wind, "wavelength_px"),
+        _number(wind, "area_fraction"),
+        bool(wind["coherent"]),
+    )
+    period = _floats(config, "wind_period_s")
+    return realize_timed_field(
+        profile,
+        seed,
+        (COLOR.height, COLOR.width),
+        interval_ns=_integer(config, "interval_ns"),
+        low_s=period[0],
+        high_s=period[1],
+    )
+
+
+def _calibration_document() -> dict[str, object]:
+    return {
+        "color": [COLOR.fx, COLOR.fy, COLOR.cx, COLOR.cy, COLOR.width, COLOR.height],
+        "depth": [DEPTH.fx, DEPTH.fy, DEPTH.cx, DEPTH.cy, DEPTH.width, DEPTH.height],
+        "depth_scale": DEPTH_SCALE,
+        "depth_to_color": [float(value) for value in DEPTH_TO_COLOR.reshape(-1)],
+    }
+
+
+def _calibration_hash() -> str:
+    return _digest(canonical_json(_calibration_document()).encode())
+
+
+def _code(paths: tuple[str, ...]) -> str:
+    root = repo_root()
+    return code_digest(tuple(root / path for path in paths))
+
+
+def _renderer_code() -> str:
+    return _code(
+        (
+            "src/channels/rgbd/simulation/sequence.py",
+            "src/channels/rgbd/simulation/wind_motion.py",
+            "src/channels/rgbd/simulation/closed_routes.py",
+            "src/channels/rgbd/simulation/loop_route.py",
+        )
+    )
+
+
+def _matcher_code() -> str:
+    return _code(
+        (
+            "src/channels/rgbd/reliability/matches.py",
+            "src/channels/rgbd/reliability/scoring.py",
+            "src/channels/rgbd/method/selection.py",
+        )
+    )
+
+
+def _solver_code() -> str:
+    return _code(("src/channels/rgbd/pose/pnp.py",))
+
+
+def _objective(config: dict[str, object]) -> Any:
+    return objective_from_document(
+        _object(config["objective"], "objective"),
+        _number(config, "failure_penalty"),
+    )
+
+
+def _guardrails(config: dict[str, object]) -> Any:
+    return guardrails_from_document(_object(config["guardrails"], "guardrails"))
+
+
+def _tolerances(config: dict[str, object]) -> Any:
+    return tolerances_from_document(
+        _object(config["engineering_tolerances"], "engineering_tolerances")
+    )
+
+
+def _require_compatible_selection(document: dict[str, object], config: dict[str, object]) -> None:
+    """Historical selections stay untouched. A changed objective cannot reuse one silently."""
+    objective = _objective(config)
+    guardrails = _guardrails(config)
+    stored_objective = document.get("objective")
+    stored_guardrails = document.get("guardrails")
+    if stored_objective is None or stored_guardrails is None:
+        if objective != DEFAULT_OBJECTIVE or guardrails != DEFAULT_GUARDRAILS:
+            raise FeatureError(
+                "the selection file has no objective metadata and the current "
+                "settings are not the defaults"
+            )
+        return
+    if not isinstance(stored_objective, dict) or not isinstance(stored_guardrails, dict):
+        raise FeatureError("selection objective metadata is not an object")
+    current = _objective_document(objective, guardrails)
+    if stored_objective != current["objective"] or stored_guardrails != current["guardrails"]:
+        raise FeatureError(
+            "selection artifact was fit under different objective or guardrail settings"
+        )
+
+
+def _objective_document(objective: Any, guardrails: Any) -> dict[str, object]:
+    return {
+        "objective": {
+            "position_weight": objective.position_weight,
+            "orientation_weight": objective.orientation_weight,
+            "terminal_weight": objective.terminal_weight,
+            "position_scale_m": objective.position_scale_m,
+            "orientation_scale_deg": objective.orientation_scale_deg,
+            "terminal_scale_m": objective.terminal_scale_m,
+            "failure_penalty": objective.failure_penalty,
+        },
+        "guardrails": {
+            "position_extra_m": guardrails.position_extra_m,
+            "orientation_extra_deg": guardrails.orientation_extra_deg,
+        },
+    }
+
+
 def _assigned_sources(
-    config: dict[str, object], role: str, recording: str | None
+    config: dict[str, object],
+    manifest: Path,
+    source_root: Path,
+    data_root: Path,
+    role: str,
+    recording: str | None,
+    dry_run: bool,
 ) -> list[dict[str, object]]:
+    experiment = str(config["sources_experiment"])
+    assignments = [row for row in source_assignments(experiment, manifest) if row.role == role]
     document = _object(config["sources"], "sources")
-    rows = []
+    configured: dict[tuple[str, int], str] = {}
     for item in _list(document, role):
         source = _object(item, role)
-        name = str(source["recording"])
-        frame = _as_int(source["frame"])
-        path = repo_root() / "out" / "extract" / name / "rgb" / f"{frame:06d}.png"
+        configured[(str(source["recording"]), _as_int(source["frame"]))] = str(source["sha256"])
+    manifest_keys = {(row.recording, row.frame) for row in assignments}
+    if manifest_keys != set(configured):
+        raise FeatureError(
+            f"{manifest} {role} rows do not match the hashes in the experiment configuration"
+        )
+    rows = []
+    for assignment in assignments:
+        if recording and assignment.recording != recording:
+            continue
+        path = source_root / assignment.recording / "rgb" / f"{assignment.frame:06d}.png"
+        if not path.is_file() and not dry_run:
+            ensure_extract(assignment.recording, source_root, data_root)
         if not path.is_file():
+            if dry_run:
+                rows.append(
+                    {
+                        "recording": assignment.recording,
+                        "frame": assignment.frame,
+                        "role": role,
+                        "path": str(path),
+                        "sha256": "pending",
+                        "missing": "yes",
+                    }
+                )
+                continue
             raise FeatureError(f"missing source image {path}")
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        if digest != str(source["sha256"]):
+        expected = configured[(assignment.recording, assignment.frame)]
+        if digest != expected:
             raise FeatureError(f"{path} hash does not match the tracked assignment")
         rows.append(
-            {"recording": name, "frame": frame, "role": role, "path": str(path), "sha256": digest}
+            {
+                "recording": assignment.recording,
+                "frame": assignment.frame,
+                "role": role,
+                "path": str(path),
+                "sha256": digest,
+                "missing": "no",
+            }
         )
-    if recording:
-        rows = [row for row in rows if row["recording"] == recording]
     if not rows:
         raise FeatureError(f"no {role} sources selected")
     return rows
@@ -1503,26 +1927,40 @@ def _print_plan(profile: Any, run_id: Any, counts: Any, out: Any, simulation_roo
 def _schedule_hash(
     profile: Any, settings: Any, sources: Any, policies: Any, weight_hash: Any, config: Any
 ) -> str:
-    payload = json.dumps(
+    return schedule_hash(
         {
             "profile": profile,
             "settings": settings,
             "sources": sources,
             "policies": [policy.policy_id for policy in policies],
             "weights": weight_hash,
+            "winds": config.get("winds"),
+            "routes": config.get("routes"),
+            "wind_period_s": config.get("wind_period_s"),
+            "dynamic_motion_px": config.get("dynamic_motion_px"),
+            "correspondence_px": config.get("correspondence_px"),
+            "correspondence_sensitivity_px": config.get("correspondence_sensitivity_px"),
+            "border_px": config.get("border_px"),
+            "minimum_valid_fraction": config.get("minimum_valid_fraction"),
+            "interval_ns": config.get("interval_ns"),
+            "failure_penalty": config.get("failure_penalty"),
+            "objective": config.get("objective"),
+            "guardrails": config.get("guardrails"),
+            "engineering_tolerances": config.get("engineering_tolerances"),
+            "calibration": _calibration_document(),
+            "renderer_code": _renderer_code(),
+            "matcher_code": _matcher_code(),
+            "solver_code": _solver_code(),
             "metric": METRIC_VERSION,
             "prior": PRIOR_VERSION,
             "field": TIMED_FIELD_VERSION,
             "policy": POLICY_VERSION,
             "solver": SOLVER_VERSION,
             "generator": LOOP_GENERATOR_VERSION,
-            "tolerances": config.get("engineering_tolerances"),
-            "objective": config.get("objective"),
-        },
-        sort_keys=True,
-        default=str,
+            "opencv": cv2.__version__,
+            "numpy": np.__version__,
+        }
     )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _reject_stale(path: Path, schedule: str, force: bool) -> None:
@@ -1581,10 +2019,22 @@ def _case_id(sequence_id: str, bias: float, pnp_seed: int, policy_id: str) -> st
     return f"{sequence_id}_b{bias:.2f}_p{pnp_seed}_{policy_id}"
 
 
+def _policy_from_task(item: Any) -> SelectionPolicy:
+    weight = float(item[4]) if len(item) > 4 else 0.0
+    return SelectionPolicy(
+        str(item[0]),
+        float(item[1]),
+        int(item[2]),
+        str(item[3]),
+        weight,
+    )
+
+
 def _policy_parts(policies: Any, policy_id: str) -> tuple[str, float]:
-    for kind, parameter, seed, budget in policies:
-        if SelectionPolicy(kind, float(parameter), int(seed), str(budget)).policy_id == policy_id:
-            return kind, float(parameter)
+    for item in policies:
+        policy = _policy_from_task(item)
+        if policy.policy_id == policy_id:
+            return policy.kind, policy.parameter
     raise FeatureError(f"missing policy {policy_id}")
 
 
@@ -1864,6 +2314,11 @@ def _digest(*parts: bytes) -> str:
     for part in parts:
         digest.update(part)
     return digest.hexdigest()
+
+
+prepared_sequence_directory = _simulation_destination
+assigned_loop_sources = _assigned_sources
+route_views = _route_views
 
 
 def _parser() -> argparse.ArgumentParser:
