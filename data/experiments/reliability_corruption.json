@@ -1,0 +1,88 @@
+{
+  "loop_config": "data/experiments/reliability_loop.json",
+  "weights": "data/experiments/reliability_trajectory_weights.json",
+  "residual_weight": 0.5,
+  "retain_fraction": 0.9,
+  "score_threshold": 0.7,
+  "random_seeds": [11, 22, 33],
+  "pnp_seed": 11,
+  "pnp_sensitivity_seed": 22,
+  "route": "primary",
+  "wind": "none",
+  "field_seed": 11,
+  "correct_px": 1.0,
+  "decision": {
+    "accurate_position_m": 0.005,
+    "accurate_orientation_deg": 0.1,
+    "injected_inlier_fraction_high": 0.5,
+    "removal_improvement_m": 0.002,
+    "threshold_kept_fraction_high": 0.98,
+    "ranked_rejection_low": 0.2,
+    "residual_rejection_high": 0.5,
+    "residual_rejection_low": 0.1,
+    "support_bins_low": 4
+  },
+  "profiles": {
+    "smoke": {
+      "recordings": ["20260926_102608b"],
+      "pairs": [15, 75],
+      "patterns": ["scattered_random", "clustered_random", "clustered_coherent"],
+      "fractions": [0.1, 0.65],
+      "magnitudes_px": [3, 6],
+      "injection_seeds": [11],
+      "priors_deg": [0.0, 1.0],
+      "pnp_seeds": [11, 22],
+      "whole_loop": false
+    },
+    "pairs": {
+      "recordings": ["20260926_102608b", "20260926_155419", "20261007_075947"],
+      "pairs": [15, 45, 75, 105],
+      "patterns": ["scattered_random", "clustered_random", "clustered_coherent"],
+      "fractions": [0.1, 0.3, 0.65],
+      "magnitudes_px": [1, 3, 6],
+      "injection_seeds": [11, 22],
+      "priors_deg": [0.0, 1.0],
+      "pnp_seeds": [11, 22],
+      "whole_loop": false
+    },
+    "trajectory": {
+      "recordings": ["20260926_102608b", "20260926_155419", "20261007_075947"],
+      "pairs": [],
+      "patterns": ["scattered_random", "clustered_random", "clustered_coherent"],
+      "fractions": [0.1, 0.65],
+      "magnitudes_px": [3],
+      "injection_seeds": [11],
+      "priors_deg": [0.0, 1.0],
+      "pnp_seeds": [11],
+      "whole_loop": true,
+      "conditions": [
+        ["scattered_random", 0.1],
+        ["clustered_random", 0.65],
+        ["clustered_coherent", 0.1],
+        ["clustered_coherent", 0.65]
+      ]
+    }
+  },
+  "examples": [
+    {
+      "role": "coherent",
+      "recording": "20260926_102608b",
+      "pair": 15,
+      "pattern": "clustered_coherent",
+      "fraction": 0.65,
+      "magnitude_px": 6,
+      "injection_seed": 11,
+      "prior_deg": 0.0
+    },
+    {
+      "role": "scattered",
+      "recording": "20260926_102608b",
+      "pair": 15,
+      "pattern": "scattered_random",
+      "fraction": 0.1,
+      "magnitude_px": 3,
+      "injection_seed": 11,
+      "prior_deg": 0.0
+    }
+  ]
+}

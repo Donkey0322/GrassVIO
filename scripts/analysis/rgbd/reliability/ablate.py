@@ -31,7 +31,12 @@ from channels.rgbd.reliability.diagnostics import (
     rejection_rate,
     static_operating_point,
 )
-from channels.rgbd.reliability.fingerprint import code_digest, schedule_hash
+from channels.rgbd.reliability.fingerprint import (
+    code_digest,
+    completed_table,
+    file_digest,
+    schedule_hash,
+)
 from channels.rgbd.reliability.matches import fuse_match_cues
 from channels.rgbd.reliability.residual_fusion import (
     adjust_pair_scores,
@@ -107,7 +112,8 @@ def _run(args: argparse.Namespace) -> int:
     loop_path = _resolve(Path(str(ablation["loop_config"])))
     loop = _read_json(loop_path)
     _require_unseen(ablation, _resolve(args.sources) if args.sources else _default_sources())
-    schedule = _schedule(config_path, loop_path, ablation, loop)
+    weight_path = _resolve(Path(str(ablation["weights"])))
+    schedule = _schedule(config_path, loop_path, ablation, loop, weight_path)
     run_id = f"ablation-{schedule[:12]}"
     out = (
         _resolve(args.out)
@@ -177,9 +183,10 @@ def score_sequence(task: dict[str, Any]) -> dict[str, str]:
     table = destination / "separation.csv"
     if marker.is_file() and table.is_file() and not bool(task["force"]):
         saved = json.loads(marker.read_text(encoding="utf-8"))
-        if saved.get("schedule") == task["schedule"] and saved.get("status") == "complete":
-            if table.stat().st_size == int(saved.get("bytes", -1)):
-                return {"sequence_id": str(task["sequence_id"]), "status": "reused"}
+        if isinstance(saved, dict) and completed_table(
+            saved, table, str(task["schedule"]), SCORE_FIELDS
+        ):
+            return {"sequence_id": str(task["sequence_id"]), "status": "reused"}
     sequence = Path(str(task["sequence_dir"]))
     if not (sequence / "input.json").is_file():
         raise FeatureError(f"missing rendered sequence {sequence}")
@@ -264,8 +271,9 @@ def score_sequence(task: dict[str, Any]) -> dict[str, str]:
         {
             "schedule": task["schedule"],
             "status": "complete",
-            "bytes": table.stat().st_size,
+            "digest": file_digest(table),
             "rows": len(rows),
+            "columns": list(SCORE_FIELDS),
         },
     )
     print(f"scored {task['sequence_id']}", flush=True)
@@ -430,28 +438,43 @@ def _select_policy(
     rows = _read_csv(destination / "cases.csv")
     recordings = sorted({row["recording"] for row in rows})
     prefix = f"rw{weight:.2f}-"
-    observations = [
+    existing_id = str(ablation["existing_policy_id"])
+    deployable = [
         _observation(row)
         for row in rows
-        if row["policy_id"] == "unfiltered" or str(row["policy_id"]).startswith(prefix)
+        if row["policy_id"] in {"unfiltered", existing_id}
+        or str(row["policy_id"]).startswith(prefix)
     ]
     choice = choose_policy(
-        observations,
+        deployable,
         recordings,
         objective_settings(loop),
         guardrail_settings(loop),
     )
     reported = _reported_policy(choice, prefix)
+    diagnostic = [
+        SelectionPolicy("residual", 0.0, budget_of=reported).policy_id,
+        SelectionPolicy(
+            "random",
+            0.0,
+            seed=int(ablation["random_seed"]),
+            budget_of=reported,
+        ).policy_id,
+    ]
     payload = {
         "schedule": json.loads((destination.parent / "model_selection.json").read_text())[
             "schedule"
         ],
         "residual_weight": weight,
         "objective_status": choice["selection_status"],
+        "selected_policy_id": choice["selected_policy_id"],
         "objective_policy_id": choice["selected_policy_id"],
+        "plotted_comparison_policy_id": reported,
         "reported_policy_id": reported,
+        "deployable_policy_ids": sorted({row.policy_id for row in deployable}),
+        "diagnostic_control_ids": diagnostic,
         "candidates": choice["candidates"],
-        "existing_policy_id": ablation["existing_policy_id"],
+        "existing_policy_id": existing_id,
     }
     _atomic_json(destination / "policy_selection.json", payload)
     print(
@@ -811,7 +834,11 @@ def _policy_choice(out: Path) -> dict[str, Any]:
 
 
 def _schedule(
-    config_path: Path, loop_path: Path, ablation: dict[str, Any], loop: dict[str, Any]
+    config_path: Path,
+    loop_path: Path,
+    ablation: dict[str, Any],
+    loop: dict[str, Any],
+    weight_path: Path,
 ) -> str:
     root = repo_root()
     return schedule_hash(
@@ -833,6 +860,7 @@ def _schedule(
             },
             "config_bytes": config_path.read_bytes().hex(),
             "loop_bytes": loop_path.read_bytes().hex(),
+            "weight_bytes": weight_path.read_bytes().hex(),
             "code": code_digest(
                 (
                     root / "scripts/analysis/rgbd/reliability/ablate.py",

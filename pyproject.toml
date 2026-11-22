@@ -49,6 +49,8 @@ reliability-trajectory = { cmd = "python -m scripts.analysis.rgbd.reliability.tr
 reliability-loop = { cmd = "python -m scripts.analysis.rgbd.reliability.loop", help = "Compare reliability filtering on known closed routes" }
 reliability-diagnose = { cmd = "python -m scripts.analysis.rgbd.reliability.diagnose", help = "Diagnose residual-only and fused scores on development data" }
 reliability-ablate = { cmd = "python -m scripts.analysis.rgbd.reliability.ablate", help = "Ablate a raw residual penalty inside neighborhood fusion" }
+reliability-corrupt = { cmd = "python -m scripts.analysis.rgbd.reliability.corrupt", help = "Contaminate matched coordinates on cached no-wind loops" }
+reliability-residual-gate = { cmd = "python -m scripts.analysis.rgbd.reliability.residual_gate", help = "Diagnose one residual-magnitude gate on observed development pairs" }
 imu-pairs = { cmd = "python -m scripts.analysis.imu.pairs", help = "Estimate inter-frame IMU motion" }
 imu-trajectory = { cmd = "python -m scripts.analysis.imu.trajectory", help = "IMU trajectory from the SIFT visual-inertial alignment" }
 imu-drift = { cmd = "python -m scripts.analysis.imu.drift", help = "Locate IMU drift onset timestamps" }
@@ -73,6 +75,8 @@ plot-reliability-trajectory = { cmd = "python -m scripts.plot.reliability_trajec
 plot-reliability-loop = { cmd = "python -m scripts.plot.reliability_loop", help = "Redraw a saved closed-route reliability comparison" }
 plot-reliability-diagnostics = { cmd = "python -m scripts.plot.reliability_diagnostics", help = "Redraw a saved point-level reliability diagnosis" }
 plot-reliability-ablation = { cmd = "python -m scripts.plot.reliability_ablation", help = "Redraw a saved residual-fusion ablation" }
+plot-reliability-corruption = { cmd = "python -m scripts.plot.reliability_corruption", help = "Redraw a saved coordinate-contamination study" }
+plot-reliability-residual-gate = { cmd = "python -m scripts.plot.reliability_residual_gate", help = "Redraw a saved residual-gate diagnostic" }
 plot-alignment = { cmd = "python -m scripts.plot.alignment", help = "Redraw a saved visual-inertial alignment" }
 plot-openvins = { cmd = "python -m scripts.plot.openvins", help = "Plot aligned OpenVINS and visual trajectories" }
 plot-openvins-effect = { cmd = "python -m scripts.plot.openvins_effect", help = "Compare baseline and GrassVIO-filtered OpenVINS" }

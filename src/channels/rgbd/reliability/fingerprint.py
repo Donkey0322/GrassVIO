@@ -21,6 +21,29 @@ def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def completed_table(
+    marker: dict[str, object],
+    path: Path,
+    schedule: str,
+    columns: tuple[str, ...],
+) -> bool:
+    """A done marker is reusable only when the table digest, schema, and rows match."""
+    if marker.get("schedule") != schedule or marker.get("status") != "complete":
+        return False
+    if not path.is_file() or marker.get("digest") != file_digest(path):
+        return False
+    import csv
+
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        header = tuple(reader.fieldnames or ())
+        count = sum(1 for _row in reader)
+    rows = marker.get("rows", -1)
+    if isinstance(rows, bool) or not isinstance(rows, int):
+        return False
+    return header == columns and count == rows
+
+
 def code_digest(paths: tuple[Path, ...]) -> str:
     digest = hashlib.sha256()
     for path in paths:
