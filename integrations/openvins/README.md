@@ -146,6 +146,32 @@ The derived dataset blacks out circular regions around the 10% lowest-ranked sco
 SIFT matches. OpenVINS still runs its own KLT tracker, but rejects texture in those
 regions. This is a visual-front-end bridge, not yet a per-feature covariance update.
 
+The current test used a gentler `--keep-fraction 0.98 --radius-px 8` because the default
+10% rejection at 20 px starved dynamic initialization. Generate the baseline/filtered
+comparison image with:
+
+```bash
+poe plot-openvins-effect \
+  --baseline-comparison out/analysis/openvins/20260926_102706d/comparison \
+  --filtered-comparison out/analysis/openvins/20260926_102706d_grassvio-spatial-soft/comparison \
+  --visual out/analysis/openvins/20260926_102706d/visual/visual_camera_trajectory.csv \
+  --filtered-dataset out/openvins/20260926_102706d_grassvio-spatial-soft \
+  --extract out/openvins_smoke/20260926_102706d
+```
+
+For the full-set ranking and aggregate view:
+
+```bash
+poe plot-openvins-aggregate \
+  --dataset-root dataset \
+  --out out/analysis/openvins/aggregate_all
+```
+
+This currently selects every recording with a completed `drift_axes.csv` (n=7), ranks
+them by OpenVINS-to-visual alignment RMSE, writes five evenly spaced individual
+best-to-worst figures, and aggregates median/IQR error curves over all selected
+recordings.
+
 ## First comparison
 
 Run the same exported recording with GrassVIO reliability `off`, `residual`, `spatial`, and

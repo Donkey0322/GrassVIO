@@ -21,6 +21,7 @@ src/channels/calibration.py  stored D455f matrices
 scripts/analysis/            numeric studies
 scripts/plot/                redraw saved tables
 scripts/dev/                 preview and frame samples
+scripts/visualization/       synchronized offline video and motion viewer
 preview                      `python preview` entry
 ```
 
@@ -43,6 +44,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 |---|---|---|
 | `extract` | `extract` | `out/extract/<recording>/` |
 | `preview` | `scripts.dev.preview` | terminal; `python preview` is the same entry |
+| `visualize` | `scripts.visualization.app` | local browser app at `http://127.0.0.1:8765/` |
 | `rgbd-benchmark` | `scripts.analysis.rgbd.method.benchmark` | `out/simulation/rgbd/`, `out/analysis/rgbd/method/`, `out/plots/benchmark/` |
 | `rgbd-match` | `scripts.analysis.rgbd.method.match` | `out/analysis/rgbd/method/match/<recording>/` |
 | `rgbd-pose` | `scripts.analysis.rgbd.pose` | `out/analysis/rgbd/pose/<recording>/` |
@@ -73,6 +75,8 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
 | `plot-alignment` | `scripts.plot.alignment` | beside the alignment table, or `--out` |
 | `plot-openvins` | `scripts.plot.openvins` | `<comparison>/figures/` |
+| `plot-openvins-effect` | `scripts.plot.openvins_effect` | `<filtered comparison>/effect_figures/` |
+| `plot-openvins-aggregate` | `scripts.plot.openvins_aggregate` | `out/analysis/openvins/aggregate_all/` |
 
 `poe test`, `poe lint`, and `poe typecheck` run the unit tests, Ruff, and Pyright.
 
@@ -129,6 +133,32 @@ recordings). Align sensors with `global_timestamp_ns`, not with row index.
 An extract is reused when `rgb_timestamps.csv` exists. A simulation is reused when its ground
 truth uses the same source frames. A score is reused when `results.csv` is newer than that
 simulation. `--force` rebuilds simulations and scores and leaves the extract in place.
+
+## Synchronized visualization
+
+`visualize` opens one local browser page with four channels: the extracted preview video,
+translation X/Y/Z, rotation X/Y/Z, and a fusion-consistency diagnostic. The video is the
+playback clock; the three motion channels and their current values update with it.
+
+```bash
+poe visualize --dataset dataset/20261119_074200
+```
+
+The viewer is offline. It reads the existing preview MP4 and the merged
+`drift_axes_openvins.csv`. It never opens a DB3 bag and does not rerun pose estimation.
+Translation compensation uses OpenVINS from the analyzed merged table. Rotation compensation
+uses the existing GrassVIO visual-inertial rotation, so no OpenVINS rotation is mixed into that
+channel. Use `--tracks` and `--preview` to override auto-discovery, or `--no-browser` to print
+the URL without opening a browser.
+
+Legacy OpenCV `mp4v` previews are not decodable by common browsers. On first use the app writes
+a one-time H.264 cache under `out/visualization/cache/<recording>/`; later launches reuse it.
+If the merged OpenVINS table does not exist yet, create it from the analyzed tables with:
+
+```bash
+python -m scripts.analysis.openvins.plot_compensated_axes \
+  --dataset dataset/20261119_074200
+```
 
 ## Pose and IMU
 

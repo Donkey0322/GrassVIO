@@ -92,26 +92,15 @@ def _read_drift_rows(path: Path) -> list[dict[str, str]]:
             {
                 "timestamp_ns": row["timestamp_ns"],
                 "frame": row["frame"],
-                **{
-                    f"imu_{axis}_m": row[f"imu_translation_{axis}_m"]
-                    for axis in AXIS_NAMES
-                },
-                **{
-                    f"rgbd_{axis}_m": row[f"visual_translation_{axis}_m"]
-                    for axis in AXIS_NAMES
-                },
-                **{
-                    f"imu_rot_{axis}_deg": row[f"imu_rotation_{axis}_deg"]
-                    for axis in AXIS_NAMES
-                },
+                **{f"imu_{axis}_m": row[f"imu_translation_{axis}_m"] for axis in AXIS_NAMES},
+                **{f"rgbd_{axis}_m": row[f"visual_translation_{axis}_m"] for axis in AXIS_NAMES},
+                **{f"imu_rot_{axis}_deg": row[f"imu_rotation_{axis}_deg"] for axis in AXIS_NAMES},
                 **{
                     f"rgbd_rot_{axis}_deg": row[f"visual_rotation_{axis}_deg"]
                     for axis in AXIS_NAMES
                 },
                 **{
-                    f"compensated_translation_{axis}_m": row[
-                        f"compensated_translation_{axis}_m"
-                    ]
+                    f"compensated_translation_{axis}_m": row[f"compensated_translation_{axis}_m"]
                     for axis in AXIS_NAMES
                 },
                 **{
@@ -145,11 +134,7 @@ def _nearest_row(
     max_gap_ns: int,
 ) -> tuple[int, dict[str, str]]:
     insertion = bisect.bisect_left(timestamps, timestamp_ns)
-    candidates = [
-        index
-        for index in (insertion - 1, insertion)
-        if 0 <= index < len(rows)
-    ]
+    candidates = [index for index in (insertion - 1, insertion) if 0 <= index < len(rows)]
     if not candidates:
         raise ValueError(f"no IMU/visual row near timestamp {timestamp_ns}")
     best = min(candidates, key=lambda index: abs(timestamps[index] - timestamp_ns))
@@ -444,8 +429,7 @@ def _final_errors(
     )
     openvins_rotation = float(
         np.linalg.norm(
-            rotations["openvins rotation"][final_index]
-            - rotations["visual rotation"][final_index]
+            rotations["openvins rotation"][final_index] - rotations["visual rotation"][final_index]
         )
     )
     return {
@@ -504,9 +488,7 @@ def main(argv: list[str] | None = None) -> int:
             "raw": str(raw_path),
             "openvins_aligned": str(openvins_path),
             "points": len(times),
-            "openvins_points": int(
-                np.isfinite(translations["openvins translation"][:, 0]).sum()
-            ),
+            "openvins_points": int(np.isfinite(translations["openvins translation"][:, 0]).sum()),
             "start_frame": frames[0],
             "end_frame": frames[-1],
             "duration_s": float(times[-1]),

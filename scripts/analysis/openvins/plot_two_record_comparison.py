@@ -78,9 +78,7 @@ def _compensated_rotations(
         raise ValueError("rotation compensation columns are unavailable")
 
     def matrix(row: dict[str, str]) -> np.ndarray:
-        vector = np.radians(
-            np.asarray([float(row[name]) for name in required], dtype=np.float64)
-        )
+        vector = np.radians(np.asarray([float(row[name]) for name in required], dtype=np.float64))
         return Rotation.from_rotvec(vector).as_matrix()
 
     anchor = matrix(rows[anchor_index])
@@ -303,8 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     datasets = [args.dataset_root / name for name in RECORDINGS]
     try:
         records = [
-            load_record(dataset, round(args.match_gap_ms * 1_000_000))
-            for dataset in datasets
+            load_record(dataset, round(args.match_gap_ms * 1_000_000)) for dataset in datasets
         ]
         args.out.parent.mkdir(parents=True, exist_ok=True)
         write_figure(args.out, records)

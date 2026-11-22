@@ -169,6 +169,9 @@ def record(
                 )
     except KeyboardInterrupt:
         pass
+    except Exception as error:
+        if type(error).__name__ != "ExternalShutdownException":
+            raise
     finally:
         node.destroy_node()
         if rclpy.ok():

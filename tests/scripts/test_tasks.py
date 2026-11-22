@@ -19,6 +19,7 @@ ROOT = repo_root()
 TASKS = (
     "extract",
     "preview",
+    "visualize",
     "rgbd-benchmark",
     "rgbd-match",
     "rgbd-pose",
@@ -49,6 +50,8 @@ TASKS = (
     "plot-reliability",
     "plot-alignment",
     "plot-openvins",
+    "plot-openvins-effect",
+    "plot-openvins-aggregate",
     "test",
     "lint",
     "typecheck",

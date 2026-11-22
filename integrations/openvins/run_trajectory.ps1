@@ -6,6 +6,7 @@ param(
 )
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$Dataset = $Dataset.Replace("\", "/")
 $dockerCommand = Get-Command docker -ErrorAction Stop
 $docker = $dockerCommand.Source
 

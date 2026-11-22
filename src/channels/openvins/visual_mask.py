@@ -125,7 +125,12 @@ def build_visual_filter_dataset(
             motion,
             camera_matrix,
         )
-        decision = filter_scored_matches(candidates, scores, mode)
+        decision = filter_scored_matches(
+            candidates,
+            scores,
+            mode,
+            keep_fraction=keep_fraction,
+        )
         kept_keys = {_match_key(pair) for pair in decision.kept}
         rejected = [
             pair
