@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>GrassVIO Motion Review</title>
+    <link rel="stylesheet" href="/static/styles.css?v=2">
+  </head>
+  <body>
+    <div class="loading-screen" id="loadingScreen">
+      <div class="loading-mark" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <p>Loading offline analysis data</p>
+      <small>Preparing synchronized tracks and preview video</small>
+    </div>
+
+    <div class="app-shell" id="appShell" aria-hidden="true">
+      <header class="app-header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">GV</div>
+          <div>
+            <p class="eyebrow">GRASSVIO / OFFLINE MOTION LAB</p>
+            <h1>Visual-Inertial Motion Review</h1>
+          </div>
+        </div>
+        <div class="header-meta">
+          <div class="recording-block">
+            <span>RECORDING</span>
+            <strong id="recordingName">—</strong>
+          </div>
+          <div class="live-time">
+            <span class="pulse-dot" id="playStateDot"></span>
+            <div>
+              <span id="playState">PAUSED</span>
+              <strong id="headerTime">00:00.000</strong>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="channel-grid">
+        <section class="channel channel-preview" aria-labelledby="previewTitle">
+          <div class="channel-header">
+            <div class="channel-heading">
+              <span class="channel-index">01</span>
+              <div>
+                <p class="channel-kicker">LIVE PREVIEW</p>
+                <h2 id="previewTitle">Live Preview</h2>
+              </div>
+            </div>
+            <span class="channel-tag">OFFLINE MP4</span>
+          </div>
+          <div class="video-stage">
+            <video id="previewVideo" muted playsinline preload="auto"></video>
+            <div class="video-grid" aria-hidden="true"></div>
+            <div class="video-topline">
+              <span><i></i>ANALYSIS REPLAY</span>
+              <span id="videoSpec">—</span>
+            </div>
+            <div class="video-bottomline">
+              <div>
+                <span>FRAME</span>
+                <strong id="videoFrame">—</strong>
+              </div>
+              <div>
+                <span>TIME</span>
+                <strong id="videoTime">00:00.000</strong>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="channel" aria-labelledby="translationTitle">
+          <div class="channel-header">
+            <div class="channel-heading">
+              <span class="channel-index">02</span>
+              <div>
+                <p class="channel-kicker">TRANSLATION</p>
+                <h2 id="translationTitle">Translation Channel</h2>
+              </div>
+            </div>
+            <span class="channel-unit">METRES</span>
+          </div>
+          <div class="channel-body motion-channel">
+            <div class="source-legend" aria-label="Data sources">
+              <span class="legend-item source-visual">
+                <i></i><span data-translation-label="visual">Visual RGB-D</span>
+              </span>
+              <span class="legend-item source-compensated">
+                <i></i><span data-translation-label="compensated">OpenVINS</span>
+              </span>
+              <span class="legend-item source-raw">
+                <i></i><span data-translation-label="raw_imu">IMU RAW</span>
+              </span>
+            </div>
+            <div class="live-readouts" aria-label="Current translation values">
+              <div class="readout source-visual">
+                <span class="readout-name" data-translation-label="visual">Visual</span>
+                <output id="translationVisual">—</output>
+              </div>
+              <div class="readout source-compensated">
+                <span class="readout-name" data-translation-label="compensated">OpenVINS</span>
+                <output id="translationCompensated">—</output>
+              </div>
+              <div class="readout source-raw">
+                <span class="readout-name" data-translation-label="raw_imu">IMU raw</span>
+                <output id="translationRaw">—</output>
+              </div>
+            </div>
+            <div class="axis-stack translation-stack">
+              <div class="axis-row">
+                <span class="axis-name">X</span>
+                <canvas id="translationX" aria-label="Translation X over time"></canvas>
+              </div>
+              <div class="axis-row">
+                <span class="axis-name">Y</span>
+                <canvas id="translationY" aria-label="Translation Y over time"></canvas>
+              </div>
+              <div class="axis-row">
+                <span class="axis-name">Z</span>
+                <canvas id="translationZ" aria-label="Translation Z over time"></canvas>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="channel" aria-labelledby="rotationTitle">
+          <div class="channel-header">
+            <div class="channel-heading">
+              <span class="channel-index">03</span>
+              <div>
+                <p class="channel-kicker">ROTATION</p>
+                <h2 id="rotationTitle">Rotation Channel</h2>
+              </div>
+            </div>
+            <span class="channel-unit">DEGREES</span>
+          </div>
+          <div class="channel-body motion-channel">
+            <div class="source-legend" aria-label="Data sources">
+              <span class="legend-item source-visual">
+                <i></i><span data-rotation-label="visual">Visual RGB-D</span>
+              </span>
+              <span class="legend-item source-compensated">
+                <i></i><span data-rotation-label="compensated">GrassVIO</span>
+              </span>
+              <span class="legend-item source-raw">
+                <i></i><span data-rotation-label="raw_imu">IMU RAW</span>
+              </span>
+            </div>
+            <div class="live-readouts" aria-label="Current rotation values">
+              <div class="readout source-visual">
+                <span class="readout-name" data-rotation-label="visual">Visual</span>
+                <output id="rotationVisual">—</output>
+              </div>
+              <div class="readout source-compensated">
+                <span class="readout-name" data-rotation-label="compensated">GrassVIO</span>
+                <output id="rotationCompensated">—</output>
+              </div>
+              <div class="readout source-raw">
+                <span class="readout-name" data-rotation-label="raw_imu">IMU raw</span>
+                <output id="rotationRaw">—</output>
+              </div>
+            </div>
+            <div class="axis-stack rotation-stack">
+              <div class="axis-row">
+                <span class="axis-name">R<sub>X</sub></span>
+                <canvas id="rotationX" aria-label="Rotation X over time"></canvas>
+              </div>
+              <div class="axis-row">
+                <span class="axis-name">R<sub>Y</sub></span>
+                <canvas id="rotationY" aria-label="Rotation Y over time"></canvas>
+              </div>
+              <div class="axis-row">
+                <span class="axis-name">R<sub>Z</sub></span>
+                <canvas id="rotationZ" aria-label="Rotation Z over time"></canvas>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="channel channel-diagnostics" aria-labelledby="diagnosticsTitle" hidden>
+          <div class="channel-header">
+            <div class="channel-heading">
+              <span class="channel-index">04</span>
+              <div>
+                <p class="channel-kicker">CONSISTENCY</p>
+                <h2 id="diagnosticsTitle">Fusion Diagnostics</h2>
+              </div>
+            </div>
+            <span class="channel-tag">X–Z PLANE</span>
+          </div>
+          <div class="channel-body diagnostics-body">
+            <div class="path-block">
+              <div class="subhead">
+                <span>Camera centre trajectory</span>
+                <span class="path-legend">
+                  <i class="source-visual"></i>VIS
+                  <i class="source-compensated"></i><span>OVINS</span>
+                  <i class="source-raw"></i>IMU
+                </span>
+              </div>
+              <canvas id="pathChart" aria-label="Camera centre X-Z trajectory"></canvas>
+            </div>
+            <div class="diagnostic-metrics">
+              <div class="metric-card">
+                <div class="metric-head">
+                  <span>RAW IMU ↔ VISUAL</span>
+                  <span class="metric-dot source-raw"></span>
+                </div>
+                <div class="metric-values">
+                  <strong id="rawTranslationError">—</strong>
+                  <span>m</span>
+                  <strong id="rawRotationError">—</strong>
+                  <span>deg</span>
+                </div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-head">
+                  <span>OPENVINS</span>
+                  <span>↔ VISUAL</span>
+                  <span class="metric-dot source-compensated"></span>
+                </div>
+                <div class="metric-values">
+                  <strong id="compensatedTranslationError">—</strong>
+                  <span>m</span>
+                  <strong id="compensatedRotationError">—</strong>
+                  <span>deg</span>
+                </div>
+              </div>
+            </div>
+            <div class="error-block">
+              <div class="error-row">
+                <span>Translation disagreement</span>
+                <canvas id="translationErrorChart" aria-label="Translation disagreement over time"></canvas>
+              </div>
+              <div class="error-row">
+                <span>Rotation disagreement</span>
+                <canvas id="rotationErrorChart" aria-label="Rotation disagreement over time"></canvas>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="transport" aria-label="Video playback controls">
+        <div class="transport-buttons">
+          <button type="button" class="icon-button" id="stepBack" title="Previous frame (Left Arrow)" aria-label="Previous frame">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 6 10 12l8 6V6Zm-9 0v12" />
+            </svg>
+          </button>
+          <button type="button" class="play-button" id="playPause" title="Play or pause (Space)" aria-label="Play">
+            <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7V5Z" /></svg>
+            <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7V5Zm6 0h4v14h-4V5Z" /></svg>
+          </button>
+          <button type="button" class="icon-button" id="stepForward" title="Next frame (Right Arrow)" aria-label="Next frame">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 8 6-8 6V6Zm9 0v12" />
+            </svg>
+          </button>
+        </div>
+        <span class="transport-time" id="transportTime">00:00.000</span>
+        <div class="timeline-wrap">
+          <input type="range" id="timeline" min="0" max="1000" value="0" step="1" aria-label="Video timeline">
+          <div class="timeline-ticks" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        </div>
+        <span class="transport-duration" id="transportDuration">00:00.000</span>
+        <label class="speed-control">
+          <span>SPEED</span>
+          <select id="playbackSpeed" aria-label="Playback speed">
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+      </footer>
+    </div>
+
+    <div class="error-toast" id="errorToast" role="alert" hidden></div>
+    <noscript>This visualization requires JavaScript.</noscript>
+    <script src="/static/app.js?v=2" defer></script>
+  </body>
+</html>

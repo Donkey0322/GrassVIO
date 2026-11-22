@@ -5,9 +5,9 @@
 
 Implements the overview 1.2.4 recipe documented in ``src/imu/IMU_MOTION.md``:
 
-* rotation from gyroscope integration (Rodrigues),
-* gyro/accelerometer bias and body-frame gravity estimated once per sequence
-  from a static window,
+* rotation from trapezoidal gyroscope integration composed on SO(3),
+* gyro/accelerometer bias and gravity estimated once per sequence from the
+  whole rest period at (or nearest) the sequence start, not a fixed window,
 * translation from gravity-compensated, frame-0-rotated double integration.
 
 The estimator keeps attitude, velocity, and position state across consecutive
@@ -25,47 +25,16 @@ from collections.abc import Sequence
 import numpy as np
 
 from channels.imu.method.interface import ImuMotionMethod
+from channels.imu.strapdown import (
+    calibration_period,
+    rest_periods,
+    trapezoid_attitude,
+    trapezoid_rotation,
+)
 from channels.imu.types import ImuMotionResult, ImuReading
 
-GRAVITY_WINDOW_S = 0.5
 GRAVITY_MAGNITUDE = 9.80665
 STATIC_GYRO_RAD_S = math.radians(3.0)
-
-
-def _exp_so3(rotation_vector: np.ndarray) -> np.ndarray:
-    """Map a rotation vector to a rotation matrix with Rodrigues' formula."""
-    vector = np.asarray(rotation_vector, dtype=float)
-    angle = float(np.linalg.norm(vector))
-    if angle < 1e-12:
-        return np.eye(3)
-    axis = vector / angle
-    skew = np.array(
-        [
-            [0.0, -axis[2], axis[1]],
-            [axis[2], 0.0, -axis[0]],
-            [-axis[1], axis[0], 0.0],
-        ]
-    )
-    return np.eye(3) + np.sin(angle) * skew + (1.0 - np.cos(angle)) * (skew @ skew)
-
-
-def _interpolate(
-    stamps: list[int],
-    values: list[np.ndarray],
-    stamp_ns: float,
-) -> np.ndarray:
-    """Linearly interpolate a vector-valued signal at ``stamp_ns``."""
-    if not stamps:
-        raise ValueError("cannot interpolate an empty signal")
-    if stamp_ns <= stamps[0]:
-        return values[0].copy()
-    if stamp_ns >= stamps[-1]:
-        return values[-1].copy()
-    index = bisect.bisect_right(stamps, stamp_ns) - 1
-    left = stamps[index]
-    right = stamps[index + 1]
-    fraction = (stamp_ns - left) / (right - left)
-    return values[index] + fraction * (values[index + 1] - values[index])
 
 
 class Basic(ImuMotionMethod):
@@ -151,33 +120,21 @@ class Basic(ImuMotionMethod):
             else:
                 self._calibrate_from_static()
 
-        delta_theta = self._integrate_rotation(gyro, gyro_stamps, t0_ns, t1_ns, self._gyro_bias)
-        r_start_from_body = _exp_so3(delta_theta)
+        if gyro_stamps:
+            omega_all = (
+                np.asarray([r["angular_velocity"] for r in gyro], dtype=float) - self._gyro_bias
+            )
+        else:
+            # No gyro at all: hold the attitude (zero rate) over the pair.
+            gyro_stamps = [t0_ns, t1_ns]
+            omega_all = np.zeros((2, 3))
+        track = trapezoid_attitude(np.asarray(gyro_stamps, dtype=float), omega_all, t0_ns, t1_ns)
+        r_start_from_body = track.final
         r_seq0 = self._seq_rotation
         r_seq1 = r_seq0 @ r_start_from_body
         gravity_local = r_seq0.T @ self._gravity
         velocity = r_seq0.T @ self._seq_velocity
         position = np.zeros(3)
-
-        # Pair-local cumulative rotation vectors for rotating into frame 0.
-        theta_stamps = [t0_ns]
-        theta_values = [np.zeros(3)]
-        theta = np.zeros(3)
-        previous_time = float(t0_ns)
-        if gyro_left < len(gyro):
-            previous_omega = (
-                np.asarray(gyro[gyro_left]["angular_velocity"], dtype=float) - self._gyro_bias
-            )
-        else:
-            previous_omega = np.zeros(3)
-        for reading in gyro_sel:
-            stamp = float(reading["timestamp_ns"])
-            omega = np.asarray(reading["angular_velocity"], dtype=float) - self._gyro_bias
-            theta = theta + 0.5 * (previous_omega + omega) * ((stamp - previous_time) / 1e9)
-            theta_stamps.append(int(stamp))
-            theta_values.append(theta.copy())
-            previous_time = stamp
-            previous_omega = omega
 
         # Integrate translation over [t0, t1] with the carried initial velocity.
         times = [t0_ns] + [r["timestamp_ns"] for r in accel_sel] + [t1_ns]
@@ -186,10 +143,11 @@ class Basic(ImuMotionMethod):
                 continue
             midpoint = 0.5 * (start + end)
             force = self._linear_acceleration_at(accel, accel_stamps, midpoint) - self._accel_bias
-            r0k = self._rotation_at(theta_stamps, theta_values, midpoint)
+            r0k = track.at(midpoint)
             acceleration = r0k @ force + gravity_local
             dt = (end - start) / 1e9
             new_velocity = velocity + acceleration * dt
+            # Trapezoid in velocity: v_old dt + 1/2 a dt^2.
             position = position + 0.5 * (velocity + new_velocity) * dt
             velocity = new_velocity
 
@@ -269,52 +227,60 @@ class Basic(ImuMotionMethod):
         accel_stamps: list[int],
         t0_ns: int,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Estimate gyro/accel bias and body-frame gravity from a static window."""
-        start = t0_ns - int(GRAVITY_WINDOW_S * 1e9)
-        gyro_left = bisect.bisect_left(gyro_stamps, start)
-        gyro_right = bisect.bisect_left(gyro_stamps, t0_ns)
-        gyro_window = list(gyro[gyro_left:gyro_right])
+        """Gyro/accel bias and gravity (body axes at ``t0``) from the rest period.
 
-        accel_left = bisect.bisect_left(accel_stamps, start)
-        accel_right = bisect.bisect_left(accel_stamps, t0_ns)
-        accel_window = list(accel[accel_left:accel_right])
-
-        quiet = Basic._quietest_window(gyro_stamps, gyro)
-        if not gyro_window and quiet is not None and quiet[2] <= STATIC_GYRO_RAD_S:
-            quiet_left = bisect.bisect_left(gyro_stamps, quiet[0])
-            quiet_right = bisect.bisect_left(gyro_stamps, quiet[1])
-            gyro_window = list(gyro[quiet_left:quiet_right])
-            if not accel_window:
-                quiet_a_left = bisect.bisect_left(accel_stamps, quiet[0])
-                quiet_a_right = bisect.bisect_left(accel_stamps, quiet[1])
-                accel_window = list(accel[quiet_a_left:quiet_a_right])
-
-        if gyro_window:
-            gyro_bias = np.mean(
-                [np.asarray(r["angular_velocity"], dtype=float) for r in gyro_window],
-                axis=0,
-            )
-        else:
-            gyro_bias = np.zeros(3)
-
-        if not accel_window:
-            accel_window = list(accel[:10])
-        if not accel_window:
-            return gyro_bias, np.zeros(3), np.array([0.0, 0.0, -GRAVITY_MAGNITUDE])
-        mean_force = np.mean(
-            [np.asarray(r["linear_acceleration"], dtype=float) for r in accel_window],
-            axis=0,
+        The whole rest period containing ``t0`` is used, else the longest one,
+        else the quietest one-second window. Gravity measured in that window
+        is carried to ``t0`` with the trapezoidal gyro track.
+        """
+        if not accel_stamps:
+            return np.zeros(3), np.zeros(3), np.array([0.0, 0.0, -GRAVITY_MAGNITUDE])
+        g_ns = np.asarray(gyro_stamps, dtype=np.int64)
+        a_ns = np.asarray(accel_stamps, dtype=np.int64)
+        omega = np.asarray([r["angular_velocity"] for r in gyro], dtype=float)
+        force = np.asarray([r["linear_acceleration"] for r in accel], dtype=float)
+        omega = omega.reshape(-1, 3)
+        period, at_rest = calibration_period(
+            rest_periods(g_ns, omega, a_ns, force), t0_ns, before_only=True
         )
+        if period is not None:
+            # Starting at rest: use the rest period up to t0 (causal); the
+            # sample-wise test cannot tell rest from constant acceleration.
+            end = min(float(period.end_ns), float(t0_ns)) if at_rest else float(period.end_ns)
+            if end <= float(period.start_ns):
+                end = float(period.end_ns)
+            window = (float(period.start_ns), end)
+            still = True
+        else:
+            at_rest = False
+            quiet = Basic._quietest_window(gyro_stamps, gyro)
+            if quiet is None:
+                window = (
+                    float(accel_stamps[0]),
+                    float(accel_stamps[min(9, len(accel_stamps) - 1)]),
+                )
+                still = False
+            else:
+                window = (quiet[0], quiet[1])
+                still = quiet[2] <= STATIC_GYRO_RAD_S
+        g_mask = (g_ns >= window[0]) & (g_ns <= window[1])
+        a_mask = (a_ns >= window[0]) & (a_ns <= window[1])
+        gyro_bias = omega[g_mask].mean(axis=0) if still and g_mask.any() else np.zeros(3)
+        mean_force = force[a_mask].mean(axis=0) if a_mask.any() else force[:10].mean(axis=0)
         norm = float(np.linalg.norm(mean_force))
         if norm < 1e-6:
-            gravity = np.array([0.0, 0.0, -GRAVITY_MAGNITUDE])
-        else:
-            # The magnitude of gravity is known; only its body-frame direction
-            # comes from the static window. This keeps accelerometer bias out
-            # of the gravity estimate instead of absorbing it.
-            gravity = -mean_force / norm * GRAVITY_MAGNITUDE
-        accel_bias = mean_force + gravity
-        return gyro_bias, accel_bias, gravity
+            return gyro_bias, np.zeros(3), np.array([0.0, 0.0, -GRAVITY_MAGNITUDE])
+        # The magnitude of gravity is known; only its body-frame direction
+        # comes from the rest window. This keeps accelerometer bias out of the
+        # gravity estimate instead of absorbing it.
+        gravity_window = -mean_force / norm * GRAVITY_MAGNITUDE
+        accel_bias = mean_force + gravity_window
+        middle = 0.5 * (window[0] + window[1])
+        if at_rest or g_ns.size < 2:
+            # At rest through t0 the body axes at t0 are the rest axes.
+            return gyro_bias, accel_bias, gravity_window
+        carry = trapezoid_rotation(g_ns.astype(float), omega - gyro_bias, float(t0_ns), middle)
+        return gyro_bias, accel_bias, carry @ gravity_window
 
     @staticmethod
     def _quietest_window(
@@ -341,46 +307,6 @@ class Basic(ImuMotionMethod):
         return best
 
     @staticmethod
-    def _integrate_rotation(
-        gyro: Sequence[ImuReading],
-        gyro_stamps: list[int],
-        t0_ns: int,
-        t1_ns: int,
-        gyro_bias: np.ndarray,
-    ) -> np.ndarray:
-        """Trapezoidal integral of bias-corrected angular velocity over ``[t0, t1]``."""
-        if not gyro_stamps:
-            return np.zeros(3)
-        left_index = bisect.bisect_left(gyro_stamps, t0_ns)
-        right_index = bisect.bisect_right(gyro_stamps, t1_ns)
-        times = [float(t0_ns)]
-        # Sample-and-hold at the interval edges: use the nearest samples that
-        # lie inside [t0, t1] so a constant-velocity segment is recovered
-        # exactly rather than blended with the neighbouring segments.
-        if left_index < len(gyro):
-            values = [np.asarray(gyro[left_index]["angular_velocity"], dtype=float) - gyro_bias]
-        else:
-            values = [np.asarray(gyro[-1]["angular_velocity"], dtype=float) - gyro_bias]
-        for reading in gyro:
-            stamp = reading["timestamp_ns"]
-            if t0_ns < stamp < t1_ns:
-                times.append(float(stamp))
-                values.append(np.asarray(reading["angular_velocity"], dtype=float) - gyro_bias)
-        times.append(float(t1_ns))
-        if right_index > 0:
-            values.append(
-                np.asarray(gyro[right_index - 1]["angular_velocity"], dtype=float) - gyro_bias
-            )
-        else:
-            values.append(np.asarray(gyro[0]["angular_velocity"], dtype=float) - gyro_bias)
-        total = np.zeros(3)
-        for start, end, left, right in zip(
-            times[:-1], times[1:], values[:-1], values[1:], strict=True
-        ):
-            total = total + 0.5 * (left + right) * ((end - start) / 1e9)
-        return total
-
-    @staticmethod
     def _linear_acceleration_at(
         accel: Sequence[ImuReading],
         accel_stamps: list[int],
@@ -399,11 +325,3 @@ class Basic(ImuMotionMethod):
         left = np.asarray(accel[index]["linear_acceleration"], dtype=float)
         right = np.asarray(accel[index + 1]["linear_acceleration"], dtype=float)
         return left + fraction * (right - left)
-
-    @staticmethod
-    def _rotation_at(
-        theta_stamps: list[int],
-        theta_values: list[np.ndarray],
-        stamp_ns: float,
-    ) -> np.ndarray:
-        return _exp_so3(_interpolate(theta_stamps, theta_values, stamp_ns))

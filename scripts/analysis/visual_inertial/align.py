@@ -33,7 +33,7 @@ from extract.timestamps import load_stamp_table
 
 ALIGNED_METHOD = "sift_rgbd_alignment"
 ALIGNED_LEGEND = "IMU aligned to SIFT RGB-D"
-INTEGRATION_VERSION = "r10_transpose_vseq"
+INTEGRATION_VERSION = "trapezoid_so3_rest_init"
 ALIGNED_NOTE = (
     "The fit estimates initial velocity, gravity, and accelerometer and gyroscope bias "
     "to the SIFT RGB-D poses of the whole recording, then re-integrates the strapdown. "
@@ -490,12 +490,21 @@ def _write_alignment(dataset: Path, directory: Path) -> None:
         raise FeatureError(
             f"{dataset.name} has no SIFT RGB-D pose for visual-inertial alignment to fit."
         )
-    first_index, _first_r, first_t = visual_fit[0]
+    first_index, first_r, first_t = visual_fit[0]
     duration = (frame_stamps[first_index + 1] - frame_stamps[first_index]) / 1e9
     if duration <= 0:
         raise FeatureError(f"{dataset.name} has a non-positive RGB interval.")
-    v0_color = np.asarray(first_t, dtype=float).reshape(3) / duration
-    guess = initial_guess(g_ts, g_w, a_ts, a_f, COLOR_TO_IMU[:3, :3] @ v0_color)
+    # RGB-D pose: the camera centre moves by -R10^T t10 (``P1 = R10 P0 + t10``),
+    # so that displacement over the interval is the initial velocity.
+    v0_color = camera_center(first_r, first_t) / duration
+    guess = initial_guess(
+        g_ts,
+        g_w,
+        a_ts,
+        a_f,
+        COLOR_TO_IMU[:3, :3] @ v0_color,
+        start_ns=float(frame_stamps[0]),
+    )
     print(f"fitting visual-inertial alignment on {len(visual_fit)} SIFT poses", flush=True)
     params = align(g_ts, g_w, a_ts, a_f, frame_stamps, visual_fit, guess)
     integrated = reintegrate(

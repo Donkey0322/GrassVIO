@@ -13,12 +13,15 @@ Results under `out/` are local and are not committed.
 src/extract/                 bag extraction; no resampling or pairing
 src/channels/rgbd/           descriptors, pose, simulation, reliability, trajectory
 src/channels/imu/            IMU IO, integration, and alignment fit
+src/channels/openvins/       OpenVINS data, calibration, and config adapter
+src/channels/trajectory/     shared visual/OpenVINS trajectory tables
 src/channels/sfm/            reserved; no RGB-only SfM pipeline
 src/channels/geometry.py     shared pose geometry
 src/channels/calibration.py  stored D455f matrices
 scripts/analysis/            numeric studies
 scripts/plot/                redraw saved tables
 scripts/dev/                 preview and frame samples
+scripts/visualization/       synchronized offline video and motion viewer
 preview                      `python preview` entry
 ```
 
@@ -41,6 +44,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 |---|---|---|
 | `extract` | `extract` | `out/extract/<recording>/` |
 | `preview` | `scripts.dev.preview` | terminal; `python preview` is the same entry |
+| `visualize` | `scripts.visualization.app` | local browser app at `http://127.0.0.1:8765/` |
 | `rgbd-benchmark` | `scripts.analysis.rgbd.method.benchmark` | `out/simulation/rgbd/`, `out/analysis/rgbd/method/`, `out/plots/benchmark/` |
 | `rgbd-match` | `scripts.analysis.rgbd.method.match` | `out/analysis/rgbd/method/match/<recording>/` |
 | `rgbd-pose` | `scripts.analysis.rgbd.pose` | `out/analysis/rgbd/pose/<recording>/` |
@@ -52,19 +56,36 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `reliability-validate` | `scripts.analysis.rgbd.reliability.validate` | `out/analysis/rgbd/reliability/validation/` |
 | `imu-pairs` | `scripts.analysis.imu.pairs` | `out/analysis/imu/pairs/<recording>/` |
 | `imu-trajectory` | `scripts.analysis.imu.trajectory` | `out/analysis/imu/trajectory/<recording>/` |
+| `imu-drift` | `scripts.analysis.imu.drift` | `out/analysis/imu/drift/<recording>/` |
 | `align` | `scripts.analysis.visual_inertial.align` | `out/analysis/visual_inertial/alignment/<recording>/` |
 | `compare-motion` | `scripts.analysis.visual_inertial.compare_pairs` | `out/analysis/visual_inertial/compare_pairs/<run>/` |
 | `compare-trajectories` | `scripts.analysis.visual_inertial.compare_trajectories` | `out/analysis/visual_inertial/compare_trajectories/` |
 | `wind-trajectory` | `scripts.analysis.visual_inertial.wind_trajectory` | `out/analysis/visual_inertial/wind_trajectory/` |
 | `simulate-motion` | `scripts.analysis.rgbd.simulate_motion` | the directory passed to `--out` |
+| `openvins-export` | `scripts.analysis.openvins.export` | `out/openvins/<recording>/` |
+| `openvins-replay` | `scripts.analysis.openvins.replay` | ROS 2 topics; no file output |
+| `openvins-record` | `scripts.analysis.openvins.record` | `out/analysis/openvins/<recording>/runtime/` |
+| `openvins-visual` | `scripts.analysis.openvins.visual_trajectory` | `out/analysis/openvins/<recording>/visual/` |
+| `openvins-filter-visual` | `scripts.analysis.openvins.visual_mask` | `out/openvins/<recording>_grassvio-<mode>/` |
+| `openvins-compare` | `scripts.analysis.openvins.compare` | comparison directory passed to `--out` |
 | `plot-matches` | `scripts.plot.matches` | beside `--input`, or `--out` |
 | `plot-benchmark` | `scripts.plot.benchmark` | `--out` |
 | `plot-motion` | `scripts.plot.motion` | beside `--input`, or `--out` |
 | `plot-trajectory` | `scripts.plot.trajectory` | beside `--input`, or `--out` |
 | `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
 | `plot-alignment` | `scripts.plot.alignment` | beside the alignment table, or `--out` |
+| `plot-openvins` | `scripts.plot.openvins` | `<comparison>/figures/` |
+| `plot-openvins-effect` | `scripts.plot.openvins_effect` | `<filtered comparison>/effect_figures/` |
+| `plot-openvins-aggregate` | `scripts.plot.openvins_aggregate` | `out/analysis/openvins/aggregate_all/` |
 
 `poe test`, `poe lint`, and `poe typecheck` run the unit tests, Ruff, and Pyright.
+
+The OpenVINS baseline adapter is described in
+[`integrations/openvins/README.md`](integrations/openvins/README.md). It merges the separate
+gyro and accelerometer topics, generates a mono camera-plus-IMU configuration, and replays the
+recording through ROS 2. Camera-IMU calibration is fixed for the first reliability ablation.
+The current X/Y/Z comparison uses OpenVINS only for translation compensation. Rotation remains
+the existing GrassVIO visual-inertial result; OpenVINS rotation compensation is not used.
 
 `loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
 accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,
@@ -81,6 +102,8 @@ out/simulation/rgbd/<scenario>/<recording>/
 out/analysis/rgbd/{method,pose,reliability,trajectory}/<run>/
 out/analysis/imu/{pairs,trajectory}/<run>/
 out/analysis/visual_inertial/{alignment,compare_pairs,compare_trajectories,wind_trajectory}/<run>/
+out/openvins/<recording>/
+out/analysis/openvins/<recording>/{runtime,visual}/
 out/plots/<producer>/<run>/
 out/dev/previews/<recording>/
 ```
@@ -111,10 +134,38 @@ An extract is reused when `rgb_timestamps.csv` exists. A simulation is reused wh
 truth uses the same source frames. A score is reused when `results.csv` is newer than that
 simulation. `--force` rebuilds simulations and scores and leaves the extract in place.
 
+## Synchronized visualization
+
+`visualize` opens one local browser page with four channels: the extracted preview video,
+translation X/Y/Z, rotation X/Y/Z, and a fusion-consistency diagnostic. The video is the
+playback clock; the three motion channels and their current values update with it.
+
+```bash
+poe visualize --dataset dataset/20261119_074200
+```
+
+The viewer is offline. It reads the existing preview MP4 and the merged
+`drift_axes_openvins.csv`. It never opens a DB3 bag and does not rerun pose estimation.
+Translation compensation uses OpenVINS from the analyzed merged table. Rotation compensation
+uses the existing GrassVIO visual-inertial rotation, so no OpenVINS rotation is mixed into that
+channel. Use `--tracks` and `--preview` to override auto-discovery, or `--no-browser` to print
+the URL without opening a browser.
+
+Legacy OpenCV `mp4v` previews are not decodable by common browsers. On first use the app writes
+a one-time H.264 cache under `out/visualization/cache/<recording>/`; later launches reuse it.
+If the merged OpenVINS table does not exist yet, create it from the analyzed tables with:
+
+```bash
+python -m scripts.analysis.openvins.plot_compensated_axes \
+  --dataset dataset/20261119_074200
+```
+
 ## Pose and IMU
 
 Two-frame pose uses `P_b = R_ba @ P_a + t_ba`. The camera center is `-R.T @ t`. A trajectory
-chains `T_ba @ T_a0`. IMU integration is `r10_transpose_vseq`. Extrinsics are applied once.
+chains `T_ba @ T_a0`. IMU integration is `trapezoid_so3_rest_init`: the gyro is integrated with
+the trapezoid rule (interval edges interpolated) and composed on SO(3), and each accelerometer
+segment adds `v dt + ½ a dt²`. Extrinsics are applied once.
 PnP uses a 2 px RANSAC threshold. Homography verification uses 3 px. Those thresholds stay
 separate.
 
@@ -127,6 +178,58 @@ Synthetic loop routes are `exact`, `near`, and `open`.
 
 `imu-trajectory`, `compare-trajectories`, and `compare-motion` use that whole-sequence
 alignment. `loop` stays RGB-D. The per-pair IMU estimator still accepts `--v0`.
+
+## IMU drift
+
+`imu-drift` dead-reckons the IMU from the first frame with a SIFT RGB-D pose, without fitting it
+to the visual sequence, and compares camera centres with the RGB-D chain.
+
+- Static initialisation (`channels/imu/strapdown.py`): gyro bias, gravity, and accelerometer
+  offset come from the whole rest period, not a fixed window. A rest period is where a 0.2 s
+  window has gyro spread below 0.008 rad/s and accelerometer spread below 0.1 m/s²; the period
+  at the start wins, else the longest one, else the quietest 1 s window (its visual mean
+  acceleration removed). The same rule initialises `basic`, `align`, and `imu-drift`.
+- Starting at rest: the rest axes are the start axes and the initial velocity is zero.
+  Not starting at rest: the initial velocity is the regression slope of the first 0.2 s of RGB-D
+  camera centres, and gravity is carried from the rest period to the start with the gyro.
+  `--gravity-carry rgbd` uses the RGB-D attitude instead; on the 2026-11-06 session that was
+  worse on 6 of 7 such recordings, because the RGB-D rotation drifts more than the gyro.
+- Onset: the first frame where the error exceeds `max(--floor-m, k·σ(t))` for
+  `--min-confirm-frames` frames. `σ(t)` is the per-axis noise envelope (initial velocity, VRW,
+  accelerometer offset, gyro bias and ARW anchored at the calibration time, visual step noise),
+  and `k = sqrt(χ²₃⁻¹(--confidence))`. A fixed `--horizon-m` crossing is reported separately as
+  the usable dead-reckoning horizon.
+- Diagnostics: growth exponent and a `v t + a t²/2 + j t³/6` fit; an attitude ablation that
+  integrates the same specific force with the visual attitude (`attitude_share` is the error it
+  removes, i.e. gravity leaked by gyro attitude error).
+- Recordings without a still window should borrow the session bias with `--bias-from`:
+
+```bash
+python -m scripts.analysis.imu.drift --input dataset/20261106_085422 \
+  --bias-from dataset/20261106_084852 --bias-from dataset/20261106_085611
+python -m scripts.analysis.imu.drift --mode raw --input dataset/20261106_085422
+```
+
+`--mode raw` tests gyro bias per axis and accelerometer magnitude between consecutive still
+intervals (z-test on 0.1 s block means), and splits median-residual spikes into single-sample
+`glitch` and wider or cross-stream `motion_impulse` events.
+
+`scripts.analysis.imu.drift_axes` draws six panels: translation X/Y/Z in the top row and
+rotation X/Y/Z in the bottom row. Every panel overlays raw IMU, compensated IMU, and visual
+SIFT RGB-D motion. It also writes the drift before/after compensation, the full numeric table,
+and a method report:
+
+```bash
+python -m scripts.analysis.imu.drift_axes dataset/20261007_075947
+python -m scripts.analysis.imu.drift_axes dataset/20261007_075947 \
+  --out out/analysis/imu/drift_axes/20261007_075947
+```
+
+The compensation fit estimates gravity, accelerometer bias, gyroscope bias, and initial
+velocity from the SIFT RGB-D relative poses, then re-integrates the strapdown. It can remove
+IMU-specific systematic drift but not drift shared with the visual reference. The fit uses the
+full visual sequence, so post-fit agreement is a compensation diagnostic rather than an
+independent held-out accuracy measurement.
 
 ## Experiment
 
