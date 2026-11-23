@@ -1,0 +1,317 @@
+"""Draw prior-robustness paths from saved tables.
+
+Paths share one origin and one coordinate frame. A completed fallback is drawn
+as its own series so a finished path is not treated as a recovered trajectory.
+"""
+
+# Matplotlib artists are typed as partially unknown.
+# pyright: reportUnknownMemberType=false, reportUnknownArgumentType=false
+# pyright: reportUnknownVariableType=false, reportUnknownLambdaType=false
+# pyright: reportPrivateImportUsage=false
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+from channels.rgbd.method.errors import FeatureError
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Plot a prior-robustness stage")
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        destination = args.out or _default_out(args.stage)
+        plot_stage(args.stage, destination)
+    except (OSError, FeatureError, ValueError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def plot_stage(stage: Path, destination: Path) -> Path:
+    decision = json.loads((stage / "decision.json").read_text(encoding="utf-8"))
+    frames = list(csv.DictReader((stage / "frames.csv").open(newline="", encoding="utf-8")))
+    view_count = str(decision["view_count"])
+    frames = [row for row in frames if row["view_count"] == view_count]
+    destination.mkdir(parents=True, exist_ok=True)
+    recording = "20260926_102608b"
+    operating = str(decision["operating_method"])
+    _prior_panels(
+        frames,
+        destination / "primary_priors.png",
+        recording,
+        "primary",
+        ("0.0", "0.5", "1.0"),
+        operating,
+        "primary 65 percent at 3 px",
+    )
+    _prior_panels(
+        frames,
+        destination / "clean_priors.png",
+        recording,
+        "clean",
+        ("0.0", "0.5", "1.0"),
+        operating,
+        "clean",
+    )
+    _prior_panels(
+        frames,
+        destination / "scattered_priors.png",
+        recording,
+        "scattered",
+        ("0.0",),
+        operating,
+        "scattered 65 percent at 3 px",
+    )
+    video = _video(frames, destination, recording, "primary", "0.5", operating)
+    lines = [
+        "# Prior robustness figures",
+        "",
+        f"Status: `{decision['status']}`.",
+        f"Operating method: `{operating}`.",
+        "",
+        "The panels share the ground-truth coordinate frame.",
+        "Fallback completion is not drawn as a corrected path.",
+        "",
+        "- `primary_priors.png`",
+        "- `clean_priors.png`",
+        "- `scattered_priors.png`",
+        f"- `{video.name}`",
+        "",
+    ]
+    (destination / "index.md").write_text("\n".join(lines), encoding="utf-8")
+    return video
+
+
+def _prior_panels(
+    frames: list[dict[str, str]],
+    path: Path,
+    recording: str,
+    condition: str,
+    priors: tuple[str, ...],
+    operating: str,
+    title: str,
+) -> None:
+    figure, axes = plt.subplots(1, len(priors), figsize=(4.2 * len(priors), 4.2), squeeze=False)
+    collected: list[np.ndarray] = []
+    drawn: list[tuple[object, str, str, str]] = []
+    for axis, prior in zip(axes[0], priors, strict=True):
+        truth = _path(frames, recording, condition, prior, "unfiltered")
+        if len(truth):
+            collected.append(truth[:, 3:6])
+        for method, color, label in (
+            ("unfiltered", "#b45309", "unfiltered"),
+            ("sobol-0218", "#6b7280", "frozen"),
+            ("sobol-0218-guard", "#1d4ed8", "guard"),
+            (operating, "#15803d", "operating"),
+        ):
+            path_xyz = _path(frames, recording, condition, prior, method)
+            if len(path_xyz) == 0:
+                continue
+            collected.append(path_xyz[:, :3])
+            drawn.append((axis, color, label, prior))
+            reached = path_xyz[:, 6] > 0.5
+            axis.plot(
+                path_xyz[reached, 0], path_xyz[reached, 1], color=color, label=label, linewidth=1.4
+            )
+        if len(truth):
+            axis.plot(
+                truth[:, 3],
+                truth[:, 4],
+                color="black",
+                linestyle="--",
+                label="ground truth",
+                linewidth=1.2,
+            )
+        axis.set_title(f"{prior} deg")
+        axis.set_xlabel("camera x (m)")
+        axis.set_ylabel("camera y (m)")
+        axis.set_aspect("equal", adjustable="box")
+        axis.grid(True, linewidth=0.4)
+        axis.legend(fontsize=7)
+    _share_limits(axes[0], collected)
+    figure.suptitle(f"{recording} {title}")
+    figure.tight_layout()
+    figure.savefig(path, dpi=140)
+    plt.close(figure)
+
+
+def _video(
+    frames: list[dict[str, str]],
+    destination: Path,
+    recording: str,
+    condition: str,
+    prior: str,
+    operating: str,
+) -> Path:
+    folder = destination / "demo_frames"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    series = {
+        "ground truth": _path(frames, recording, condition, prior, "unfiltered"),
+        "unfiltered": _path(frames, recording, condition, prior, "unfiltered"),
+        "guard": _path(frames, recording, condition, prior, "sobol-0218-guard"),
+        "operating": _path(frames, recording, condition, prior, operating),
+    }
+    truth = series["ground truth"]
+    count = len(truth)
+    limits = _limits(
+        [item[:, :3] for item in series.values() if len(item)] + ([truth[:, 3:6]] if count else [])
+    )
+    for index in range(count):
+        figure, axis = plt.subplots(figsize=(6.4, 4.8))
+        axis.plot(
+            truth[: index + 1, 3],
+            truth[: index + 1, 4],
+            color="black",
+            linestyle="--",
+            label="ground truth",
+        )
+        for label, color, column in (
+            ("unfiltered", "#b45309", "unfiltered"),
+            ("guard", "#1d4ed8", "guard"),
+            ("operating", "#15803d", "operating"),
+        ):
+            path = series[column]
+            if len(path) == 0:
+                continue
+            reached = path[: index + 1, 6] > 0.5
+            axis.plot(
+                path[: index + 1, 0][reached],
+                path[: index + 1, 1][reached],
+                color=color,
+                label=label,
+            )
+        axis.set_xlim(limits[0], limits[1])
+        axis.set_ylim(limits[2], limits[3])
+        axis.set_aspect("equal", adjustable="box")
+        axis.set_xlabel("camera x (m)")
+        axis.set_ylabel("camera y (m)")
+        axis.set_title(f"{recording} {condition} prior {prior} deg")
+        axis.legend(fontsize=8)
+        axis.grid(True, linewidth=0.4)
+        figure.tight_layout()
+        figure.savefig(folder / f"frame_{index:04d}.png", dpi=100)
+        plt.close(figure)
+    video = destination / "demo.mp4"
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise FeatureError("ffmpeg is required for the H.264 demo")
+    result = subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-framerate",
+            "10",
+            "-i",
+            str(folder / "frame_%04d.png"),
+            "-c:v",
+            "libx264",
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(video),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise FeatureError(f"ffmpeg failed: {result.stderr[-400:]}")
+    return video
+
+
+def _path(
+    frames: list[dict[str, str]], recording: str, condition: str, prior: str, method: str
+) -> np.ndarray:
+    rows = [
+        row
+        for row in frames
+        if row["recording"] == recording
+        and row["condition"] == condition
+        and _same_prior(row["prior_deg"], prior)
+        and row["method"] == method
+    ]
+    rows.sort(key=lambda row: int(row["frame"]))
+    if not rows:
+        return np.zeros((0, 7))
+    values = []
+    for row in rows:
+        values.append(
+            [
+                _float(row["x_m"]),
+                _float(row["y_m"]),
+                _float(row["z_m"]),
+                _float(row["truth_x_m"]),
+                _float(row["truth_y_m"]),
+                _float(row["truth_z_m"]),
+                1.0 if row["reached"] == "yes" else 0.0,
+            ]
+        )
+    return np.asarray(values, dtype=np.float64)
+
+
+def _same_prior(left: str, right: str) -> bool:
+    return abs(float(left) - float(right)) < 1e-9
+
+
+def _float(value: str) -> float:
+    if value in ("", "None"):
+        return math_nan()
+    return float(value)
+
+
+def math_nan() -> float:
+    return float("nan")
+
+
+def _limits(chunks: list[np.ndarray]) -> tuple[float, float, float, float]:
+    points = [chunk[:, :2] for chunk in chunks if len(chunk)]
+    if not points:
+        return (-0.1, 0.1, -0.1, 0.1)
+    stacked = np.vstack(points)
+    finite = stacked[np.isfinite(stacked).all(axis=1)]
+    if len(finite) == 0:
+        return (-0.1, 0.1, -0.1, 0.1)
+    low = finite.min(axis=0)
+    high = finite.max(axis=0)
+    pad = np.maximum((high - low) * 0.08, 0.01)
+    return (
+        float(low[0] - pad[0]),
+        float(high[0] + pad[0]),
+        float(low[1] - pad[1]),
+        float(high[1] + pad[1]),
+    )
+
+
+def _share_limits(axes: np.ndarray, chunks: list[np.ndarray]) -> None:
+    limits = _limits([chunk[:, :2] if chunk.shape[1] >= 2 else chunk for chunk in chunks])
+    for axis in axes:
+        axis.set_xlim(limits[0], limits[1])
+        axis.set_ylim(limits[2], limits[3])
+
+
+def _default_out(stage: Path) -> Path:
+    return Path("out/plots/reliability_prior_robustness") / stage.parent.name
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
