@@ -51,6 +51,7 @@ reliability-diagnose = { cmd = "python -m scripts.analysis.rgbd.reliability.diag
 reliability-ablate = { cmd = "python -m scripts.analysis.rgbd.reliability.ablate", help = "Ablate a raw residual penalty inside neighborhood fusion" }
 reliability-corrupt = { cmd = "python -m scripts.analysis.rgbd.reliability.corrupt", help = "Contaminate matched coordinates on cached no-wind loops" }
 reliability-residual-gate = { cmd = "python -m scripts.analysis.rgbd.reliability.residual_gate", help = "Diagnose one residual-magnitude gate on observed development pairs" }
+reliability-joint-search = { cmd = "python -m scripts.analysis.rgbd.reliability.joint_search", help = "Search fixed reliability weights on contaminated matches" }
 imu-pairs = { cmd = "python -m scripts.analysis.imu.pairs", help = "Estimate inter-frame IMU motion" }
 imu-trajectory = { cmd = "python -m scripts.analysis.imu.trajectory", help = "IMU trajectory from the SIFT visual-inertial alignment" }
 imu-drift = { cmd = "python -m scripts.analysis.imu.drift", help = "Locate IMU drift onset timestamps" }
@@ -77,6 +78,7 @@ plot-reliability-diagnostics = { cmd = "python -m scripts.plot.reliability_diagn
 plot-reliability-ablation = { cmd = "python -m scripts.plot.reliability_ablation", help = "Redraw a saved residual-fusion ablation" }
 plot-reliability-corruption = { cmd = "python -m scripts.plot.reliability_corruption", help = "Redraw a saved coordinate-contamination study" }
 plot-reliability-residual-gate = { cmd = "python -m scripts.plot.reliability_residual_gate", help = "Redraw a saved residual-gate diagnostic" }
+plot-reliability-joint-search = { cmd = "python -m scripts.plot.reliability_joint_search", help = "Redraw a saved joint weight search" }
 plot-alignment = { cmd = "python -m scripts.plot.alignment", help = "Redraw a saved visual-inertial alignment" }
 plot-openvins = { cmd = "python -m scripts.plot.openvins", help = "Plot aligned OpenVINS and visual trajectories" }
 plot-openvins-effect = { cmd = "python -m scripts.plot.openvins_effect", help = "Compare baseline and GrassVIO-filtered OpenVINS" }
