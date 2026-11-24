@@ -138,7 +138,7 @@ def plot_ranking(errors: list[ErrorSet], selected_names: set[str], output: Path)
     axis.set_xscale("log")
     axis.set_xlabel("OpenVINS-to-visual alignment RMSE (m, log scale)")
     axis.set_title(
-        f"All current complete recordings (n={len(errors)}): best to worst",
+        f"OpenVINS-to-visual alignment RMSE (n={len(errors)})",
         loc="left",
         weight="bold",
     )

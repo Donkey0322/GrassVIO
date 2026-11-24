@@ -112,7 +112,7 @@ def _draw(image_a: np.ndarray, image_b: np.ndarray, rows: list[dict[str, str]]) 
         cv2.line(canvas, (x_a, y_a), (x_b, y_b), color, 1, cv2.LINE_AA)
         cv2.circle(canvas, (x_a, y_a), 3, color, -1, cv2.LINE_AA)
         cv2.circle(canvas, (x_b, y_b), 3, color, -1, cv2.LINE_AA)
-    note = "green: inliers" if has_inlier else "inlier column was empty; every saved match is drawn"
+    note = "green: inliers" if has_inlier else "All saved matches"
     cv2.putText(canvas, note, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 20, 20), 1, cv2.LINE_AA)
     return canvas
 

@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "experiment": "reliability_prior_robustness",
+  "loop_config": "data/experiments/reliability_loop.json",
+  "weights": "data/experiments/reliability_trajectory_weights.json",
+  "frozen_decision": "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full/decision.json",
+  "route": "primary",
+  "wind": "none",
+  "field_seed": 11,
+  "link_px": 2.0,
+  "margin_px": 6.0,
+  "baseline": 2.2,
+  "solver_seed": 0,
+  "sensitivity_solver_seed": 22,
+  "sobol_seed": 20261122,
+  "correct_px": 1.0,
+  "demo_recording": "20260926_102608b",
+  "min_valid_points": 20,
+  "min_grid_cells": 6,
+  "max_correction_deg": 1.5,
+  "max_starts": 32,
+  "max_iterations": 40,
+  "start_magnitude_deg": 0.75,
+  "min_check_reduction": 0.25,
+  "max_disagreement_deg": 0.35,
+  "bound_margin_deg": 0.05,
+  "min_clean_reduction": 0.25,
+  "max_angle_fraction": 0.5,
+  "max_exact_deg": 0.25,
+  "max_scattered_deg": 0.25,
+  "check_pairs": [0, 15, 45, 75, 105],
+  "matrix_priors": [0.0, 0.5, 1.0],
+  "reference_primary_rmse_m": {
+    "20260926_102608b": 0.000590094787912533,
+    "20260926_155419": 0.0005539244971708262,
+    "20261007_075947": 0.000342384269865276
+  },
+  "stress_axes": [
+    {"name": "axis_a", "xyz": [0.0, 1.0, 0.0]},
+    {"name": "axis_b", "xyz": [0.0, 0.0, 1.0]}
+  ],
+  "matrix": [
+    {"name": "clean", "pattern": "zero", "fraction": 0.0, "magnitude_px": 0.0, "injection_seed": 0},
+    {"name": "coherent10", "pattern": "clustered_coherent", "fraction": 0.1, "magnitude_px": 3.0, "injection_seed": 11},
+    {"name": "primary", "pattern": "clustered_coherent", "fraction": 0.65, "magnitude_px": 3.0, "injection_seed": 11},
+    {"name": "clustered_random", "pattern": "clustered_random", "fraction": 0.65, "magnitude_px": 3.0, "injection_seed": 11},
+    {"name": "scattered", "pattern": "scattered_random", "fraction": 0.65, "magnitude_px": 3.0, "injection_seed": 11}
+  ],
+  "repair_source": "out/analysis/rgbd/reliability/prior_robustness/prior-91adebc541e5",
+  "repair_fold": "out/analysis/rgbd/reliability/prior_robustness/prior-91adebc541e5/full/folds/development.json",
+  "repair_policy": {
+    "policy_id": "sobol-0074",
+    "spatial": 7.328379,
+    "deformation": 0.432296,
+    "temporal": 3.004082,
+    "persistence": 0.518789,
+    "residual": 5.19988,
+    "threshold": 0.6,
+    "retain": 0.9
+  },
+  "profiles": {
+    "smoke": {
+      "recordings": ["20260926_102608b"],
+      "frame_limit": 9,
+      "sobol_count": 8,
+      "short_steps": 4,
+      "shortlist": 4,
+      "finalists": 1,
+      "check_pairs": [0],
+      "run_stress": false
+    },
+    "full": {
+      "recordings": ["20260926_102608b", "20260926_155419", "20261007_075947"],
+      "frame_limit": null,
+      "sobol_count": 128,
+      "short_steps": 15,
+      "shortlist": 16,
+      "finalists": 4,
+      "check_pairs": [0, 15, 45, 75, 105],
+      "run_stress": true
+    },
+    "repair": {
+      "recordings": ["20260926_102608b", "20260926_155419", "20261007_075947"],
+      "frame_limit": null,
+      "conditions": ["clean", "primary", "scattered"],
+      "check_pairs": [0, 15, 45, 75, 105],
+      "smoke_recording": "20260926_102608b",
+      "smoke_frame_limit": 9,
+      "smoke_conditions": ["primary", "scattered"],
+      "smoke_priors": [0.0, 0.5]
+    }
+  }
+}

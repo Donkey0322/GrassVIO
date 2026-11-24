@@ -54,6 +54,7 @@ from channels.rgbd.pose.pnp import (
     estimate_pose,
     format_float64,
 )
+from channels.rgbd.reliability.config import load_weight_artifact
 from channels.rgbd.reliability.matches import (
     KEEP_FRACTION,
     RELIABILITY_MODES,
@@ -63,7 +64,7 @@ from channels.rgbd.reliability.matches import (
 )
 from channels.rgbd.reliability.motion import assess_motion
 from channels.rgbd.reliability.recording import MAX_DEPTH_GAP_NS, nearest_stamp
-from channels.rgbd.reliability.scoring import PredictedMotion
+from channels.rgbd.reliability.scoring import PredictedMotion, ReliabilityWeights
 
 # Re-exported so trajectory reports can import plot writers from this module.
 from channels.rgbd.trajectory.drawing import (
@@ -198,6 +199,7 @@ class LoopSummary:
     kept_scored_matches: int = 0
     unscorable_matches: int = 0
     random_seed: int | None = None
+    weight_note: str = ""
 
     def text(self) -> str:
         distance = "" if self.distance_m is None else f"{self.distance_m:.6f}"
@@ -498,6 +500,7 @@ def estimate_between(
     reliability: str = "off",
     imu: tuple[Sequence[ImuReading], Sequence[ImuReading]] | None = None,
     reliability_seed: int = 11,
+    weights: ReliabilityWeights | None = None,
 ) -> StepEstimate:
     """Pose of ``target`` from ``source``. Only this pair's images are loaded."""
     partner = depth_of.get(source.index)
@@ -529,7 +532,13 @@ def estimate_between(
             source.global_timestamp_ns,
             target.global_timestamp_ns,
         )
-    scores = score_match_pairs(kept, depth_mm, motion, camera_matrix)
+    scores = score_match_pairs(
+        kept,
+        depth_mm,
+        motion,
+        camera_matrix,
+        weights=weights if reliability == "spatial" else None,
+    )
     decision = filter_scored_matches(
         kept,
         scores,
@@ -646,6 +655,8 @@ def run(
     method: str = "orb",
     reliability: str = "off",
     reliability_seed: int = 11,
+    weights: ReliabilityWeights | None = None,
+    weight_note: str = "",
 ) -> LoopSummary:
     """Estimate one trajectory and write the plot, CSVs, and summary."""
     started = time.perf_counter()
@@ -680,6 +691,7 @@ def run(
             reliability,
             imu,
             reliability_seed,
+            weights,
         )
         done["n"] += 1
         if step.ok:
@@ -716,6 +728,7 @@ def run(
         method,
         reliability,
         reliability_seed if reliability == "random" else None,
+        weight_note,
     )
     output.mkdir(parents=True, exist_ok=True)
     write_trajectory_csv(output / "trajectory.csv", chain.nodes)
@@ -772,6 +785,12 @@ def main(argv: list[str] | None = None) -> int:
         default=11,
         help="Seed for --reliability random. Combined with the source and target frame.",
     )
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        default=None,
+        help="Spatial-pair weight artifact. Used when --reliability spatial is selected.",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.stride < 1 or args.frames < 0:
         print("error: --stride must be >= 1 and --frames must be >= 0", file=sys.stderr)
@@ -818,6 +837,8 @@ def main(argv: list[str] | None = None) -> int:
                 "--seed",
                 str(args.seed),
             ]
+            if args.weights is not None:
+                forwarded.extend(["--weights", str(args.weights)])
             if args.out is not None:
                 destination = args.out / dataset.name if len(datasets) > 1 else args.out
                 forwarded.extend(["--out", str(destination)])
@@ -856,8 +877,21 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.reliability == "random":
         command_argv.extend(["--seed", str(args.seed)])
-    command = shlex.join(command_argv)
+    loaded_weights = None
+    weight_note = ""
     try:
+        if args.weights is not None:
+            artifact = load_weight_artifact(args.weights)
+            loaded_weights = artifact.weights
+            command_argv.extend(["--weights", str(args.weights)])
+            weight_note = (
+                "weights: "
+                f"spatial {artifact.weights.spatial:.6g}, "
+                f"deformation {artifact.weights.deformation:.6g}, "
+                f"alpha {artifact.selected_alpha}, "
+                f"status {artifact.selection_status}"
+            )
+        command = shlex.join(command_argv)
         run(
             dataset,
             output,
@@ -869,8 +903,10 @@ def main(argv: list[str] | None = None) -> int:
             method=str(args.method),
             reliability=str(args.reliability),
             reliability_seed=int(args.seed),
+            weights=loaded_weights,
+            weight_note=weight_note,
         )
-    except FeatureError as error:
+    except (FeatureError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0
@@ -1001,6 +1037,8 @@ def _selection_lines(summary: LoopSummary) -> list[str]:
     if summary.reliability == "random":
         lines.append(f"random_seed: {summary.random_seed}")
         lines.append("draw: SeedSequence([seed, source frame, target frame]) without replacement")
+    if summary.weight_note:
+        lines.append(summary.weight_note)
     lines.extend(
         [
             "score inputs: source and target SIFT pixels; depth is the shared aligned "
@@ -1079,6 +1117,7 @@ def _summary(
     method: str,
     reliability: str,
     random_seed: int | None,
+    weight_note: str = "",
 ) -> LoopSummary:
     last = chain.nodes[-1]
     origin = chain.nodes[0]
@@ -1138,6 +1177,7 @@ def _summary(
         sum(attempt.kept_scored for attempt in chain.attempts),
         sum(attempt.unscorable for attempt in chain.attempts),
         random_seed,
+        weight_note,
     )
 
 

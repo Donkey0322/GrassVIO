@@ -49,6 +49,37 @@ W_PERSISTENCE = 2.5
 W_DEPTH = 0.6
 W_APPEARANCE = 1.5
 
+
+@dataclass(frozen=True)
+class ReliabilityWeights:
+    """Cue weights for one fused score. Omitted callers keep :data:`DEFAULT_WEIGHTS`."""
+
+    spatial: float = W_SPATIAL
+    deformation: float = W_DEFORMATION
+    temporal: float = W_TEMPORAL
+    persistence: float = W_PERSISTENCE
+    depth: float = W_DEPTH
+    appearance: float = W_APPEARANCE
+    baseline: float = _TARGET_LOGIT
+
+    def __post_init__(self) -> None:
+        for name in (
+            "spatial",
+            "deformation",
+            "temporal",
+            "persistence",
+            "depth",
+            "appearance",
+        ):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"weight {name} must be finite and >= 0")
+        if not math.isfinite(self.baseline):
+            raise ValueError("baseline must be finite")
+
+
+DEFAULT_WEIGHTS = ReliabilityWeights()
+
 _Vector = np.ndarray[tuple[int], np.dtype[np.float64]]
 _Points = np.ndarray[tuple[int, int], np.dtype[np.float64]]
 
@@ -103,6 +134,8 @@ def score_landmarks(
     motions: Mapping[int, PredictedMotion],
     camera_matrix: np.ndarray,
     radius_px: float = NEIGHBORHOOD_PX,
+    *,
+    weights: ReliabilityWeights | None = None,
 ) -> tuple[LandmarkReliability, ...]:
     """Score each track on every frame after the one where it was first seen.
 
@@ -150,6 +183,7 @@ def score_landmarks(
                     seen_count[track_id] / frames_so_far,
                     source_sighting.depth_m,
                     destination_sighting.appearance,
+                    weights,
                 )
             )
     rows.sort(key=lambda row: (row.frame, row.track_id))
@@ -319,9 +353,10 @@ def fused_score(
     persistence: float,
     depth: float,
     appearance: float,
+    weights: ReliabilityWeights | None = None,
 ) -> float:
     """Fused reliability. ``temporal=1`` leaves the time term with nothing to deduct."""
-    return _fuse(spatial, deformation, temporal, persistence, depth, appearance)
+    return _fuse(spatial, deformation, temporal, persistence, depth, appearance, weights)
 
 
 def _fuse(
@@ -331,14 +366,16 @@ def _fuse(
     persistence: float,
     depth: float,
     appearance: float,
+    weights: ReliabilityWeights | None = None,
 ) -> float:
-    logit = _TARGET_LOGIT
-    logit -= W_SPATIAL * (1.0 - spatial)
-    logit -= W_DEFORMATION * (1.0 - deformation)
-    logit -= W_TEMPORAL * (1.0 - temporal)
-    logit -= W_PERSISTENCE * (1.0 - persistence)
-    logit -= W_DEPTH * (1.0 - depth)
-    logit -= W_APPEARANCE * (1.0 - appearance)
+    chosen = DEFAULT_WEIGHTS if weights is None else weights
+    logit = chosen.baseline
+    logit -= chosen.spatial * (1.0 - spatial)
+    logit -= chosen.deformation * (1.0 - deformation)
+    logit -= chosen.temporal * (1.0 - temporal)
+    logit -= chosen.persistence * (1.0 - persistence)
+    logit -= chosen.depth * (1.0 - depth)
+    logit -= chosen.appearance * (1.0 - appearance)
     return 1.0 / (1.0 + math.exp(-logit))
 
 
@@ -350,6 +387,7 @@ def _row(
     persistence: float,
     depth_m: float | None,
     appearance: float | None,
+    weights: ReliabilityWeights | None = None,
 ) -> LandmarkReliability:
     residual_px, neighborhood_px, innovation_px = measured
     spatial = _decay(innovation_px, SPATIAL_SCALE_PX)
@@ -370,5 +408,5 @@ def _row(
         depth,
         appearance_cue,
         None if residual_px is None else _decay(residual_px, RESIDUAL_SCALE_PX),
-        _fuse(spatial, deformation, temporal, persistence, depth, appearance_cue),
+        _fuse(spatial, deformation, temporal, persistence, depth, appearance_cue, weights),
     )

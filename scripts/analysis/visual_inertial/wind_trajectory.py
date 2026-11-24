@@ -52,6 +52,7 @@ from channels.rgbd.method.registry import match_method
 from channels.rgbd.method.selection import select_matches
 from channels.rgbd.pose.depth_alignment import align_depth_to_color
 from channels.rgbd.pose.pnp import estimate_pose, format_float64, rotation_angle_deg
+from channels.rgbd.reliability.config import document_hash, load_weight_artifact
 from channels.rgbd.reliability.matches import (
     KEEP_FRACTION,
     MIN_NEIGHBORS,
@@ -60,6 +61,7 @@ from channels.rgbd.reliability.matches import (
     filter_scored_matches,
     score_match_pairs,
 )
+from channels.rgbd.reliability.scoring import ReliabilityWeights
 from channels.rgbd.trajectory.odometry import (
     MAX_BRIDGE_NS,
     MAX_DEPTH_GAP_NS,
@@ -149,6 +151,7 @@ def run(
     prepared_reference: MotionReference | None = None,
     gyro_reason: str = "",
     translation_reason: str = "",
+    weights: ReliabilityWeights | None = None,
 ) -> None:
     """Write trajectory, step, and summary tables for one wind clip.
 
@@ -247,6 +250,7 @@ def run(
                 imu_readings,
                 matrix,
                 seed,
+                weights,
             )
             print(
                 f"pose {source.index} -> {target.index}",
@@ -331,6 +335,7 @@ def _estimate_pair(
     imu_readings: tuple[tuple[ImuReading, ...], tuple[ImuReading, ...]],
     matrix: np.ndarray,
     seed: int,
+    weights: ReliabilityWeights | None = None,
 ) -> dict[str, StepEstimate]:
     if not depth_ok:
         return _missing(REASON_DEPTH_GAP)
@@ -348,7 +353,7 @@ def _estimate_pair(
         source.global_timestamp_ns,
         target.global_timestamp_ns,
     )
-    scores = score_match_pairs(candidates, depth_mm, prediction, matrix)
+    scores = score_match_pairs(candidates, depth_mm, prediction, matrix, weights=weights)
     scorable = sum(score.scorable for score in scores)
     results: dict[str, StepEstimate] = {}
     for selection in RELIABILITY_MODES:
@@ -1229,6 +1234,7 @@ def run_comparisons(
     *,
     reuse_from: Path | None = None,
     force: bool = False,
+    weights: Path | None = None,
 ) -> None:
     """Run each reviewed take as one chain and write the comparison report."""
     rows = read_segments(labels)
@@ -1270,9 +1276,15 @@ def run_comparisons(
                 policy.stationary_end,
                 readings,
             )
-        if not force and _reusable(destination, take, seed, policy):
+        weight_sha = None if weights is None else _weight_sha256(weights)
+        loaded_weights = None if weights is None else load_weight_artifact(weights).weights
+        if not force and _reusable(destination, take, seed, policy, weight_sha):
             print(f"reusing {destination}", flush=True)
-        elif not force and canonical is not None and _reusable(canonical, take, seed, policy):
+        elif (
+            not force
+            and canonical is not None
+            and _reusable(canonical, take, seed, policy, weight_sha)
+        ):
             _copy_chain(canonical, destination)
             print(f"reusing {canonical}", flush=True)
         else:
@@ -1285,8 +1297,9 @@ def run_comparisons(
                 prepared_reference=prepared,
                 gyro_reason=policy.gyro_reason,
                 translation_reason=policy.translation_reason,
+                weights=loaded_weights,
             )
-            _write_settings(destination, take, seed, policy)
+            _write_settings(destination, take, seed, policy, weight_sha)
         _check_shared_counts(destination / "steps.csv")
         readings = load_recording_imu(dataset)
         rgb = read_frames(dataset / "rgb_timestamps.csv")
@@ -1340,7 +1353,30 @@ def _copy_chain(source: Path, destination: Path) -> None:
 CHAIN_SCHEMA = 4
 
 
-def _write_settings(destination: Path, take: TakeSpec, seed: int, policy: ReferencePolicy) -> None:
+def _weight_sha256(path: Path) -> str:
+    artifact = load_weight_artifact(path)
+    return document_hash(
+        {
+            "model": artifact.model,
+            "spatial": artifact.weights.spatial,
+            "deformation": artifact.weights.deformation,
+            "temporal": artifact.weights.temporal,
+            "persistence": artifact.weights.persistence,
+            "depth": artifact.weights.depth,
+            "appearance": artifact.weights.appearance,
+            "baseline": artifact.weights.baseline,
+            "retain_fraction": artifact.retain_fraction,
+        }
+    )
+
+
+def _write_settings(
+    destination: Path,
+    take: TakeSpec,
+    seed: int,
+    policy: ReferencePolicy,
+    weights_sha256: str | None = None,
+) -> None:
     payload = {
         "schema": CHAIN_SCHEMA,
         "recording": take.recording,
@@ -1357,12 +1393,20 @@ def _write_settings(destination: Path, take: TakeSpec, seed: int, policy: Refere
             [clip.start_frame, clip.end_frame, clip.wind, clip.lighting] for clip in take.clips
         ],
     }
+    if weights_sha256 is not None:
+        payload["weights_sha256"] = weights_sha256
     (destination / "comparison_settings.json").write_text(
         json.dumps(payload, indent=2) + "\n", encoding="utf-8"
     )
 
 
-def _reusable(destination: Path, take: TakeSpec, seed: int, policy: ReferencePolicy) -> bool:
+def _reusable(
+    destination: Path,
+    take: TakeSpec,
+    seed: int,
+    policy: ReferencePolicy,
+    weights_sha256: str | None = None,
+) -> bool:
     """Reuse a chain only when schema, frames, seed, and reference policy match.
 
     A folder that only matches the frame range is a historical chain. It is not
@@ -1391,6 +1435,7 @@ def _reusable(destination: Path, take: TakeSpec, seed: int, policy: ReferencePol
         and reference.get("stationary_start") == policy.stationary_start
         and reference.get("stationary_end") == policy.stationary_end
         and reference.get("translation") == policy.translation
+        and loaded.get("weights_sha256") == weights_sha256
     )
 
 
@@ -2083,6 +2128,12 @@ def _comparison_main(argv: list[str]) -> int:
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
+        "--weights",
+        type=Path,
+        default=None,
+        help="Spatial-pair weight artifact. It changes the spatial selection only.",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Recompute poses even when comparison_settings.json matches this schema.",
@@ -2120,6 +2171,7 @@ def _comparison_main(argv: list[str]) -> int:
             selection,
             reuse_from=None if output == default_out else default_out,
             force=args.force,
+            weights=args.weights,
         )
     except (FeatureError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -2153,8 +2205,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Last frame of the near-still interval. The evaluated start frame is not included.",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        default=None,
+        help="Spatial-pair weight artifact. It changes the spatial selection only.",
+    )
     args = parser.parse_args(argv)
     try:
+        loaded = None if args.weights is None else load_weight_artifact(args.weights).weights
         run(
             args.dataset,
             args.out,
@@ -2163,6 +2222,7 @@ def main(argv: list[str] | None = None) -> int:
             args.stationary_start_frame,
             args.stationary_end_frame,
             args.seed,
+            weights=loaded,
         )
     except (FeatureError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)

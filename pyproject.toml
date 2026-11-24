@@ -44,13 +44,26 @@ loop = { cmd = "python -m scripts.analysis.rgbd.trajectory.loop", help = "Report
 synthetic-loop = { cmd = "python -m scripts.analysis.rgbd.trajectory.synthetic_loop", help = "Compare exact, near, and open synthetic loops" }
 reliability-score = { cmd = "python -m scripts.analysis.rgbd.reliability.score", help = "Score tracked points" }
 reliability-validate = { cmd = "python -m scripts.analysis.rgbd.reliability.validate", help = "Validate reliability on wind scenes" }
+reliability-tune = { cmd = "python -m scripts.analysis.rgbd.reliability.tune", help = "Search two-frame reliability weights" }
+reliability-trajectory = { cmd = "python -m scripts.analysis.rgbd.reliability.trajectory", help = "Compare known trajectories before and after reliability filtering" }
+reliability-loop = { cmd = "python -m scripts.analysis.rgbd.reliability.loop", help = "Compare reliability filtering on known closed routes" }
+reliability-diagnose = { cmd = "python -m scripts.analysis.rgbd.reliability.diagnose", help = "Diagnose residual-only and fused scores on development data" }
+reliability-ablate = { cmd = "python -m scripts.analysis.rgbd.reliability.ablate", help = "Ablate a raw residual penalty inside neighborhood fusion" }
+reliability-corrupt = { cmd = "python -m scripts.analysis.rgbd.reliability.corrupt", help = "Contaminate matched coordinates on cached no-wind loops" }
+reliability-residual-gate = { cmd = "python -m scripts.analysis.rgbd.reliability.residual_gate", help = "Diagnose one residual-magnitude gate on observed development pairs" }
+reliability-joint-search = { cmd = "python -m scripts.analysis.rgbd.reliability.joint_search", help = "Search fixed reliability weights on contaminated matches" }
+reliability-prior-robustness = { cmd = "python -m scripts.analysis.rgbd.reliability.prior_robustness", help = "Test a depth guard and a rotation correction on biased priors" }
 imu-pairs = { cmd = "python -m scripts.analysis.imu.pairs", help = "Estimate inter-frame IMU motion" }
 imu-trajectory = { cmd = "python -m scripts.analysis.imu.trajectory", help = "IMU trajectory from the SIFT visual-inertial alignment" }
 imu-drift = { cmd = "python -m scripts.analysis.imu.drift", help = "Locate IMU drift onset timestamps" }
 align = { cmd = "python -m scripts.analysis.visual_inertial.align", help = "Fit visual-inertial alignment" }
 compare-motion = { cmd = "python -m scripts.analysis.visual_inertial.compare_pairs", help = "Compare RGB-D and IMU motion" }
 compare-trajectories = { cmd = "python -m scripts.analysis.visual_inertial.compare_trajectories", help = "Compare accumulated RGB-D and IMU trajectories" }
+dual-imu = { cmd = "python -m scripts.analysis.visual_inertial.dual_imu", help = "Normalize dual-IMU poses and chain a shared world frame" }
+motion-comparison = { cmd = "python -m scripts.analysis.visual_inertial.motion_comparison", help = "Inspect or compare RGB-D and IMU motion for one recording" }
+gravity-vectors = { cmd = "python -m scripts.analysis.visual_inertial.gravity_vectors", help = "Export camera gravity directions at requested frames" }
 wind-trajectory = { cmd = "python -m scripts.analysis.visual_inertial.wind_trajectory", help = "Compare trajectories with and without wind" }
+real-wind-comparison = { cmd = "python -m scripts.analysis.visual_inertial.real_wind_comparison", help = "Compare unfiltered, full-reliability, and fitted-IMU trajectories on a real wind recording" }
 simulate-motion = { cmd = "python -m scripts.analysis.rgbd.simulate_motion", help = "Simulate a known planar motion" }
 openvins-export = { cmd = "python -m scripts.analysis.openvins.export", help = "Prepare a recording and OpenVINS config" }
 openvins-replay = { cmd = "python -m scripts.analysis.openvins.replay", help = "Replay a prepared recording to OpenVINS over ROS 2" }
@@ -61,8 +74,19 @@ openvins-compare = { cmd = "python -m scripts.analysis.openvins.compare", help =
 plot-matches = { cmd = "python -m scripts.plot.matches", help = "Redraw saved matches" }
 plot-benchmark = { cmd = "python -m scripts.plot.benchmark", help = "Redraw benchmark charts from saved tables" }
 plot-motion = { cmd = "python -m scripts.plot.motion", help = "Plot saved motion tables" }
+plot-dual-imu = { cmd = "python -m scripts.plot.dual_imu", help = "Plot dual-IMU motion and a shared world trajectory" }
 plot-trajectory = { cmd = "python -m scripts.plot.trajectory", help = "Redraw a saved trajectory" }
+plot-real-wind-comparison = { cmd = "python -m scripts.plot.real_wind_comparison", help = "Redraw a saved real-wind three-trajectory comparison" }
 plot-reliability = { cmd = "python -m scripts.plot.reliability", help = "Redraw a saved reliability table" }
+plot-reliability-tuning = { cmd = "python -m scripts.plot.reliability_tuning", help = "Redraw a saved reliability-weight search" }
+plot-reliability-trajectory = { cmd = "python -m scripts.plot.reliability_trajectory", help = "Redraw a saved reliability trajectory comparison" }
+plot-reliability-loop = { cmd = "python -m scripts.plot.reliability_loop", help = "Redraw a saved closed-route reliability comparison" }
+plot-reliability-diagnostics = { cmd = "python -m scripts.plot.reliability_diagnostics", help = "Redraw a saved point-level reliability diagnosis" }
+plot-reliability-ablation = { cmd = "python -m scripts.plot.reliability_ablation", help = "Redraw a saved residual-fusion ablation" }
+plot-reliability-corruption = { cmd = "python -m scripts.plot.reliability_corruption", help = "Redraw a saved coordinate-contamination study" }
+plot-reliability-residual-gate = { cmd = "python -m scripts.plot.reliability_residual_gate", help = "Redraw a saved residual-gate diagnostic" }
+plot-reliability-joint-search = { cmd = "python -m scripts.plot.reliability_joint_search", help = "Redraw a saved joint weight search" }
+plot-reliability-prior-robustness = { cmd = "python -m scripts.plot.reliability_prior_robustness", help = "Redraw a saved prior-robustness comparison" }
 plot-alignment = { cmd = "python -m scripts.plot.alignment", help = "Redraw a saved visual-inertial alignment" }
 plot-openvins = { cmd = "python -m scripts.plot.openvins", help = "Plot aligned OpenVINS and visual trajectories" }
 plot-openvins-effect = { cmd = "python -m scripts.plot.openvins_effect", help = "Compare baseline and GrassVIO-filtered OpenVINS" }

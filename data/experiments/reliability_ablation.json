@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "experiment": "reliability_ablation",
+  "loop_config": "data/experiments/reliability_loop.json",
+  "weights": "data/experiments/reliability_trajectory_weights.json",
+  "sources_experiment": "reliability_ablation",
+  "residual_weights": [0.0, 0.25, 0.5, 1.0, 2.0],
+  "ranked_fractions": [0.95, 0.9, 0.8],
+  "score_thresholds": [0.7, 0.8, 0.85, 0.88],
+  "random_seed": 11,
+  "minimum_static_retention": 0.9,
+  "local_drop_allowance": 0.05,
+  "existing_policy_id": "score-0.70",
+  "selection_rule": "Development recordings are weighted equally. A positive residual weight is eligible only when every local-wind cell at priors 0, 0.5, and 1 deg stays within 0.05 absolute dynamic-correct rejection of weight 0, and both coherent-wind cells at prior 0 improve. The eligible weight with the largest coherent gain is selected. Ties keep the smaller weight. No-wind cells are unavailable for this separation metric. Trajectory policies are then chosen with the existing objective and no-wind guardrails. Evaluation recordings are not read until that choice is frozen.",
+  "scene_notes": {
+    "20260926_153136": "Backyard lawn with dappled shade, trees, and a compost bin. Different date and layout from the close-up front-lawn development textures.",
+    "20261030_174745": "Lawn with a round manhole cover and scattered leaves. Different date from every tuning, trajectory, loop, and diagnostic source.",
+    "20261106_085611": "Tripod lawn with fallen leaves and a hose at the bottom edge. Different date and more leaf clutter than the development close-ups."
+  },
+  "sources": {
+    "development": [
+      {"recording": "20260926_102608b", "frame": 20, "sha256": "72bf71e6c8695aa925cdb84e14ec609c73200312e700a3ed330c16dc475c48db"},
+      {"recording": "20260926_155419", "frame": 20, "sha256": "fea312e46da4ffb16ba1477c09d6955c92a0f93f20bd2346d915b229da1367ce"},
+      {"recording": "20261007_075947", "frame": 30, "sha256": "1070dbf2c3fe8e966d87b040433fb900e1768cf740caf69bbe4614040c4ce6d6"}
+    ],
+    "evaluation": [
+      {"recording": "20260926_153136", "frame": 20, "sha256": "432f60cb8d04d72e34342b1136d7242e86a4f9476e0653d8a1049c492ee0c1e6"},
+      {"recording": "20261030_174745", "frame": 20, "sha256": "792d6aba87a02da72117f777432e45697bfeb8253c0cff18905742925b35890c"},
+      {"recording": "20261106_085611", "frame": 20, "sha256": "d2479d59f656346dfc256d7ae38056625fe2012502305d24854b6401064275cd"}
+    ]
+  },
+  "profiles": {
+    "development": {
+      "role": "development",
+      "routes": ["primary"],
+      "winds": ["none", "local_low_area", "local_high_area", "coherent_low_area", "coherent_high_area"],
+      "field_seeds": [11, 22, 33],
+      "priors_deg": [0.0, 0.5, 1.0],
+      "pnp_seeds": [11, 22]
+    },
+    "evaluation": {
+      "role": "evaluation",
+      "routes": ["primary"],
+      "winds": ["none", "local_low_area", "local_high_area", "coherent_low_area", "coherent_high_area"],
+      "field_seeds": [11, 22, 33],
+      "priors_deg": [0.0, 0.5, 1.0],
+      "pnp_seeds": [11, 22]
+    }
+  }
+}

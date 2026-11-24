@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "experiment": "reliability_loop",
+  "weights": "data/experiments/reliability_trajectory_weights.json",
+  "sources_experiment": "reliability_loop",
+  "interval_ns": 33333333,
+  "minimum_valid_fraction": 0.6,
+  "dynamic_motion_px": 0.5,
+  "correspondence_px": 1.0,
+  "correspondence_sensitivity_px": 3.0,
+  "border_px": 8,
+  "failure_penalty": 20.0,
+  "prior_version": "center-preserving-rotation-bias-1",
+  "timed_field_version": "timed-wind-clock-1",
+  "policy_version": "reliability-loop-policy-1",
+  "metric_version": "reliability-loop-metric-1",
+  "solver_note": "EPnP-RANSAC at 2 px, 3000 iterations, minimum 6 points, then iterative refinement.",
+  "selection_rule": "Confirmation recordings are extracted frames absent from the reliability_tuning and reliability_trajectory source lists. They were checked for a readable 640x480 image before any pose evaluation. They are not replaced because a trajectory error is inconvenient. Separate recordings may still show similar scenes.",
+  "provenance_note": "The frozen weights were selected by an earlier held-out weight test that did not show an overall improvement. This experiment does not retune weights and does not treat those weights as a proven gain.",
+  "objective": {
+    "position_weight": 0.5,
+    "orientation_weight": 0.25,
+    "terminal_weight": 0.25,
+    "position_scale_m": 0.005,
+    "orientation_scale_deg": 0.1,
+    "terminal_scale_m": 0.005
+  },
+  "guardrails": {
+    "position_extra_m": 0.0005,
+    "orientation_extra_deg": 0.02
+  },
+  "engineering_tolerances": {
+    "position_rmse_m": 0.005,
+    "orientation_rms_deg": 0.1,
+    "terminal_position_m": 0.005,
+    "terminal_orientation_deg": 0.1
+  },
+  "wind_period_s": [0.29, 0.73],
+  "sources": {
+    "development": [
+      {"recording": "20260926_102608b", "frame": 20, "sha256": "72bf71e6c8695aa925cdb84e14ec609c73200312e700a3ed330c16dc475c48db"},
+      {"recording": "20260926_155419", "frame": 20, "sha256": "fea312e46da4ffb16ba1477c09d6955c92a0f93f20bd2346d915b229da1367ce"},
+      {"recording": "20261007_075947", "frame": 30, "sha256": "1070dbf2c3fe8e966d87b040433fb900e1768cf740caf69bbe4614040c4ce6d6"}
+    ],
+    "confirmation": [
+      {"recording": "20260926_102631c", "frame": 20, "sha256": "f4e6517c86cb191405c4e6bd9552887fadadc53b0147fa7edb62a8dc23089c0c"},
+      {"recording": "20260926_102737a", "frame": 20, "sha256": "332cd8f6b6778892347be4f026cf57c0b8a8b88ae8ee1b5c49c9f0ce123bb141"},
+      {"recording": "20260926_153825", "frame": 20, "sha256": "974056e23638003cdf0f02f3ed96f0eac19f7b9c7429f5e598bed3d58faee57c"}
+    ]
+  },
+  "routes": {
+    "primary": {"kind": "smooth_closed", "laps": 1, "steps_per_lap": 120, "radius_m": 0.1, "roll_deg": 1.5, "pitch_deg": 1.0, "yaw_deg": 12.0},
+    "square": {"kind": "square", "side_m": 0.12, "steps_per_side": 30},
+    "exact": {"kind": "legacy", "name": "exact"},
+    "near": {"kind": "legacy", "name": "near"},
+    "open": {"kind": "legacy", "name": "open"},
+    "primary_3lap": {"kind": "smooth_closed", "laps": 3, "steps_per_lap": 120, "radius_m": 0.1, "roll_deg": 1.5, "pitch_deg": 1.0, "yaw_deg": 12.0}
+  },
+  "winds": {
+    "none": {"amplitude_px": 0.0, "wavelength_px": 96.0, "area_fraction": 0.0, "coherent": false},
+    "local_low_area": {"amplitude_px": 6.0, "wavelength_px": 96.0, "area_fraction": 0.35, "coherent": false},
+    "local_high_area": {"amplitude_px": 6.0, "wavelength_px": 96.0, "area_fraction": 0.65, "coherent": false},
+    "coherent_low_area": {"amplitude_px": 6.0, "wavelength_px": 0.0, "area_fraction": 0.35, "coherent": true},
+    "coherent_high_area": {"amplitude_px": 6.0, "wavelength_px": 0.0, "area_fraction": 0.65, "coherent": true}
+  },
+  "policies": {
+    "ranked": [0.95, 0.9, 0.8, 0.7, 0.5],
+    "score": [0.5, 0.6, 0.7, 0.8, 0.85],
+    "reference_ranked": 0.9,
+    "random_seeds": [11, 22, 33]
+  },
+  "profiles": {
+    "smoke": {
+      "role": "development",
+      "first_source_only": true,
+      "routes": ["primary"],
+      "frame_limit": 9,
+      "winds": ["none", "local_low_area", "coherent_low_area"],
+      "field_seeds": [11],
+      "priors_deg": [0.0],
+      "pnp_seeds": [11],
+      "methods": ["unfiltered", "reference"]
+    },
+    "calibration": {
+      "role": "development",
+      "first_source_only": true,
+      "routes": ["primary", "square", "exact", "near", "open"],
+      "winds": ["none"],
+      "field_seeds": [11],
+      "priors_deg": [0.0],
+      "pnp_seeds": [11],
+      "methods": ["unfiltered", "oracle"]
+    },
+    "diagnostic": {
+      "role": "development",
+      "first_source_only": true,
+      "routes": ["primary"],
+      "winds": ["none", "local_low_area", "local_high_area", "coherent_low_area", "coherent_high_area"],
+      "field_seeds": [11, 22],
+      "priors_deg": [0.0, 1.0],
+      "pnp_seeds": [11],
+      "methods": ["unfiltered", "reference", "ranked_70", "controls", "oracle"]
+    },
+    "development": {
+      "role": "development",
+      "routes": ["primary"],
+      "winds": ["none", "local_low_area", "local_high_area", "coherent_low_area", "coherent_high_area"],
+      "field_seeds": [11, 22, 33],
+      "priors_deg": [0.0, 0.5, 1.0],
+      "pnp_seeds": [11, 22],
+      "methods": ["unfiltered", "candidates"]
+    },
+    "confirmation": {
+      "role": "confirmation",
+      "routes": ["primary"],
+      "winds": ["none", "local_low_area", "local_high_area", "coherent_low_area", "coherent_high_area"],
+      "field_seeds": [11, 22, 33],
+      "priors_deg": [0.0, 0.5, 1.0],
+      "pnp_seeds": [11, 22],
+      "methods": ["unfiltered", "frozen", "reference", "controls", "oracle"]
+    },
+    "long_run": {
+      "role": "confirmation",
+      "routes": ["primary_3lap"],
+      "winds": ["none", "local_low_area", "local_high_area", "coherent_low_area", "coherent_high_area"],
+      "field_seeds": [11, 22, 33],
+      "priors_deg": [0.0, 0.5, 1.0],
+      "pnp_seeds": [11, 22],
+      "methods": ["unfiltered", "frozen", "reference", "controls", "oracle"]
+    }
+  }
+}

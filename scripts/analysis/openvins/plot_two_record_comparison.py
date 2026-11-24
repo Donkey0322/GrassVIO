@@ -4,6 +4,7 @@
 # pyright: reportMissingTypeStubs=false
 # pyright: reportPrivateUsage=false
 # pyright: reportUnknownMemberType=false
+# pyright: reportUnknownArgumentType=false
 
 from __future__ import annotations
 
@@ -37,7 +38,6 @@ from scripts.analysis.openvins.plot_compensated_axes import (
 )
 
 GRASSVIO_COLOR = "#0f766e"
-RECORDINGS = ("20261119_074200", "20261119_074125")
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=repo_root() / "dataset" / "1119_openvins_translation_comparison.png",
     )
     parser.add_argument("--match-gap-ms", type=float, default=5.0)
+    parser.add_argument(
+        "--recordings",
+        nargs=2,
+        required=True,
+        metavar="ID",
+        help="Two recording ids under --dataset-root.",
+    )
     return parser.parse_args(argv)
 
 
@@ -79,7 +86,7 @@ def _compensated_rotations(
 
     def matrix(row: dict[str, str]) -> np.ndarray:
         vector = np.radians(np.asarray([float(row[name]) for name in required], dtype=np.float64))
-        return Rotation.from_rotvec(vector).as_matrix()
+        return np.asarray(Rotation.from_rotvec(vector).as_matrix(), dtype=np.float64)
 
     anchor = matrix(rows[anchor_index])
     return np.asarray(
@@ -184,15 +191,7 @@ def write_figure(path: Path, records: list[RecordSeries]) -> None:
         "20261119 recordings: OpenVINS translation compensation + GrassVIO rotation compensation",
         fontsize=15,
     )
-    figure.text(
-        0.5,
-        0.005,
-        "OpenVINS is used only for translation; rotation uses the existing GrassVIO fit.",
-        ha="center",
-        fontsize=9,
-        color="#475569",
-    )
-    figure.tight_layout(rect=(0, 0.015, 1, 0.98))
+    figure.tight_layout(rect=(0, 0, 1, 0.96))
     figure.savefig(path, dpi=160, bbox_inches="tight")
     plt.close(figure)
 
@@ -239,15 +238,7 @@ def write_record_figure(path: Path, record: RecordSeries) -> None:
         f"{record.recording}: OpenVINS translation + GrassVIO rotation",
         fontsize=15,
     )
-    figure.text(
-        0.5,
-        0.005,
-        "OpenVINS rotation compensation is not used.",
-        ha="center",
-        fontsize=9,
-        color="#475569",
-    )
-    figure.tight_layout(rect=(0, 0.02, 1, 1))
+    figure.tight_layout(rect=(0, 0, 1, 0.96))
     figure.savefig(path, dpi=160, bbox_inches="tight")
     plt.close(figure)
 
@@ -298,7 +289,7 @@ def write_record_csv(path: Path, record: RecordSeries) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    datasets = [args.dataset_root / name for name in RECORDINGS]
+    datasets = [args.dataset_root / name for name in args.recordings]
     try:
         records = [
             load_record(dataset, round(args.match_gap_ms * 1_000_000)) for dataset in datasets

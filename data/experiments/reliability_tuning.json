@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "sources_experiment": "reliability_tuning",
+  "splits": {
+    "train": ["20260926_102608b"],
+    "validation": ["20260926_155419"],
+    "test": ["20261007_075947"]
+  },
+  "frames": 5,
+  "border_px": 8,
+  "retain_fraction": 0.9,
+  "weight_sum": 4.5,
+  "current_alpha": "5/9",
+  "alpha_step": 0.05,
+  "include_current_ratio": true,
+  "failure_loss": 10.0,
+  "rotation_norm_deg": 0.1,
+  "position_norm_m": 0.005,
+  "tie_tolerance": 1e-6,
+  "shortlist": 5,
+  "correspondence_tolerance_px": 3.0,
+  "dynamic_motion_px": 0.5,
+  "pnp_seeds": [11, 22],
+  "simulation_seeds": [11, 22],
+  "random_seeds": [11, 22, 33],
+  "prediction_bias_deg": [0.0, 0.25, 0.5, 1.0],
+  "motion_profiles": ["stationary", "translation", "rotation", "combined"],
+  "wind_profiles": ["none", "mild", "strong", "coherent"],
+  "smoke": {
+    "frames": 3,
+    "motion_profiles": ["stationary", "combined"],
+    "wind_profiles": ["none", "mild"],
+    "simulation_seeds": [11],
+    "pnp_seeds": [11],
+    "random_seeds": [11],
+    "prediction_bias_deg": [0.0, 1.0]
+  }
+}

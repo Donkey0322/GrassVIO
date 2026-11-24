@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "sources_experiment": "reliability_trajectory",
+  "weights": "data/experiments/reliability_trajectory_weights.json",
+  "provenance": {
+    "original_run_id": "full-034c60438dee",
+    "selected_alpha": 0.5,
+    "note": "Validation selected alpha 0.5 on the weight search. That held-out test did not show an overall improvement. These weights are frozen for trajectory evaluation and are not retuned here. The source textures were already used in that search, so this run is a development evaluation, not a new held-out test."
+  },
+  "frame_interval_ns": 33333333,
+  "border_px": 8,
+  "minimum_valid_fraction": 0.6,
+  "dynamic_motion_px": 0.5,
+  "tie_tolerance": 1e-6,
+  "primary_retention": 0.9,
+  "retention_sweep": [1.0, 0.95, 0.9, 0.8, 0.7],
+  "pnp_seeds": [11],
+  "simulation_seeds": [11],
+  "prediction_bias_deg": [0.0, 0.25, 0.5, 1.0],
+  "motion_profiles": ["stationary", "translation", "rotation", "combined", "gentle_arc"],
+  "wind_profiles": ["none", "strong", "coherent"],
+  "gentle_arc": {
+    "radius_m": 0.25,
+    "arc_deg": 45.0,
+    "yaw_deg": 8.0
+  },
+  "presentation": {
+    "motions": ["gentle_arc"],
+    "winds": ["none", "strong", "coherent"],
+    "biases_deg": [0.0, 1.0],
+    "retention": 0.9
+  },
+  "metric_version": "trajectory-evaluation-1",
+  "frames": 33,
+  "retentions": [0.9],
+  "first_source_only": false,
+  "smoke": {
+    "frames": 9,
+    "motion_profiles": ["stationary", "gentle_arc"],
+    "wind_profiles": ["none", "strong", "coherent"],
+    "prediction_bias_deg": [0.0, 1.0],
+    "simulation_seeds": [11],
+    "pnp_seeds": [11],
+    "retentions": [0.9],
+    "first_source_only": true
+  },
+  "main": {
+    "frames": 33,
+    "retentions": [0.9],
+    "first_source_only": false
+  },
+  "retention": {
+    "frames": 33,
+    "retentions": [1.0, 0.95, 0.9, 0.8, 0.7],
+    "first_source_only": false
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "model": "spatial_pair",
+  "weights": {
+    "spatial": 2.25,
+    "deformation": 2.25,
+    "temporal": 1.5,
+    "persistence": 2.5,
+    "depth": 0.6,
+    "appearance": 1.5
+  },
+  "baseline": 2.2,
+  "scales": {
+    "residual_px": 4.0,
+    "spatial_px": 4.0,
+    "deformation_px": 4.0,
+    "temporal_px": 4.0
+  },
+  "radius_px": 80.0,
+  "min_neighbors": 4,
+  "retain_fraction": 0.9,
+  "selected_alpha": 0.5,
+  "selection_status": "selected",
+  "split_hash": "4c1e801aa2e1be1f94a9489415e1e1c2fdf0a2625a91c2fc7ead85a0d108cb60",
+  "config_hash": "55ec432b13c5ad8ec88f92963c11241e602e3f9964edca3a4130ad6fc84a41dc",
+  "input_hash": "d38eb2eb56b4460cefac1607ac723aa43a0bdfc8e6fe8956078d21a7c1aaad7a",
+  "source_revision": "8b4673fe4063b0af3ef189c0c19cbdc0e6798ac4",
+  "profile": "full"
+}

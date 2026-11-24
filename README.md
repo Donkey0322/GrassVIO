@@ -54,13 +54,17 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `synthetic-loop` | `scripts.analysis.rgbd.trajectory.synthetic_loop` | `out/analysis/rgbd/trajectory/synthetic_loop/` |
 | `reliability-score` | `scripts.analysis.rgbd.reliability.score` | `out/analysis/rgbd/reliability/<recording>/` |
 | `reliability-validate` | `scripts.analysis.rgbd.reliability.validate` | `out/analysis/rgbd/reliability/validation/` |
+| `reliability-tune` | `scripts.analysis.rgbd.reliability.tune` | `out/analysis/rgbd/reliability/tuning/<run>/` |
+| `reliability-trajectory` | `scripts.analysis.rgbd.reliability.trajectory` | `out/analysis/rgbd/reliability/trajectory/<run>/` |
 | `imu-pairs` | `scripts.analysis.imu.pairs` | `out/analysis/imu/pairs/<recording>/` |
 | `imu-trajectory` | `scripts.analysis.imu.trajectory` | `out/analysis/imu/trajectory/<recording>/` |
 | `imu-drift` | `scripts.analysis.imu.drift` | `out/analysis/imu/drift/<recording>/` |
 | `align` | `scripts.analysis.visual_inertial.align` | `out/analysis/visual_inertial/alignment/<recording>/` |
 | `compare-motion` | `scripts.analysis.visual_inertial.compare_pairs` | `out/analysis/visual_inertial/compare_pairs/<run>/` |
 | `compare-trajectories` | `scripts.analysis.visual_inertial.compare_trajectories` | `out/analysis/visual_inertial/compare_trajectories/` |
+| `motion-comparison` | `scripts.analysis.visual_inertial.motion_comparison` | the directory passed to `--out` |
 | `wind-trajectory` | `scripts.analysis.visual_inertial.wind_trajectory` | `out/analysis/visual_inertial/wind_trajectory/` |
+| `real-wind-comparison` | `scripts.analysis.visual_inertial.real_wind_comparison` | `out/analysis/visual_inertial/real_wind_comparison/<recording>/<run>/` |
 | `simulate-motion` | `scripts.analysis.rgbd.simulate_motion` | the directory passed to `--out` |
 | `openvins-export` | `scripts.analysis.openvins.export` | `out/openvins/<recording>/` |
 | `openvins-replay` | `scripts.analysis.openvins.replay` | ROS 2 topics; no file output |
@@ -72,7 +76,10 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `plot-benchmark` | `scripts.plot.benchmark` | `--out` |
 | `plot-motion` | `scripts.plot.motion` | beside `--input`, or `--out` |
 | `plot-trajectory` | `scripts.plot.trajectory` | beside `--input`, or `--out` |
+| `plot-real-wind-comparison` | `scripts.plot.real_wind_comparison` | `out/plots/visual_inertial/real_wind_comparison/<recording>/<run>/` |
 | `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
+| `plot-reliability-tuning` | `scripts.plot.reliability_tuning` | `--out` |
+| `plot-reliability-trajectory` | `scripts.plot.reliability_trajectory` | `--out` |
 | `plot-alignment` | `scripts.plot.alignment` | beside the alignment table, or `--out` |
 | `plot-openvins` | `scripts.plot.openvins` | `<comparison>/figures/` |
 | `plot-openvins-effect` | `scripts.plot.openvins_effect` | `<filtered comparison>/effect_figures/` |
@@ -86,6 +93,40 @@ gyro and accelerometer topics, generates a mono camera-plus-IMU configuration, a
 recording through ROS 2. Camera-IMU calibration is fixed for the first reliability ablation.
 The current X/Y/Z comparison uses OpenVINS only for translation compensation. Rotation remains
 the existing GrassVIO visual-inertial result; OpenVINS rotation compensation is not used.
+
+`reliability-tune` searches the two spatial weights of the two-frame SIFT filter on
+synthetic planar motion. Train ranks the grid, validation chooses once, and the test
+split is reported after that choice. `--profile smoke` uses the smaller scenario list
+in `data/experiments/reliability_tuning.json`.
+
+```bash
+poe reliability-tune --list
+poe reliability-tune --profile smoke
+poe reliability-trajectory --profile smoke
+poe plot-reliability-trajectory --input out/analysis/rgbd/reliability/trajectory/<run_id> --out out/plots/reliability_trajectory/<run_id>
+poe reliability-tune --config data/experiments/reliability_tuning.json --jobs 2
+poe plot-reliability-tuning --input out/analysis/rgbd/reliability/tuning/<run_id> --out out/plots/reliability_tuning/<run_id>
+python -m scripts.analysis.rgbd.reliability.tune --profile smoke
+python -m scripts.plot.reliability_tuning --input out/analysis/rgbd/reliability/tuning/<run_id> --out out/plots/reliability_tuning/<run_id>
+poe wind-trajectory --bag 20261106_085224 --weights out/analysis/rgbd/reliability/tuning/<run_id>/selected_weights.json --out out/analysis/visual_inertial/wind_trajectory/tuned
+python -m scripts.analysis.rgbd.reliability.trajectory --profile smoke
+python -m scripts.plot.reliability_trajectory --input out/analysis/rgbd/reliability/trajectory/<run_id> --out out/plots/reliability_trajectory/<run_id>
+```
+
+`reliability-trajectory` compares ground truth, unfiltered RGB-D VO, and reliability-filtered
+RGB-D VO on synthetic wind sequences with known camera motion. Weights stay frozen.
+`--profile main` retains 90% of scorable matches. `--profile retention` repeats 100%, 95%,
+90%, 80%, and 70% without searching new weights. The plot command only reads the tables.
+
+`reliability-loop` repeats that three-series comparison on known closed routes. Development
+textures choose a filtering policy. Confirmation textures are held out from that choice.
+`--profile full` runs calibration, diagnostics, development, confirmation, and three laps.
+
+```bash
+poe reliability-loop --profile full --dry-run
+poe reliability-loop --profile full --jobs 4
+poe plot-reliability-loop --input out/analysis/rgbd/reliability/loop/full/confirmation --out out/plots/reliability_loop/confirmation
+```
 
 `loop` writes the RGB-D trajectory and the labeled-return report. It finishes when gyro or
 accel is absent. `compare-trajectories` reuses that trajectory when `vo_settings.json` matches,
@@ -290,6 +331,39 @@ python -m scripts.analysis.rgbd.trajectory.synthetic_loop --out out/analysis/rgb
 
 Commit code, tests, documentation, `report/` sources, and `data/recording_labels/`. Do not
 commit `data/*.db3` or anything under `out/`.
+
+## Figure notes
+
+Figures keep the title, axis labels, units, legend, and short objective markers such as
+frame numbers, `n=`, `Unavailable`, and `Threshold = x.xx px`. The notes below are not drawn.
+
+`IMU (RGB-D fitted)` is an offline fit to SIFT RGB-D poses. It is not ground truth.
+`IMU (v0 = 0 m/s)` starts at zero velocity. In the gravity-aligned local world frame, Z is up,
+the origin is the anchor frame, and yaw follows the camera heading. The detail view draws
+RGB-D VO and the fitted IMU; the main world figure includes the zero-velocity IMU.
+
+On a real-wind trajectory, thick line segments are the reviewed wind frames. The wind-segment
+plot uses the same world rotation and zeros each series at its first sample in that span.
+Agreement between the fitted IMU and RGB-D is not an independent accuracy check. The same
+limit applies to the full-sequence compensation fit described under IMU drift.
+
+Simulation path panels keep equal metre scale. A constant camera height is a property of the
+rendered world, and the x-z panel is not a zoom. On the square control, true rotation is zero
+and side displacement is piecewise constant. A case whose saved `selection_status` is
+`no_supported_filtering_policy` remains a reference in the case table; that status is not a
+figure title. Joint-search recording grids use one shared scale inside each recording.
+Position-difference heatmaps use filtered minus unfiltered position median, in millimetres;
+negative means the filtered path is closer to ground truth.
+
+Residual-gate histograms sum counts. Seeds 11 and 22 use opposite injection directions.
+Marked dots are the shared residual threshold. A corruption example shows the original RGB
+frame; each arrow is a coordinate offset, not a new image. If a match table has no inlier
+column, the preview draws every saved match. OpenVINS traces start after initialization,
+while raw IMU and visual traces cover the recording. OpenVINS compensates translation only;
+rotation stays the GrassVIO visual-inertial fit, and OpenVINS rotation compensation is not
+used. Ranking bars are OpenVINS-to-visual alignment RMSE. Diagnostic sample counts stay in
+the tables, with `n=` on the chart when a bar needs it. Trajectory last-frame distances,
+initialization, and labeled-revisit gaps are printed by the trajectory CLI.
 
 ## Checks
 
