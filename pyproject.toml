@@ -59,6 +59,8 @@ imu-drift = { cmd = "python -m scripts.analysis.imu.drift", help = "Locate IMU d
 align = { cmd = "python -m scripts.analysis.visual_inertial.align", help = "Fit visual-inertial alignment" }
 compare-motion = { cmd = "python -m scripts.analysis.visual_inertial.compare_pairs", help = "Compare RGB-D and IMU motion" }
 compare-trajectories = { cmd = "python -m scripts.analysis.visual_inertial.compare_trajectories", help = "Compare accumulated RGB-D and IMU trajectories" }
+dual-imu = { cmd = "python -m scripts.analysis.visual_inertial.dual_imu", help = "Normalize dual-IMU poses and chain a shared world frame" }
+gravity-vectors = { cmd = "python -m scripts.analysis.visual_inertial.gravity_vectors", help = "Export frame-0 and frame-2 camera gravity directions" }
 wind-trajectory = { cmd = "python -m scripts.analysis.visual_inertial.wind_trajectory", help = "Compare trajectories with and without wind" }
 simulate-motion = { cmd = "python -m scripts.analysis.rgbd.simulate_motion", help = "Simulate a known planar motion" }
 openvins-export = { cmd = "python -m scripts.analysis.openvins.export", help = "Prepare a recording and OpenVINS config" }
@@ -70,6 +72,7 @@ openvins-compare = { cmd = "python -m scripts.analysis.openvins.compare", help =
 plot-matches = { cmd = "python -m scripts.plot.matches", help = "Redraw saved matches" }
 plot-benchmark = { cmd = "python -m scripts.plot.benchmark", help = "Redraw benchmark charts from saved tables" }
 plot-motion = { cmd = "python -m scripts.plot.motion", help = "Plot saved motion tables" }
+plot-dual-imu = { cmd = "python -m scripts.plot.dual_imu", help = "Plot dual-IMU motion and a shared world trajectory" }
 plot-trajectory = { cmd = "python -m scripts.plot.trajectory", help = "Redraw a saved trajectory" }
 plot-reliability = { cmd = "python -m scripts.plot.reliability", help = "Redraw a saved reliability table" }
 plot-reliability-tuning = { cmd = "python -m scripts.plot.reliability_tuning", help = "Redraw a saved reliability-weight search" }
