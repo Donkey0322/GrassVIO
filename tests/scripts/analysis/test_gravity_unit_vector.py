@@ -36,15 +36,29 @@ def _write_recording(dataset: Path) -> None:
     (dataset / "rgb_timestamps.csv").write_text(
         "index,filename,global_timestamp_ns\n"
         "0,000000.png,1000000000\n"
-        "1,000001.png,1010000000\n"
-        "2,000002.png,1020000000\n",
+        "1,000001.png,1500000000\n"
+        "2,000002.png,1990000000\n",
         encoding="utf-8",
     )
+    imu_rows = [
+        f"{timestamp},0,0,0\n"
+        for timestamp in range(1_000_000_000, 2_000_000_000, 10_000_000)
+    ]
     (dataset / "gyro.csv").write_text(
         "global_timestamp_ns,angular_velocity_x,angular_velocity_y,angular_velocity_z\n"
-        "1000000000,0,0,0\n"
-        "1005000000,0,0,0\n"
-        "1010000000,0,0,0\n",
+        + "".join(imu_rows),
+        encoding="utf-8",
+    )
+    accel_rows = [
+        f"{timestamp},{0.05 + (0.02 if index % 2 else -0.02)},-0.1,-9.8\n"
+        for index, timestamp in enumerate(
+            range(1_000_000_000, 2_000_000_000, 10_000_000)
+        )
+    ]
+    (dataset / "accel.csv").write_text(
+        "global_timestamp_ns,linear_acceleration_x,linear_acceleration_y,"
+        "linear_acceleration_z\n"
+        + "".join(accel_rows),
         encoding="utf-8",
     )
     with (dataset / "imu_raw_translation_x.csv").open(
@@ -63,7 +77,7 @@ def _write_recording(dataset: Path) -> None:
                 "imu_raw_translation_x_m",
             )
         )
-        writer.writerow((0, 1_000_000_000, 0.0, 1, 1_010_000_000, 0.0))
+        writer.writerow((0, 1_000_000_000, 0.0, 2, 1_990_000_000, 0.0))
 
 
 class AlignmentGravityTest(unittest.TestCase):
@@ -99,11 +113,25 @@ class ExportTest(unittest.TestCase):
             alignment = root / "alignment.txt"
             _write_alignment(alignment)
 
-            value = extract_recording(dataset, alignment)
+            value = extract_recording(
+                dataset,
+                alignment,
+                min_rest_s=0.3,
+                fallback_min_rest_s=0.1,
+            )
 
-        self.assertEqual(value.anchor_frame, 1)
-        self.assertEqual(value.anchor_timestamp_ns, 1_010_000_000)
+        self.assertEqual(value.anchor_frame, 2)
+        self.assertEqual(value.anchor_timestamp_ns, 1_990_000_000)
+        self.assertGreater(value.rest_sample_count, 1)
+        self.assertTrue(value.rest_selection.startswith("at_start"))
         self.assertAlmostEqual(float(np.linalg.norm(value.unit_vector)), 1.0, places=12)
+        mean_gravity = -np.array([0.05, -0.1, -9.8])
+        expected = np.asarray(IMU_TO_COLOR)[:3, :3] @ mean_gravity
+        np.testing.assert_allclose(
+            value.unit_vector,
+            expected / np.linalg.norm(expected),
+            atol=1e-6,
+        )
 
     def test_cli_writes_the_named_csv(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -133,8 +161,9 @@ class ExportTest(unittest.TestCase):
 
         self.assertEqual(code, 0)
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["frame"], "1")
+        self.assertEqual(rows[0]["frame"], "2")
         self.assertEqual(rows[0]["coordinate_frame"], "rgb_camera_at_common_anchor")
+        self.assertGreater(int(rows[0]["rest_samples"]), 1)
 
 
 if __name__ == "__main__":
