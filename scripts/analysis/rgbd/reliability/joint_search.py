@@ -90,6 +90,12 @@ from scripts.analysis.rgbd.reliability.loop import (
     prepared_sequence_directory,
     route_views,
 )
+from scripts.analysis.rgbd.reliability.source_selection import (
+    apply_source_override,
+    cache_identity,
+    remember_execution_sources,
+    resolve_execution_sources,
+)
 
 MODULE = "scripts.analysis.rgbd.reliability.joint_search"
 FULL_RECORDINGS = ("20260926_102608b", "20260926_155419", "20261007_075947")
@@ -168,11 +174,19 @@ def _run(args: argparse.Namespace) -> int:
     root = repo_root()
     config_path = _resolve(args.config or root / "data/experiments/reliability_joint_search.json")
     config = _object(json.loads(config_path.read_text(encoding="utf-8")))
+    config, fingerprint = apply_source_override(
+        config,
+        recordings=args.recordings,
+        sources=args.source,
+        demo_recording=args.demo_recording,
+    )
+    args.source_override = fingerprint
+    config["source_override"] = fingerprint
     loop_path = _resolve(Path(str(config["loop_config"])))
     loop = _object(json.loads(loop_path.read_text(encoding="utf-8")))
     weight_path = _resolve(Path(str(config["weights"])))
-    _validate(config)
-    schedule = _schedule(config_path, loop_path, weight_path)
+    _validate(config, allow_recording_override=fingerprint is not None)
+    schedule = _schedule(config_path, loop_path, weight_path, fingerprint)
     destination = (
         _resolve(args.out) if args.out else root / "out/analysis/rgbd/reliability/joint_search"
     )
@@ -182,7 +196,20 @@ def _run(args: argparse.Namespace) -> int:
         profile = _object(_object(config["profiles"])[name])
         _print_cost(name, profile, loop, config)
     if args.dry_run:
-        print(f"schedule={schedule[:12]} workers={min(4, int(args.jobs))}", flush=True)
+        _print_sources(args, loop, config, profiles)
+        print(
+            f"schedule={schedule[:12]} workers={min(4, int(args.jobs))} "
+            f"source_override={fingerprint is not None}",
+            flush=True,
+        )
+        if fingerprint is not None and args.out is not None:
+            resolved = _resolve(args.out)
+            _refuse_historical(resolved)
+            resolved.mkdir(parents=True, exist_ok=True)
+            (resolved / "resolved_config.json").write_text(
+                json.dumps({"config": config, "sources": fingerprint}, indent=2) + "\n",
+                encoding="utf-8",
+            )
         return 0
     started = time.perf_counter()
     for name in profiles:
@@ -219,6 +246,12 @@ def _run_profile(
     stage.mkdir(parents=True, exist_ok=True)
     (run / "pose_cache").mkdir(parents=True, exist_ok=True)
     sources = _sources(args, loop, profile, False)
+    override = getattr(args, "source_override", None)
+    remember_execution_sources(
+        config,
+        sources,
+        bind=isinstance(override, dict) and override.get("mode") == "source-frames",
+    )
     sequences = {
         str(source["recording"]): _sequence_directory(loop, config, source, args)
         for source in sources
@@ -734,6 +767,7 @@ def _pose_conditions(
                     "dynamic_px": float(loop["dynamic_motion_px"]),
                     "sensitivity_px": float(loop["correspondence_sensitivity_px"]),
                     "force": bool(args.force),
+                    **cache_identity(config, recording),
                 }
             )
     if tasks:
@@ -783,6 +817,7 @@ def _cue_tasks(
                 "dynamic_px": float(loop["dynamic_motion_px"]),
                 "sensitivity_px": float(loop["correspondence_sensitivity_px"]),
                 "verify": verify and index == 0,
+                **cache_identity(config, recording),
             }
         )
     return tasks
@@ -1019,6 +1054,8 @@ def _pose_worker(task: dict[str, Any]) -> dict[str, str]:
                 depth_mm,
                 camera,
                 int(task["solver_seed"]),
+                source_frame=_optional_int(task.get("source_frame")),
+                source_sha256=_optional_text(task.get("source_sha256")),
             )
             steps[name].append(solved)
             kept_rates[name].append(len(indexes) / max(1, len(original)))
@@ -1089,6 +1126,20 @@ def _indexes_for(
     raise FeatureError(f"unknown method {kind}")
 
 
+def _optional_int(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    return None
+
+
+def _optional_text(value: object) -> str | None:
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
 def _cached_pose(
     cache: Path,
     recording: str,
@@ -1098,6 +1149,9 @@ def _cached_pose(
     depth_mm: np.ndarray,
     camera: np.ndarray,
     seed: int,
+    *,
+    source_frame: int | None = None,
+    source_sha256: str | None = None,
 ) -> RelativeStep:
     chosen = np.asarray(indexes, dtype=np.int64)
     digest = hashlib.sha256()
@@ -1120,6 +1174,11 @@ def _cached_pose(
             dtype=np.float64,
         )
         digest.update(coords.tobytes())
+    if source_sha256:
+        digest.update(b"|")
+        digest.update(str(source_frame).encode())
+        digest.update(b"|")
+        digest.update(source_sha256.encode())
     path = cache / f"{digest.hexdigest()}.npz"
     if path.is_file():
         with np.load(path) as archive:
@@ -1889,6 +1948,11 @@ def _sources(
     profile: dict[str, Any],
     dry_run: bool,
 ) -> list[dict[str, object]]:
+    override = getattr(args, "source_override", None)
+    if isinstance(override, dict) and override.get("mode") == "source-frames":
+        extract = getattr(args, "extract_root", None)
+        root = Path(extract) if extract else repo_root() / "out" / "extract"
+        return resolve_execution_sources(list(override["sources"]), root)
     root = repo_root()
     manifest = root / "data/experiments/sources.csv"
     rows = assigned_loop_sources(
@@ -1907,6 +1971,18 @@ def _sources(
     if [str(row["recording"]) for row in selected] != wanted and not dry_run:
         raise FeatureError("a requested development recording is missing")
     return selected
+
+
+def _print_sources(
+    args: argparse.Namespace, loop: dict[str, Any], config: dict[str, Any], profiles: list[str]
+) -> None:
+    for name in profiles:
+        profile = _object(_object(config["profiles"])[name])
+        for row in _sources(args, loop, profile, True):
+            print(
+                f"source recording={row['recording']} frame={row['frame']} sha256={row['sha256']}",
+                flush=True,
+            )
 
 
 def _sequence_directory(
@@ -2233,7 +2309,7 @@ def _require_match_cache(sequence: Path, pair_index: int) -> None:
         raise FeatureError(f"missing match cache {path}")
 
 
-def _validate(config: dict[str, Any]) -> None:
+def _validate(config: dict[str, Any], *, allow_recording_override: bool = False) -> None:
     primary = config["primary"]
     if (
         primary["pattern"] != "clustered_coherent"
@@ -2250,12 +2326,17 @@ def _validate(config: dict[str, Any]) -> None:
         or int(full["shortlist"]) != 32
         or int(full["finalists"]) != 8
         or int(full["short_steps"]) != 30
-        or list(full["recordings"]) != list(FULL_RECORDINGS)
+        or (not allow_recording_override and list(full["recordings"]) != list(FULL_RECORDINGS))
     ):
         raise FeatureError("the full profile does not match the declared search budget")
 
 
-def _schedule(config_path: Path, loop_path: Path, weight_path: Path) -> str:
+def _schedule(
+    config_path: Path,
+    loop_path: Path,
+    weight_path: Path,
+    fingerprint: dict[str, Any] | None = None,
+) -> str:
     root = repo_root()
     code = code_digest(
         (
@@ -2267,16 +2348,17 @@ def _schedule(config_path: Path, loop_path: Path, weight_path: Path) -> str:
             root / "scripts/analysis/rgbd/reliability/joint_search.py",
         )
     )
-    return schedule_hash(
-        {
-            "config": file_digest(config_path),
-            "loop": file_digest(loop_path),
-            "weights": file_digest(weight_path),
-            "code": code,
-            "opencv": cv2.__version__,
-            "calibration": np.asarray(COLOR.matrix(), dtype=np.float64).tobytes().hex(),
-        }
-    )
+    payload: dict[str, Any] = {
+        "config": file_digest(config_path),
+        "loop": file_digest(loop_path),
+        "weights": file_digest(weight_path),
+        "code": code,
+        "opencv": cv2.__version__,
+        "calibration": np.asarray(COLOR.matrix(), dtype=np.float64).tobytes().hex(),
+    }
+    if fingerprint is not None:
+        payload["sources"] = fingerprint
+    return schedule_hash(payload)
 
 
 def _map(jobs: int, tasks: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -2359,6 +2441,12 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
+def _refuse_historical(path: Path) -> None:
+    blocked = ("joint-8b97b9a71985", "prior-91adebc541e5", "prior-62a45e7f009b")
+    if any(name in path.parts for name in blocked):
+        raise FeatureError(f"refusing to write into historical run {path}")
+
+
 def _clear(path: Path) -> None:
     import shutil
 
@@ -2386,6 +2474,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--recordings", nargs="+", help="Subset of declared recordings.")
+    parser.add_argument(
+        "--source",
+        action="append",
+        help="RECORDING:FRAME texture source. Repeatable. Exclusive with --recordings.",
+    )
+    parser.add_argument("--demo-recording", help="Recording used for the saved demo fields.")
     return parser
 
 

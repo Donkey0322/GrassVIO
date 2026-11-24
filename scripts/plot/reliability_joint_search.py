@@ -26,17 +26,33 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from channels.rgbd.method.errors import FeatureError
+from scripts.plot.display_labels import public_label, require_public
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Plot a saved joint weight search.")
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--recording", help="Demo recording already present in the stage table.")
+    parser.add_argument("--condition", help="Demo condition already present in the stage table.")
+    parser.add_argument("--prior-deg", type=float, help="Demo prior in degrees.")
+    parser.add_argument(
+        "--recordings",
+        nargs="+",
+        help="Optional subset of recordings for the summary grids.",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         stage = args.stage if args.stage.is_absolute() else Path.cwd() / args.stage
         destination = args.out or _default_output(stage)
-        written = plot_stage(stage, destination)
+        written = plot_stage(
+            stage,
+            destination,
+            recording=args.recording,
+            condition=args.condition,
+            prior_deg=args.prior_deg,
+            recordings=args.recordings,
+        )
     except (OSError, FeatureError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -44,40 +60,59 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def plot_stage(stage: Path, destination: Path) -> list[Path]:
+def plot_stage(
+    stage: Path,
+    destination: Path,
+    *,
+    recording: str | None = None,
+    condition: str | None = None,
+    prior_deg: float | None = None,
+    recordings: list[str] | None = None,
+) -> list[Path]:
     """Read ``stage`` and write figures plus an H.264 demo."""
     decision = json.loads((stage / "decision.json").read_text(encoding="utf-8"))
     frames = _rows(stage / "frames.csv")
     view_count = str(decision["view_count"])
     frames = [row for row in frames if row["view_count"] == view_count]
+    selection = _selection(decision, frames, recording, condition, prior_deg, recordings)
     destination.mkdir(parents=True, exist_ok=True)
     demo = _select(
         frames,
-        str(decision["demo_recording"]),
-        str(decision["demo_condition"]),
-        str(decision["demo_prior_deg"]),
+        str(selection["recording"]),
+        str(selection["condition"]),
+        str(selection["prior"]),
         [str(decision["searched_policy_id"]), "unfiltered"],
     )
+    if not demo:
+        raise FeatureError(_available_message(frames, selection))
     truth = [
         row
         for row in frames
-        if row["recording"] == decision["demo_recording"] and row["method"] == "ground-truth"
+        if row["recording"] == selection["recording"] and row["method"] == "ground-truth"
     ]
+    heading = _heading(selection)
     written = [
-        _trajectory(destination / "demo_trajectory.png", [*truth, *demo], decision),
-        _errors(destination / "demo_error.png", [*truth, *demo], decision),
-        _retention(destination / "demo_retention.png", demo, decision),
-        _recording_grid(destination / "primary_recordings.png", frames, decision, "primary", "0.0"),
-        _recording_grid(destination / "clean_recordings.png", frames, decision, "clean", "0.0"),
+        _trajectory(destination / "simulation_trajectory.png", [*truth, *demo], decision, heading),
+        _errors(destination / "simulation_error.png", [*truth, *demo], decision, heading),
+        _retention(destination / "simulation_retention.png", demo, decision, heading),
+        _recording_grid(
+            destination / "primary_recordings.png", frames, decision, "primary", "0.0", selection
+        ),
+        _recording_grid(
+            destination / "clean_recordings.png", frames, decision, "clean", "0.0", selection
+        ),
     ]
-    video = _video(destination / "demo.mp4", [*truth, *demo], decision)
+    video = _video(destination / "simulation_demo.mp4", [*truth, *demo], decision, heading)
     written.append(video)
-    _index(destination / "index.md", decision, written)
+    _index(destination / "index.md", selection, written)
+    _manifest(destination / "plot_manifest.json", stage, decision, selection)
     return written
 
 
-def _trajectory(path: Path, rows: list[dict[str, str]], decision: dict[str, object]) -> Path:
-    figure, axes = plt.subplots(1, 2, figsize=(8.0, 4.8))
+def _trajectory(
+    path: Path, rows: list[dict[str, str]], decision: dict[str, object], heading: str
+) -> Path:
+    figure, axes = plt.subplots(1, 2, figsize=(12.0, 7.2))
     series = _series(rows, decision)
     limits = _limits(series)
     for label, color, style, points in series:
@@ -88,14 +123,24 @@ def _trajectory(path: Path, rows: list[dict[str, str]], decision: dict[str, obje
         axes[1].plot(xs, zs, color=color, linestyle=style, linewidth=1.5, label=label)
     _style_path(axes[0], limits[0], limits[1], "camera x (m)", "camera y (m)")
     _style_path(axes[1], limits[0], limits[2], "camera x (m)", "camera z (m)")
-    figure.suptitle(_heading(decision), fontsize=10)
+    span = max(high - low for low, high in limits)
+    x_center = sum(limits[0]) / 2
+    for axis, y_limits in zip(axes, limits[1:], strict=True):
+        y_center = sum(y_limits) / 2
+        axis.set_xlim(x_center - span / 2, x_center + span / 2)
+        axis.set_ylim(y_center - span / 2, y_center + span / 2)
+        axis.legend(loc="upper right", fontsize=8)
+    figure.suptitle(heading, fontsize=10)
     figure.tight_layout()
+    require_public(figure)
     figure.savefig(path, dpi=100)
     plt.close(figure)
     return path
 
 
-def _errors(path: Path, rows: list[dict[str, str]], decision: dict[str, object]) -> Path:
+def _errors(
+    path: Path, rows: list[dict[str, str]], decision: dict[str, object], heading: str
+) -> Path:
     figure, axes = plt.subplots(2, 1, figsize=(8.0, 4.8), sharex=True)
     for label, color, style, points in _series(rows, decision):
         frames = [point[3] for point in points]
@@ -116,17 +161,20 @@ def _errors(path: Path, rows: list[dict[str, str]], decision: dict[str, object])
     axes[0].set_ylabel("position error (mm)")
     axes[1].set_ylabel("orientation error (deg)")
     axes[1].set_xlabel("frame")
-    axes[0].set_title(_heading(decision))
+    axes[0].set_title(heading)
     for axis in axes:
         axis.grid(True, alpha=0.3)
     axes[0].legend(fontsize=8)
     figure.tight_layout()
+    require_public(figure)
     figure.savefig(path, dpi=100)
     plt.close(figure)
     return path
 
 
-def _retention(path: Path, rows: list[dict[str, str]], decision: dict[str, object]) -> Path:
+def _retention(
+    path: Path, rows: list[dict[str, str]], decision: dict[str, object], heading: str
+) -> Path:
     figure, axis = plt.subplots(figsize=(8.0, 4.2))
     for label, color, style, points in _series(rows, decision):
         frames = [point[3] for point in points if point[6] == point[6]]
@@ -135,10 +183,11 @@ def _retention(path: Path, rows: list[dict[str, str]], decision: dict[str, objec
     axis.set_ylim(0.0, 1.0)
     axis.set_xlabel("frame")
     axis.set_ylabel("kept fraction")
-    axis.set_title(_heading(decision))
+    axis.set_title(heading)
     axis.grid(True, alpha=0.3)
     axis.legend(fontsize=8)
     figure.tight_layout()
+    require_public(figure)
     figure.savefig(path, dpi=100)
     plt.close(figure)
     return path
@@ -150,8 +199,9 @@ def _recording_grid(
     decision: dict[str, object],
     condition: str,
     prior: str,
+    selection: dict[str, object],
 ) -> Path:
-    raw_recordings = decision["recordings"]
+    raw_recordings = selection["grid"]
     if not isinstance(raw_recordings, list):
         raise FeatureError("decision recordings must be a list")
     recordings = [str(item) for item in raw_recordings]
@@ -185,16 +235,17 @@ def _recording_grid(
         axis.set_ylabel("camera z (m)")
         axis.grid(True, alpha=0.3)
     axes[0][-1].legend(fontsize=7, loc="center left", bbox_to_anchor=(1.02, 0.5))
-    figure.suptitle(
-        f"{condition} prior {prior} deg, shared scale inside each recording", fontsize=10
-    )
+    figure.suptitle(f"{condition} prior {prior} deg", fontsize=10)
     figure.tight_layout()
+    require_public(figure)
     figure.savefig(path, dpi=100, bbox_inches="tight")
     plt.close(figure)
     return path
 
 
-def _video(path: Path, rows: list[dict[str, str]], decision: dict[str, object]) -> Path:
+def _video(
+    path: Path, rows: list[dict[str, str]], decision: dict[str, object], heading: str
+) -> Path:
     series = _series(rows, decision)
     limits = _limits(series)
     frames = sorted(
@@ -240,8 +291,9 @@ def _video(path: Path, rows: list[dict[str, str]], decision: dict[str, object]) 
         axes[1].set_ylabel("position error (mm)")
         axes[1].grid(True, alpha=0.3)
         axes[1].legend(fontsize=7)
-        figure.suptitle(f"{_heading(decision)} frame {frame}", fontsize=10)
+        figure.suptitle(f"{heading} frame {frame}", fontsize=10)
         figure.tight_layout()
+        require_public(figure)
         figure.savefig(folder / f"frame_{image_index:04d}.png", dpi=100)
         plt.close(figure)
     ffmpeg = shutil.which("ffmpeg")
@@ -279,9 +331,9 @@ def _series(
     decision: dict[str, object],
 ) -> list[tuple[str, str, str, list[tuple[float, float, float, int, float, float, float]]]]:
     palette = {
-        "ground-truth": ("ground truth", "#111111", "--"),
-        "unfiltered": ("unfiltered", "#b45309", "-"),
-        str(decision["searched_policy_id"]): ("searched", "#1d4ed8", "-"),
+        "ground-truth": (public_label("ground-truth"), "#111111", "--"),
+        "unfiltered": (public_label("unfiltered"), "#b45309", "-"),
+        str(decision["searched_policy_id"]): (public_label("searched"), "#1d4ed8", "-"),
     }
     ordered = []
     for method, (label, color, style) in palette.items():
@@ -367,31 +419,123 @@ def _select(
     ]
 
 
-def _heading(decision: dict[str, object]) -> str:
+def _heading(selection: dict[str, object]) -> str:
     return (
-        f"{decision['demo_recording']} {decision['demo_condition']} "
-        f"prior {decision['demo_prior_deg']} deg; operating {decision['operating_policy_id']}"
+        f"{selection['recording']} {selection['condition']} "
+        f"prior {float(str(selection['prior'])):g} deg"
     )
 
 
-def _index(path: Path, decision: dict[str, object], written: list[Path]) -> None:
+def _selection(
+    decision: dict[str, object],
+    frames: list[dict[str, str]],
+    recording: str | None,
+    condition: str | None,
+    prior_deg: float | None,
+    recordings: list[str] | None,
+) -> dict[str, object]:
+    chosen_recording = recording or str(decision["demo_recording"])
+    chosen_condition = condition or str(decision["demo_condition"])
+    chosen_prior = float(str(decision["demo_prior_deg"])) if prior_deg is None else prior_deg
+    if not _has_rows(frames, chosen_recording, chosen_condition, chosen_prior):
+        raise FeatureError(
+            _available_message(
+                frames,
+                {
+                    "recording": chosen_recording,
+                    "condition": chosen_condition,
+                    "prior": chosen_prior,
+                },
+            )
+        )
+    known = _known_recordings(decision, frames)
+    grid = list(recordings) if recordings else known
+    missing = [item for item in grid if item not in known]
+    if missing:
+        raise FeatureError(f"recordings {missing} are not in this stage. Available: {known}")
+    explicit = recording is not None or condition is not None or prior_deg is not None
+    return {
+        "recording": chosen_recording,
+        "condition": chosen_condition,
+        "prior": chosen_prior,
+        "grid": grid,
+        "predeclared": not explicit,
+    }
+
+
+def _index(path: Path, selection: dict[str, object], written: list[Path]) -> None:
+    if selection["predeclared"]:
+        origin = "The demo uses the recording, condition, and prior declared in the source table."
+    else:
+        origin = "The demo recording, condition, and prior were selected on the command line."
     lines = [
-        "# Joint weight search figures",
+        "# Simulation figures",
         "",
-        "The demo uses the predeclared primary condition and recording. "
-        "Paths share one origin, one coordinate frame, and one scale.",
+        f"{origin} Paths share one origin, one coordinate frame, and one scale.",
         "",
-        f"Operating policy: `{decision['operating_policy_id']}`.",
-        f"Searched policy: `{decision['searched_policy_id']}`.",
+        f"Recording: `{selection['recording']}`.",
+        f"Condition: `{selection['condition']}`.",
+        f"Prior: `{float(str(selection['prior'])):g}` deg.",
         "",
-        "Controls drawn or tabulated with the run: unfiltered, published score "
-        "0.70, the searched policy, temporal weight removed, residual-only with "
-        "the same kept count, three random seeds with the same kept count, and "
-        "the diagnostic oracle remove and restore paths.",
+        "Curves: Ground truth, RGB-D VO (unfiltered), and RGB-D VO (reliability filtered).",
         "",
     ]
     lines.extend(f"- `{item.name}`" for item in written)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _manifest(
+    path: Path, stage: Path, decision: dict[str, object], selection: dict[str, object]
+) -> None:
+    payload = {
+        "stage": str(stage),
+        "stage_sha256": {
+            "decision.json": _sha256(stage / "decision.json"),
+            "frames.csv": _sha256(stage / "frames.csv"),
+        },
+        "recording": selection["recording"],
+        "condition": selection["condition"],
+        "prior_deg": selection["prior"],
+        "predeclared": selection["predeclared"],
+        "grid_recordings": selection["grid"],
+        "internal_operating_policy_id": decision.get("operating_policy_id"),
+        "internal_searched_policy_id": decision.get("searched_policy_id"),
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _has_rows(frames: list[dict[str, str]], recording: str, condition: str, prior: float) -> bool:
+    return any(
+        row["recording"] == recording
+        and row["condition"] == condition
+        and abs(float(row["prior_deg"]) - prior) <= 1e-6
+        and row["method"] == "unfiltered"
+        for row in frames
+    )
+
+
+def _known_recordings(decision: dict[str, object], frames: list[dict[str, str]]) -> list[str]:
+    raw = decision.get("recordings")
+    if isinstance(raw, list) and raw:
+        return [str(item) for item in raw]
+    return sorted({row["recording"] for row in frames})
+
+
+def _available_message(frames: list[dict[str, str]], selection: dict[str, object]) -> str:
+    available = sorted(
+        {(row["recording"], row["condition"], f"{float(row['prior_deg']):g}") for row in frames}
+    )
+    shown = ", ".join(f"{item[0]} {item[1]} prior {item[2]}" for item in available[:12])
+    return (
+        f"no saved rows for {selection['recording']} {selection['condition']} "
+        f"prior {selection['prior']}. Available: {shown}"
+    )
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _rows(path: Path) -> list[dict[str, str]]:

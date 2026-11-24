@@ -4,6 +4,7 @@
 # pyright: reportMissingTypeStubs=false
 # pyright: reportUnknownArgumentType=false
 # pyright: reportUnknownMemberType=false
+# pyright: reportUnknownVariableType=false
 
 from __future__ import annotations
 
@@ -346,16 +347,7 @@ def write_figure(
         f"{dataset}: six-axis motion — raw IMU, OpenVINS compensated, visual",
         fontsize=15,
     )
-    figure.text(
-        0.5,
-        0.005,
-        "OpenVINS appears after successful initialization; "
-        "raw IMU and visual cover the full recording.",
-        ha="center",
-        fontsize=9,
-        color="#475569",
-    )
-    figure.tight_layout(rect=(0, 0.02, 1, 1))
+    figure.tight_layout(rect=(0, 0, 1, 0.96))
     figure.savefig(path, dpi=160, bbox_inches="tight")
     plt.close(figure)
 

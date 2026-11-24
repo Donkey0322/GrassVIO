@@ -116,6 +116,12 @@ from scripts.analysis.rgbd.reliability.loop import (
     prepared_sequence_directory,
     route_views,
 )
+from scripts.analysis.rgbd.reliability.source_selection import (
+    apply_source_override,
+    cache_identity,
+    remember_execution_sources,
+    resolve_execution_sources,
+)
 
 MODULE = "scripts.analysis.rgbd.reliability.prior_robustness"
 FULL_RECORDINGS = ("20260926_102608b", "20260926_155419", "20261007_075947")
@@ -202,6 +208,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--recordings", nargs="+")
+    parser.add_argument("--source", action="append")
+    parser.add_argument("--demo-recording")
+    parser.add_argument(
+        "--parent-stage",
+        type=Path,
+        help="Existing decision directory that already covers a repair source override.",
+    )
+    parser.add_argument(
+        "--smoke-recording",
+        help="Recording used for the short repair pose check. Required when it is ambiguous.",
+    )
     return parser
 
 
@@ -211,13 +229,27 @@ def _run(args: argparse.Namespace) -> int:
         args.config or root / "data/experiments/reliability_prior_robustness.json"
     )
     config = _object(json.loads(config_path.read_text(encoding="utf-8")))
-    _validate(config)
+    config, fingerprint = apply_source_override(
+        config,
+        recordings=args.recordings,
+        sources=args.source,
+        demo_recording=args.demo_recording,
+    )
+    args.source_override = fingerprint
+    config["source_override"] = fingerprint
+    _validate(config, allow_recording_override=fingerprint is not None)
+    if args.parent_stage is not None or (
+        fingerprint is not None and str(args.profile) in {"repair", "all"}
+    ):
+        _require_repair_parent(args.parent_stage, config)
+        provenance = config["bound_parent"]["provenance"]
+        fingerprint = {**(fingerprint or {"mode": "historical"}), "parent": provenance}
     loop_path = _resolve(Path(str(config["loop_config"])))
     loop = _object(json.loads(loop_path.read_text(encoding="utf-8")))
     weight_path = _resolve(Path(str(config["weights"])))
     frozen_path = _resolve(Path(str(config["frozen_decision"])))
     frozen = _frozen_policy(frozen_path)
-    schedule = _schedule(config_path, loop_path, weight_path, frozen_path)
+    schedule = _schedule(config_path, loop_path, weight_path, frozen_path, fingerprint)
     destination = (
         _resolve(args.out) if args.out else root / "out/analysis/rgbd/reliability/prior_robustness"
     )
@@ -227,7 +259,9 @@ def _run(args: argparse.Namespace) -> int:
     _check_axes(config)
     if args.profile == "repair":
         _print_repair_cost(config, loop)
+        _print_sources(args, loop, config, ["repair"])
         if args.dry_run:
+            _run_repair(args, config, loop, frozen, run, schedule)
             print(f"schedule={schedule[:12]} workers={min(4, int(args.jobs))}", flush=True)
             return 0
         started = time.perf_counter()
@@ -238,6 +272,7 @@ def _run(args: argparse.Namespace) -> int:
     for name in profiles:
         _print_cost(name, _object(_object(config["profiles"])[name]), loop, config)
     if args.dry_run:
+        _print_sources(args, loop, config, profiles)
         print(f"schedule={schedule[:12]} workers={min(4, int(args.jobs))}", flush=True)
         return 0
     started = time.perf_counter()
@@ -265,6 +300,7 @@ def _run_profile(
     stage.mkdir(parents=True, exist_ok=True)
     (run / "pose_cache").mkdir(parents=True, exist_ok=True)
     sources = _sources(args, loop, profile, False)
+    _bind_execution_sources(args, config, sources)
     sequences = {
         str(source["recording"]): _sequence_directory(loop, config, source, args)
         for source in sources
@@ -324,7 +360,9 @@ def _run_profile(
         from scripts.plot.reliability_prior_robustness import plot_stage
 
         plotted = plot_stage(
-            stage, repo_root() / "out/plots/reliability_prior_robustness" / run.name
+            stage,
+            repo_root() / "out/plots/reliability_prior_robustness" / run.name,
+            recording=str(config["demo_recording"]),
         )
         print(f"plots={plotted} directory={plotted.parent}", flush=True)
     print(f"stage {name} complete: {stage}", flush=True)
@@ -881,6 +919,8 @@ def _pose_worker(task: dict[str, Any]) -> dict[str, str]:
                     int(task["min_valid_points"]),
                     int(task["min_grid_cells"]),
                     table,
+                    source_frame=_optional_int(task.get("source_frame")),
+                    source_sha256=_optional_text(task.get("source_sha256")),
                 )
                 if need_used:
                     operating_used[str(method["name"])] = guarded["used_indexes"]
@@ -917,6 +957,8 @@ def _pose_worker(task: dict[str, Any]) -> dict[str, str]:
                     int(task["min_valid_points"]),
                     int(task["min_grid_cells"]),
                     table,
+                    source_frame=_optional_int(task.get("source_frame")),
+                    source_sha256=_optional_text(task.get("source_sha256")),
                 )
                 _store_pose(results[key], guarded)
     truth = truth_trajectory(views)
@@ -1093,6 +1135,9 @@ def _guarded_pose(
     min_valid: int,
     min_cells: int,
     table: dict[str, Any],
+    *,
+    source_frame: int | None = None,
+    source_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Solve one pair. ``used_indexes`` are solver inputs, not RANSAC inliers."""
     source = np.array(
@@ -1124,7 +1169,16 @@ def _guarded_pose(
     trigger = "none"
     if not uses_guard:
         solved = _cached_pose(
-            cache, recording, pair_index, matches, requested, depth_mm, camera, seed
+            cache,
+            recording,
+            pair_index,
+            matches,
+            requested,
+            depth_mm,
+            camera,
+            seed,
+            source_frame=source_frame,
+            source_sha256=source_sha256,
         )
         attempts.append(_attempt("requested", requested, requested_stats, solved.ok))
         branch, trigger, _chosen = resolve_guard(
@@ -1139,7 +1193,16 @@ def _guarded_pose(
         )
     elif precheck != "none":
         solved = _cached_pose(
-            cache, recording, pair_index, matches, fallback, depth_mm, camera, seed
+            cache,
+            recording,
+            pair_index,
+            matches,
+            fallback,
+            depth_mm,
+            camera,
+            seed,
+            source_frame=source_frame,
+            source_sha256=source_sha256,
         )
         branch, trigger, _chosen = resolve_guard(
             uses_guard=True,
@@ -1158,7 +1221,16 @@ def _guarded_pose(
         attempts.append(_attempt("fallback", used, used_stats, solved.ok))
     else:
         solved = _cached_pose(
-            cache, recording, pair_index, matches, requested, depth_mm, camera, seed
+            cache,
+            recording,
+            pair_index,
+            matches,
+            requested,
+            depth_mm,
+            camera,
+            seed,
+            source_frame=source_frame,
+            source_sha256=source_sha256,
         )
         attempts.append(_attempt("requested", requested, requested_stats, solved.ok))
         if solved.ok:
@@ -1166,7 +1238,16 @@ def _guarded_pose(
             used = requested
         else:
             solved = _cached_pose(
-                cache, recording, pair_index, matches, fallback, depth_mm, camera, seed
+                cache,
+                recording,
+                pair_index,
+                matches,
+                fallback,
+                depth_mm,
+                camera,
+                seed,
+                source_frame=source_frame,
+                source_sha256=source_sha256,
             )
             branch, trigger, _chosen = resolve_guard(
                 uses_guard=True,
@@ -1207,6 +1288,18 @@ def _attempt(
     }
 
 
+def _optional_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _optional_text(value: object) -> str | None:
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
 def _cached_pose(
     cache: Path,
     recording: str,
@@ -1216,6 +1309,9 @@ def _cached_pose(
     depth_mm: np.ndarray,
     camera: np.ndarray,
     seed: int,
+    *,
+    source_frame: int | None = None,
+    source_sha256: str | None = None,
 ) -> RelativeStep:
     chosen = np.asarray(indexes, dtype=np.int64)
     coords = np.zeros((len(chosen), 4), dtype=np.float64)
@@ -1238,6 +1334,8 @@ def _cached_pose(
         depth_mm=np.asarray(depth_mm, dtype=np.float64),
         camera=np.asarray(camera, dtype=np.float64),
     )
+    if source_sha256:
+        token = hashlib.sha256(f"{token}|{source_frame}|{source_sha256}".encode()).hexdigest()
     path = cache / f"{token}.npz"
     if path.is_file():
         with np.load(path) as archive:
@@ -2299,6 +2397,7 @@ def _common_task(
         "min_valid_points": int(config["min_valid_points"]),
         "min_grid_cells": int(config["min_grid_cells"]),
         "jobs": int(args.jobs),
+        **cache_identity(config, recording),
     } | {"frame_limit": view_count if profile_limit is None else profile_limit}
 
 
@@ -2731,6 +2830,11 @@ def _folds(recordings: Sequence[str]) -> list[dict[str, Any]]:
 def _sources(
     args: argparse.Namespace, loop: dict[str, Any], profile: dict[str, Any], dry_run: bool
 ) -> list[dict[str, object]]:
+    override = getattr(args, "source_override", None)
+    if isinstance(override, dict) and override.get("mode") == "source-frames":
+        extract = getattr(args, "extract_root", None)
+        root = Path(extract) if extract else repo_root() / "out" / "extract"
+        return resolve_execution_sources(list(override["sources"]), root)
     root = repo_root()
     rows = assigned_loop_sources(
         loop,
@@ -2784,7 +2888,13 @@ def _sequence_directory(
     )
 
 
-def _schedule(config_path: Path, loop_path: Path, weight_path: Path, frozen_path: Path) -> str:
+def _schedule(
+    config_path: Path,
+    loop_path: Path,
+    weight_path: Path,
+    frozen_path: Path,
+    fingerprint: dict[str, Any] | None = None,
+) -> str:
     root = repo_root()
     code = code_digest(
         (
@@ -2808,11 +2918,12 @@ def _schedule(config_path: Path, loop_path: Path, weight_path: Path, frozen_path
             "opencv": cv2.__version__,
             "calibration": np.asarray(COLOR.matrix(), dtype=np.float64).tobytes().hex(),
             "solver": SOLVER_ID,
+            **({} if fingerprint is None else {"sources": fingerprint}),
         }
     )
 
 
-def _validate(config: dict[str, Any]) -> None:
+def _validate(config: dict[str, Any], *, allow_recording_override: bool = False) -> None:
     primary = next(row for row in config["matrix"] if row["name"] == "primary")
     if (
         primary["pattern"] != "clustered_coherent"
@@ -2829,7 +2940,7 @@ def _validate(config: dict[str, Any]) -> None:
         or list(full["check_pairs"]) != [0, 15, 45, 75, 105]
     ):
         raise FeatureError("the full profile does not match the declared budget")
-    if list(full["recordings"]) != list(FULL_RECORDINGS):
+    if not allow_recording_override and list(full["recordings"]) != list(FULL_RECORDINGS):
         raise FeatureError("the full profile recordings changed")
     if int(config["min_valid_points"]) != 20 or int(config["min_grid_cells"]) != 6:
         raise FeatureError("the guard floors are fixed")
@@ -2839,6 +2950,278 @@ def _validate(config: dict[str, Any]) -> None:
         or int(config["max_iterations"]) != 40
     ):
         raise FeatureError("the rotation search caps are fixed")
+
+
+def _require_repair_parent(parent_stage: Path | None, config: dict[str, Any]) -> None:
+    if parent_stage is None:
+        raise FeatureError(
+            "repair with a new recording needs --parent-stage whose decision covers those sources"
+        )
+    config["bound_parent"] = _load_repair_parent(parent_stage, config)
+
+
+def _load_repair_parent(parent_stage: Path, config: dict[str, Any]) -> dict[str, Any]:
+    parent_path = parent_stage if parent_stage.is_absolute() else repo_root() / parent_stage
+    decision_path = parent_path / "decision.json" if parent_path.is_dir() else parent_path
+    if not decision_path.is_file():
+        raise FeatureError(f"parent decision is missing: {decision_path}")
+    decision = _object(json.loads(decision_path.read_text(encoding="utf-8")))
+    policy = decision.get("policy")
+    if not isinstance(policy, dict):
+        raise FeatureError(f"parent decision has no policy: {decision_path}")
+    _require_parent_policy(_object(policy))
+    requested = [str(item) for item in config["profiles"]["repair"]["recordings"]]
+    covered = {str(item) for item in decision.get("recordings", [])}
+    missing = sorted(set(requested) - covered)
+    if missing:
+        raise FeatureError(f"parent stage does not cover {missing}. It covers {sorted(covered)}.")
+    _require_parent_frames(decision, config, decision_path)
+    cache_run = _parent_pose_cache(decision_path)
+    provenance = {
+        "decision_sha256": hashlib.sha256(decision_path.read_bytes()).hexdigest(),
+        "policy_id": str(policy["policy_id"]),
+        "policy_sha256": hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest(),
+        "pose_cache": str(cache_run),
+    }
+    return {
+        "decision_path": str(decision_path),
+        "policy": policy,
+        "policy_id": str(policy["policy_id"]),
+        "pose_cache_run": str(cache_run),
+        "history_stage": str(decision_path.parent),
+        "provenance": provenance,
+    }
+
+
+def _require_parent_policy(policy: dict[str, Any]) -> None:
+    for key in ("spatial", "deformation", "temporal", "persistence", "residual"):
+        value = float(policy[key])
+        if not math.isfinite(value):
+            raise FeatureError(f"parent policy {key} is not finite")
+    threshold = float(policy["threshold"])
+    retain = float(policy["retain"])
+    if not 0.0 <= threshold <= 1.0 or not 0.0 < retain <= 1.0:
+        raise FeatureError("parent policy threshold or retain is out of range")
+    if not str(policy.get("policy_id", "")):
+        raise FeatureError("parent policy has no policy_id")
+
+
+def _require_parent_frames(
+    decision: dict[str, Any], config: dict[str, Any], decision_path: Path
+) -> None:
+    override = config.get("source_override")
+    requested: list[dict[str, Any]] = []
+    if isinstance(override, dict) and override.get("mode") == "source-frames":
+        requested = [item for item in override["sources"] if isinstance(item, dict)]
+    parent_sources = decision.get("sources")
+    if not requested:
+        if isinstance(parent_sources, list):
+            raise FeatureError(
+                "parent records explicit source frames, so this repair must pass "
+                "matching --source values"
+            )
+        return
+    if not isinstance(parent_sources, list):
+        frames = ", ".join(str(item["source_frame"]) for item in requested)
+        raise FeatureError(
+            f"parent decision does not record source frame {frames}; "
+            "a matching recording name is not enough"
+        )
+    available = {
+        (str(item["recording"]), int(item["source_frame"])): str(item.get("sha256", ""))
+        for item in parent_sources
+        if isinstance(item, dict)
+    }
+    for item in requested:
+        key = (str(item["recording"]), int(item["source_frame"]))
+        if key not in available:
+            raise FeatureError(f"parent {decision_path} does not cover {key[0]} frame {key[1]}")
+        if available[key] and available[key] != str(item["sha256"]):
+            raise FeatureError(f"parent source hash does not match {key[0]} frame {key[1]}")
+
+
+def _parent_pose_cache(decision_path: Path) -> Path:
+    candidates = [decision_path.parent.parent / "pose_cache", decision_path.parent / "pose_cache"]
+    for cache in candidates:
+        if cache.is_dir() and any(cache.glob("*.npz")):
+            return cache.parent
+    raise FeatureError(
+        f"parent has no pose cache beside {decision_path}; refusing before pose estimation"
+    )
+
+
+def _repair_plan(config: dict[str, Any]) -> dict[str, Any]:
+    bound = config.get("bound_parent")
+    if isinstance(bound, dict):
+        return bound
+    source = _resolve(Path(str(config["repair_source"])))
+    return {
+        "decision_path": "",
+        "pose_cache_run": str(source),
+        "history_stage": str(source / "full"),
+        "provenance": None,
+    }
+
+
+def _repair_inputs(plan: dict[str, Any], policy: Policy) -> dict[str, Any]:
+    return {
+        "decision_path": plan.get("decision_path", ""),
+        "pose_cache_run": plan.get("pose_cache_run", ""),
+        "history_stage": plan.get("history_stage", ""),
+        "provenance": plan.get("provenance"),
+        "policy": policy.as_dict(),
+        "sources": plan.get("sources", []),
+        "smoke_recording": plan.get("smoke_recording", ""),
+        "smoke_frame_limit": plan.get("smoke_frame_limit"),
+        "smoke_conditions": plan.get("smoke_conditions", []),
+    }
+
+
+def _compose_repair_plan(
+    args: argparse.Namespace, config: dict[str, Any], loop: dict[str, Any], policy: Policy
+) -> dict[str, Any]:
+    profile = _object(config["profiles"]["repair"])
+    sources = _sources(args, loop, profile, True)
+    smoke = _resolve_smoke_recording(profile, sources, getattr(args, "smoke_recording", None))
+    plan = dict(_repair_plan(config))
+    plan["sources"] = [
+        {
+            "recording": str(row["recording"]),
+            "frame": _source_frame(row["frame"]),
+            "sha256": str(row["sha256"]),
+        }
+        for row in sources
+    ]
+    plan["smoke_recording"] = smoke
+    plan["smoke_frame_limit"] = int(profile["smoke_frame_limit"])
+    plan["smoke_conditions"] = [str(item) for item in profile["smoke_conditions"]]
+    plan["policy_id"] = policy.policy_id
+    return plan
+
+
+def _source_frame(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise FeatureError(f"source frame {value!r} must be an integer")
+    return value
+
+
+def _resolve_smoke_recording(
+    profile: dict[str, Any], sources: list[dict[str, object]], explicit: str | None
+) -> str:
+    available: list[str] = []
+    for row in sources:
+        name = str(row["recording"])
+        if name not in available:
+            available.append(name)
+    if explicit:
+        if explicit not in available:
+            raise FeatureError(
+                f"smoke recording {explicit} is not one of the selected sources {available}"
+            )
+        return explicit
+    historical = str(profile["smoke_recording"])
+    if historical in available:
+        return historical
+    if len(available) == 1:
+        return available[0]
+    raise FeatureError(
+        f"smoke recording {historical} is not in {available}; pass --smoke-recording"
+    )
+
+
+def _dispatch_smoke(
+    args: argparse.Namespace,
+    config: dict[str, Any],
+    loop: dict[str, Any],
+    schedule: str,
+    stage: Path,
+    run: Path,
+    sequences: dict[str, str],
+    conditions: list[dict[str, Any]],
+    methods: list[dict[str, Any]],
+    plan: dict[str, Any],
+) -> None:
+    recording = str(plan["smoke_recording"])
+    if recording not in sequences:
+        raise FeatureError(
+            f"smoke recording {recording} has no sequence. "
+            f"Selected sources are {sorted(sequences)}."
+        )
+    _pose_matrix(
+        args,
+        config,
+        loop,
+        schedule,
+        stage,
+        run,
+        {recording: sequences[recording]},
+        conditions,
+        methods,
+        int(plan["smoke_frame_limit"]),
+        "sobol-0074-guard",
+    )
+
+
+def _historical_smoke(config: dict[str, Any], recording: str) -> bool:
+    override = config.get("source_override")
+    if isinstance(override, dict) and override.get("mode") == "source-frames":
+        return False
+    return recording == "20260926_102608b"
+
+
+def _fallback_acceptance(
+    stage: Path, recording: str, view_count: int, *, historical: bool
+) -> dict[str, Any]:
+    invariants = _fallback_invariants(stage, recording, view_count)
+    if not historical:
+        return {
+            "status": "not_applicable",
+            "reason": (
+                "the historical 102608b primary 0.5 fallback rate does not apply to this source"
+            ),
+            "invariants": invariants,
+        }
+    _require_fallback_split(stage, recording, view_count)
+    return {
+        "status": "checked",
+        "reason": "historical 102608b primary 0.5",
+        "invariants": invariants,
+    }
+
+
+def _fallback_invariants(stage: Path, recording: str, view_count: int) -> str:
+    payload = _case_metrics(stage, recording, "primary", 0.5, view_count, "sobol-0074-guard")
+    for frame in payload["frames"]:
+        if int(frame["frame"]) == 0 or frame["branch"] != "fallback":
+            continue
+        if abs(float(frame["used_kept_fraction"]) - 1.0) > 1e-12:
+            raise FeatureError("fallback used set is not the full candidate list")
+        if int(frame["used_injected_rejected"]) != 0:
+            raise FeatureError("fallback used set still rejects an injected point")
+    return "checked"
+
+
+def _bind_execution_sources(
+    args: argparse.Namespace, config: dict[str, Any], sources: list[dict[str, object]]
+) -> None:
+    override = getattr(args, "source_override", None)
+    remember_execution_sources(
+        config,
+        sources,
+        bind=isinstance(override, dict) and override.get("mode") == "source-frames",
+    )
+
+
+def _print_sources(
+    args: argparse.Namespace, loop: dict[str, Any], config: dict[str, Any], profiles: list[str]
+) -> None:
+    for name in profiles:
+        profile = _object(_object(config["profiles"])[name])
+        for row in _sources(args, loop, profile, True):
+            print(
+                f"source recording={row['recording']} frame={row['frame']} sha256={row['sha256']}",
+                flush=True,
+            )
 
 
 def _print_repair_cost(config: dict[str, Any], loop: dict[str, Any]) -> None:
@@ -2861,14 +3244,30 @@ def _run_repair(
     run: Path,
     schedule: str,
 ) -> None:
+    policy = _repair_policy(config)
+    plan = _compose_repair_plan(args, config, loop, policy)
+    if args.dry_run:
+        print(
+            f"repair_parent={plan['decision_path']} policy_id={policy.policy_id} "
+            f"spatial={policy.spatial:.6f} cache={plan['pose_cache_run']} "
+            f"smoke_recording={plan['smoke_recording']}",
+            flush=True,
+        )
+        if args.out is not None:
+            stage = run / "repair"
+            stage.mkdir(parents=True, exist_ok=True)
+            _write_json(stage / "repair_inputs.json", _repair_inputs(plan, policy))
+        return
     profile = _object(config["profiles"]["repair"])
     stage = run / "repair"
     if args.force and stage.exists():
         _clear(stage)
     stage.mkdir(parents=True, exist_ok=True)
-    copied = _reuse_pose_cache(run, _resolve(Path(str(config["repair_source"]))))
+    _write_json(stage / "repair_inputs.json", _repair_inputs(plan, policy))
+    copied = _reuse_pose_cache(run, Path(str(plan["pose_cache_run"])))
     print(f"reused_pose_files={copied}", flush=True)
     sources = _sources(args, loop, profile, False)
+    _bind_execution_sources(args, config, sources)
     sequences = {
         str(source["recording"]): _sequence_directory(loop, config, source, args)
         for source in sources
@@ -2894,25 +3293,20 @@ def _run_repair(
     else:
         print("correction gate did not expand; full paths stay on the nominal prior", flush=True)
     methods = _repair_methods(policy, frozen)
-    smoke_count = int(profile["smoke_frame_limit"])
-    smoke_recording = str(profile["smoke_recording"])
     smoke_conditions = _repair_subset(
         conditions, [str(name) for name in profile["smoke_conditions"]], profile["smoke_priors"]
     )
-    _pose_matrix(
-        args,
-        config,
-        loop,
-        schedule,
-        stage,
-        run,
-        {smoke_recording: sequences[smoke_recording]},
-        smoke_conditions,
-        methods,
-        smoke_count,
-        "sobol-0074-guard",
+    _dispatch_smoke(
+        args, config, loop, schedule, stage, run, sequences, smoke_conditions, methods, plan
     )
-    _require_fallback_split(stage, smoke_recording, smoke_count)
+    historical_smoke = _historical_smoke(config, str(plan["smoke_recording"]))
+    fallback = _fallback_acceptance(
+        stage,
+        str(plan["smoke_recording"]),
+        int(plan["smoke_frame_limit"]),
+        historical=historical_smoke,
+    )
+    _write_json(stage / "fallback_acceptance.json", fallback)
     _pose_matrix(
         args,
         config,
@@ -2929,7 +3323,7 @@ def _run_repair(
     _oracle_matrix(args, config, loop, schedule, stage, sequences, conditions, policy, profile)
     _merge_tables(stage, view_count)
     _require_same_budget(stage, view_count)
-    history = _history_delta(stage, _resolve(Path(str(config["repair_source"])) / "full"))
+    history = _history_delta(stage, Path(str(plan["history_stage"])))
     _write_json(stage / "history_delta.json", history)
     robust, completion, _worst, _mean = _method_eligibility(
         stage, "sobol-0074-guard", recordings, conditions, view_count
@@ -2967,6 +3361,11 @@ def _run_repair(
                 "gate. An unestimable weighted step is not treated as convergence."
             ),
             "history_max_abs_rmse_m": history["max_abs_rmse_m"],
+            "repair_parent": plan.get("provenance"),
+            "smoke_recording": plan.get("smoke_recording"),
+            "sources": plan.get("sources"),
+            "fallback_acceptance": fallback,
+            "history_status": history.get("status", "compared"),
         },
     )
     _write_repair_report(stage, schedule, gates, history)
@@ -2975,7 +3374,7 @@ def _run_repair(
     destination = repo_root() / "out/plots/reliability_prior_robustness" / run.name
     if "prior-91adebc541e5" in str(destination):
         raise FeatureError("refusing to overwrite the historical prior-robustness figures")
-    video = plot_stage(stage, destination)
+    video = plot_stage(stage, destination, recording=str(config["demo_recording"]))
     print(f"plots={video} directory={destination}", flush=True)
     print(f"repair status={status} method=sobol-0074-guard", flush=True)
 
@@ -3014,6 +3413,11 @@ def _repair_subset(
 
 
 def _repair_policy(config: dict[str, Any]) -> Policy:
+    bound = config.get("bound_parent")
+    if isinstance(bound, dict):
+        document = dict(_object(bound["policy"]))
+        document.setdefault("origin", "parent")
+        return _policy_from(document)
     path = _resolve(Path(str(config["repair_fold"])))
     document = _object(json.loads(path.read_text(encoding="utf-8")))
     found: Policy | None = None
@@ -3135,7 +3539,16 @@ def _require_same_budget(stage: Path, view_count: int) -> None:
 
 
 def _history_delta(stage: Path, source_stage: Path) -> dict[str, Any]:
-    old_rows = list(csv.DictReader((source_stage / "cases.csv").open(newline="", encoding="utf-8")))
+    source_cases = source_stage / "cases.csv"
+    if not source_cases.is_file():
+        return {
+            "status": "not_applicable",
+            "reason": "the parent stage has no cases.csv to compare",
+            "max_abs_rmse_m": None,
+            "differences": [],
+            "difference_count": 0,
+        }
+    old_rows = list(csv.DictReader(source_cases.open(newline="", encoding="utf-8")))
     new_rows = list(csv.DictReader((stage / "cases.csv").open(newline="", encoding="utf-8")))
     methods = {"unfiltered", FROZEN_ID, f"{FROZEN_ID}-guard", "sobol-0074-guard"}
     conditions = {"clean", "primary", "scattered"}
@@ -3149,6 +3562,16 @@ def _history_delta(stage: Path, source_stage: Path) -> dict[str, Any]:
 
     old = index(old_rows)
     new = index(new_rows)
+    if not any(key in new for key in old):
+        return {
+            "status": "not_applicable",
+            "reason": (
+                "no shared recording rows; historical RMSE is not a requirement for this source"
+            ),
+            "max_abs_rmse_m": None,
+            "differences": [],
+            "difference_count": 0,
+        }
     deltas: list[dict[str, Any]] = []
     maximum = 0.0
     for key, previous in old.items():
@@ -3166,7 +3589,12 @@ def _history_delta(stage: Path, source_stage: Path) -> dict[str, Any]:
         maximum = max(maximum, delta)
         if delta > 1e-9:
             deltas.append({"key": list(key), "abs_rmse_m": delta})
-    return {"max_abs_rmse_m": maximum, "differences": deltas[:20], "difference_count": len(deltas)}
+    return {
+        "status": "compared",
+        "max_abs_rmse_m": maximum,
+        "differences": deltas[:20],
+        "difference_count": len(deltas),
+    }
 
 
 def _oracle_matrix(

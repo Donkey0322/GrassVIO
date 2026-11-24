@@ -452,8 +452,7 @@ def aligned_overview(folder: Path, destination: Path) -> list[Path]:
         f"{recording}\ncamera frame of frame {coordinate}; IMU aligned to SIFT RGB-D",
         fontsize=12,
     )
-    fig.text(0.5, 0.01, "\n".join(textwrap.wrap(footer, 110)), ha="center", va="bottom", fontsize=8)
-    fig.tight_layout(rect=(0, 0.08, 1, 0.90))
+    fig.tight_layout(rect=(0, 0.0, 1, 0.90))
     fig.savefig(output, dpi=160)
     plt.close(fig)
     print(f"recording: {recording}")
@@ -576,8 +575,6 @@ def loop_overview(folder: Path, destination: Path, labels: Path | None) -> list[
     _draw_overview(
         output,
         recording,
-        subtitle,
-        footer,
         drawn_visual,
         drawn_imu,
         revisits,
@@ -585,6 +582,7 @@ def loop_overview(folder: Path, destination: Path, labels: Path | None) -> list[
         reason,
     )
     print(f"recording: {recording}")
+    print(subtitle)
     print(f"common start frame: {common if imu else 'unavailable'}")
     print(f"last frame: {last}")
     print(footer)
@@ -596,8 +594,6 @@ def loop_overview(folder: Path, destination: Path, labels: Path | None) -> list[
 def _draw_overview(
     output: Path,
     recording: str,
-    subtitle: str,
-    footer: str,
     visual: list[tuple[int, np.ndarray]],
     imu: list[tuple[int, np.ndarray]],
     revisits: list[int],
@@ -606,14 +602,12 @@ def _draw_overview(
 ) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(12.6, 6.8))
     fig.suptitle(recording, fontsize=16, y=0.98)
-    fig.text(0.5, 0.925, subtitle, ha="center", va="center", fontsize=11)
     if imu:
         _draw_pair(axes[0], visual, imu)
     else:
         _draw_missing(axes[0], reason)
     _draw_vo_detail(axes[1], visual, revisits, last)
-    fig.text(0.5, 0.02, footer, ha="center", va="center", fontsize=11)
-    fig.tight_layout(rect=(0.0, 0.08, 1.0, 0.90))
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=160)
     plt.close(fig)

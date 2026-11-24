@@ -104,13 +104,30 @@ def _draw_example(payload: dict[str, Any], destination: Path, stem: str) -> None
             xytext=(start[0] - x0, start[1] - y0),
             arrowprops={"arrowstyle": "->", "color": "#111827", "lw": 0.8},
         )
-    axis.set_title(str(payload["statement"]), fontsize=9)
+    axis.set_title(_example_title(payload), fontsize=9)
     axis.legend(loc="upper right")
     axis.set_xlim(0, crop.shape[1])
     axis.set_ylim(crop.shape[0], 0)
     figure.tight_layout()
     figure.savefig(destination / f"{stem}.png", dpi=140)
     plt.close(figure)
+
+
+def _example_title(payload: dict[str, Any]) -> str:
+    identity: list[str] = []
+    for key in ("recording", "source_recording"):
+        if payload.get(key):
+            identity.append(str(payload[key]))
+            break
+    frame = payload.get("frame", payload.get("source_frame"))
+    if frame not in (None, ""):
+        identity.append(f"frame {frame}")
+    pattern = payload.get("pattern") or payload.get("contamination")
+    if pattern:
+        identity.append(str(pattern))
+    if not identity:
+        return "Injected correspondence offsets"
+    return "Injected correspondence offsets (" + ", ".join(identity) + ")"
 
 
 def _draw_trajectories(path: Path, destination: Path) -> None:

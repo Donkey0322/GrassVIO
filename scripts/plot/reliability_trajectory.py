@@ -330,12 +330,8 @@ def _draw_retention(rows: list[dict[str, str]], stem: Path) -> list[Path]:
                         va="center",
                         fontsize=7,
                     )
-    figure.suptitle(
-        "Position error only, in mm. The same zero-centered scale is used in every panel. "
-        "Negative means the filtered path is closer to ground truth.",
-        fontsize=9,
-    )
-    figure.tight_layout(rect=(0.0, 0.0, 0.92, 0.88))
+    figure.suptitle("Position error difference", fontsize=9)
+    figure.tight_layout(rect=(0.0, 0.0, 0.92, 0.94))
     if image is not None:
         figure.colorbar(
             image,

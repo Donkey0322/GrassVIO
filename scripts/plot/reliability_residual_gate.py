@@ -19,6 +19,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
+from matplotlib.lines import Line2D
 
 from channels.rgbd.method.errors import FeatureError
 from extract.repo import repo_root
@@ -126,7 +127,7 @@ def _distributions(rows: list[dict[str, str]], path: Path, threshold: float) -> 
     figure.legend(
         handles, labels, loc="lower center", ncol=5, frameon=False, bbox_to_anchor=(0.5, 0.0)
     )
-    figure.suptitle("Clean and injected residuals, fraction 0.65, seed 11. Counts are summed.")
+    figure.suptitle("Clean and injected residuals, fraction 0.65, seed 11")
     figure.tight_layout(rect=(0, 0.06, 1, 0.96))
     figure.savefig(path, dpi=140)
     plt.close(figure)
@@ -218,7 +219,7 @@ def _direction(rows: list[dict[str, str]], path: Path, threshold: float) -> None
     figure.legend(
         handles, labels, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.5, 0.0)
     )
-    figure.suptitle("Coherent 6 px offset. Seeds 11 and 22 use opposite directions.")
+    figure.suptitle("Coherent 6 px offset, seeds 11 and 22")
     figure.tight_layout(rect=(0, 0.06, 1, 0.96))
     figure.savefig(path, dpi=140)
     plt.close(figure)
@@ -303,8 +304,21 @@ def _tradeoff(rows: list[dict[str, str]], path: Path, threshold: float) -> None:
         axis.grid(True, linewidth=0.3)
     axes[0].set_ylabel("equal-recording injected rejection")
     handles, labels = axes[1].get_legend_handles_labels()
+    handles.append(
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            color="none",
+            markerfacecolor="white",
+            markeredgecolor="black",
+            markersize=6,
+            linestyle="None",
+        )
+    )
+    labels.append(f"Threshold = {threshold:.2f} px")
     figure.legend(handles, labels, loc="lower center", ncol=3, frameon=False, fontsize=8)
-    figure.suptitle(f"Seed 11 evaluation curves. Dots are the shared {threshold:.2f} px threshold.")
+    figure.suptitle("Seed 11 evaluation curves")
     figure.tight_layout(rect=(0, 0.16, 1, 0.96))
     figure.savefig(path, dpi=140)
     plt.close(figure)

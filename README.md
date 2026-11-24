@@ -62,7 +62,9 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `align` | `scripts.analysis.visual_inertial.align` | `out/analysis/visual_inertial/alignment/<recording>/` |
 | `compare-motion` | `scripts.analysis.visual_inertial.compare_pairs` | `out/analysis/visual_inertial/compare_pairs/<run>/` |
 | `compare-trajectories` | `scripts.analysis.visual_inertial.compare_trajectories` | `out/analysis/visual_inertial/compare_trajectories/` |
+| `motion-comparison` | `scripts.analysis.visual_inertial.motion_comparison` | the directory passed to `--out` |
 | `wind-trajectory` | `scripts.analysis.visual_inertial.wind_trajectory` | `out/analysis/visual_inertial/wind_trajectory/` |
+| `real-wind-comparison` | `scripts.analysis.visual_inertial.real_wind_comparison` | `out/analysis/visual_inertial/real_wind_comparison/<recording>/<run>/` |
 | `simulate-motion` | `scripts.analysis.rgbd.simulate_motion` | the directory passed to `--out` |
 | `openvins-export` | `scripts.analysis.openvins.export` | `out/openvins/<recording>/` |
 | `openvins-replay` | `scripts.analysis.openvins.replay` | ROS 2 topics; no file output |
@@ -74,6 +76,7 @@ Every task is `poe <task>` or the same `python -m` module. Extra arguments are f
 | `plot-benchmark` | `scripts.plot.benchmark` | `--out` |
 | `plot-motion` | `scripts.plot.motion` | beside `--input`, or `--out` |
 | `plot-trajectory` | `scripts.plot.trajectory` | beside `--input`, or `--out` |
+| `plot-real-wind-comparison` | `scripts.plot.real_wind_comparison` | `out/plots/visual_inertial/real_wind_comparison/<recording>/<run>/` |
 | `plot-reliability` | `scripts.plot.reliability` | beside `--input`, or `--out` |
 | `plot-reliability-tuning` | `scripts.plot.reliability_tuning` | `--out` |
 | `plot-reliability-trajectory` | `scripts.plot.reliability_trajectory` | `--out` |
@@ -328,6 +331,39 @@ python -m scripts.analysis.rgbd.trajectory.synthetic_loop --out out/analysis/rgb
 
 Commit code, tests, documentation, `report/` sources, and `data/recording_labels/`. Do not
 commit `data/*.db3` or anything under `out/`.
+
+## Figure notes
+
+Figures keep the title, axis labels, units, legend, and short objective markers such as
+frame numbers, `n=`, `Unavailable`, and `Threshold = x.xx px`. The notes below are not drawn.
+
+`IMU (RGB-D fitted)` is an offline fit to SIFT RGB-D poses. It is not ground truth.
+`IMU (v0 = 0 m/s)` starts at zero velocity. In the gravity-aligned local world frame, Z is up,
+the origin is the anchor frame, and yaw follows the camera heading. The detail view draws
+RGB-D VO and the fitted IMU; the main world figure includes the zero-velocity IMU.
+
+On a real-wind trajectory, thick line segments are the reviewed wind frames. The wind-segment
+plot uses the same world rotation and zeros each series at its first sample in that span.
+Agreement between the fitted IMU and RGB-D is not an independent accuracy check. The same
+limit applies to the full-sequence compensation fit described under IMU drift.
+
+Simulation path panels keep equal metre scale. A constant camera height is a property of the
+rendered world, and the x-z panel is not a zoom. On the square control, true rotation is zero
+and side displacement is piecewise constant. A case whose saved `selection_status` is
+`no_supported_filtering_policy` remains a reference in the case table; that status is not a
+figure title. Joint-search recording grids use one shared scale inside each recording.
+Position-difference heatmaps use filtered minus unfiltered position median, in millimetres;
+negative means the filtered path is closer to ground truth.
+
+Residual-gate histograms sum counts. Seeds 11 and 22 use opposite injection directions.
+Marked dots are the shared residual threshold. A corruption example shows the original RGB
+frame; each arrow is a coordinate offset, not a new image. If a match table has no inlier
+column, the preview draws every saved match. OpenVINS traces start after initialization,
+while raw IMU and visual traces cover the recording. OpenVINS compensates translation only;
+rotation stays the GrassVIO visual-inertial fit, and OpenVINS rotation compensation is not
+used. Ranking bars are OpenVINS-to-visual alignment RMSE. Diagnostic sample counts stay in
+the tables, with `n=` on the chart when a bar needs it. Trajectory last-frame distances,
+initialization, and labeled-revisit gaps are printed by the trajectory CLI.
 
 ## Checks
 

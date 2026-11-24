@@ -23,6 +23,7 @@ class CameraGravityVectorTests(unittest.TestCase):
             first_accel_timestamp_ns=1_045_000_000,
             rest_start_s=0.040,
             rest_end_s=0.080,
+            assume_initial_rest=True,
         )
         frame0 = [row for row in rows if row["frame"] == "0"]
         frame2 = [row for row in rows if row["frame"] == "2"]

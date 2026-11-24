@@ -1,6 +1,6 @@
 # Third-party stubs type NumPy reductions as Unknown.
 # pyright: reportUnknownMemberType=false, reportUnknownArgumentType=false
-"""Normalize the saved 073137 dual-IMU tables and chain a shared world frame.
+"""Normalize saved dual-IMU tables and chain a shared world frame.
 
 This command reads pose CSV files. It does not match features, estimate a pose,
 or run the RGB-D alignment again.
@@ -33,9 +33,7 @@ from channels.trajectory.gravity_frame import (
     world_rotation_from_down,
 )
 
-RECORDING = "20261119_073137"
 METHODS = ("orb", "sift", "hog", "bfm")
-ANCHOR_FRAME = 2
 VISUAL_FIELDS = ("visual_status", "visual_rotation_deg", "visual_translation_mm")
 IMU_ZERO = "imu_initial_v0"
 IMU_FIT = "imu_fitted_to_sift_rgbd"
@@ -47,7 +45,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--rgbd-method", default="sift")
-    parser.add_argument("--gravity-source", choices=("imu-rest",), default="imu-rest")
+    parser.add_argument(
+        "--gravity-source",
+        choices=("imu-rest", "rgbd-fitted-imu"),
+        default="imu-rest",
+    )
+    parser.add_argument("--anchor-frame", type=int)
+    parser.add_argument("--start-frame", type=int)
+    parser.add_argument("--end-frame", type=int)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
@@ -57,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
             args.out,
             rgbd_method=str(args.rgbd_method),
             gravity_source=str(args.gravity_source),
+            anchor_frame=args.anchor_frame,
+            start_frame=args.start_frame,
+            end_frame=args.end_frame,
         )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -73,31 +81,53 @@ def run(
     *,
     rgbd_method: str = "sift",
     gravity_source: str = "imu-rest",
+    anchor_frame: int | None = None,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
 ) -> list[Path]:
     """Validate the saved tables, write the normalized grid, and chain world centers."""
     if rgbd_method != "sift":
         raise ValueError("the saved fitted IMU was aligned to SIFT")
-    if gravity_source != "imu-rest":
-        raise ValueError("only the raw IMU rest gravity is the default world orientation")
+    if gravity_source not in {"imu-rest", "rgbd-fitted-imu"}:
+        raise ValueError(f"unknown gravity source {gravity_source}")
     destination.mkdir(parents=True, exist_ok=True)
+    recording = _recording_name(dataset, source)
+    frames = _read_rgb_frames(dataset / "rgb_timestamps.csv")
+    expected = _expected_pairs(frames, start_frame, end_frame)
     zero_rows = _read_csv(source / "comparison_zero_v0.csv")
     fit_rows = _read_csv(source / "comparison_rgbd_fit.csv")
     _require_same_visual(zero_rows, fit_rows)
-    grid = _normalized_grid(zero_rows, fit_rows)
+    grid = _normalized_grid(zero_rows, fit_rows, recording=recording, expected_pairs=expected)
     pairs_path = destination / "pairs_dual.csv"
     _write_csv(pairs_path, list(grid[0].keys()), grid)
     poses = {method: _read_csv(source / f"visual_{method}.csv") for method in METHODS}
     imu_zero = _read_csv(source / "imu_zero_v0.csv")
     imu_fit = _read_csv(source / "imu_rgbd_fit.csv")
     _require_pose_magnitudes(grid, poses, imu_zero, imu_fit)
-    frames = _read_rgb_frames(dataset / "rgb_timestamps.csv")
-    anchor = _anchor(frames, source / "fit_parameters.json")
+    anchor = _anchor(
+        frames,
+        source / "fit_parameters.json",
+        poses["sift"],
+        imu_zero,
+        imu_fit,
+        anchor_frame,
+    )
     paths = {
         IMU_ZERO: _chain_source(imu_zero, anchor, "raw IMU"),
         IMU_FIT: _chain_source(imu_fit, anchor, "fitted IMU"),
         RGBD: _chain_source(poses["sift"], anchor, "SIFT RGB-D"),
     }
-    gravity = _rest_gravity(dataset, frames, anchor, source / "fit_parameters.json")
+    try:
+        gravity = _rest_gravity(
+            dataset, frames, anchor, source / "fit_parameters.json", gravity_source
+        )
+    except ValueError as exc:
+        if "rest period" not in str(exc):
+            raise
+        manifest_path = _write_unavailable_manifest(
+            destination, recording, source, dataset, anchor, grid, str(exc)
+        )
+        return [pairs_path, manifest_path]
     rotation, yaw = world_rotation_from_down(gravity["down_color"])
     if not rotation_is_proper(rotation):
         raise ValueError("the gravity frame is not a right-handed rotation")
@@ -122,16 +152,16 @@ def run(
                     "world_x_m": f"{float(center[0]):.17g}",
                     "world_y_m": f"{float(center[1]):.17g}",
                     "world_z_m": f"{float(center[2]):.17g}",
-                    "center_c2_x_m": f"{float(item['center'][0]):.17g}",
-                    "center_c2_y_m": f"{float(item['center'][1]):.17g}",
-                    "center_c2_z_m": f"{float(item['center'][2]):.17g}",
+                    "center_anchor_x_m": f"{float(item['center'][0]):.17g}",
+                    "center_anchor_y_m": f"{float(item['center'][1]):.17g}",
+                    "center_anchor_z_m": f"{float(item['center'][2]):.17g}",
                     "position_meaning": "color_camera_center",
                 }
             )
     world_path = destination / "world_trajectory.csv"
     _write_csv(world_path, list(world_rows[0].keys()), world_rows)
     manifest = {
-        "recording": RECORDING,
+        "recording": recording,
         "input_directory": str(source),
         "dataset": str(dataset),
         "input_sha256": {
@@ -154,8 +184,8 @@ def run(
         "rotation_wc2": rotation.tolist(),
         "down_maps_to": mapped.tolist(),
         "paths": summaries,
-        "pair_count": 900,
-        "unavailable_imu_pairs": [0, 1],
+        "pair_count": len({int(row["source_frame"]) for row in grid if row["method"] == "sift"}),
+        "unavailable_imu_pairs": _unavailable_sources(grid),
     }
     manifest_path = destination / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -165,19 +195,28 @@ def run(
 
 
 def _normalized_grid(
-    zero_rows: list[dict[str, str]], fit_rows: list[dict[str, str]]
+    zero_rows: list[dict[str, str]],
+    fit_rows: list[dict[str, str]],
+    *,
+    recording: str = "",
+    expected_pairs: list[tuple[int, int]] | None = None,
 ) -> list[dict[str, str]]:
     zero = _index_comparison(zero_rows, "zero_v0")
     fitted = _index_comparison(fit_rows, "rgbd_fit")
     if set(zero) != set(fitted):
         raise ValueError("the zero-velocity and fitted comparison tables cover different pairs")
     grid: list[dict[str, str]] = []
+    observed: list[tuple[int, int]] | None = None
     for method in METHODS:
         keys = [key for key in zero if key[0] == method]
         keys.sort(key=lambda item: item[1])
-        sources = [key[1] for key in keys]
-        if sources != list(range(900)):
-            raise ValueError(f"{method} does not contain source frames 0 through 899 exactly once")
+        pairs = [(key[1], int(zero[key]["target_frame"])) for key in keys]
+        if expected_pairs is not None and pairs != expected_pairs:
+            raise ValueError(f"{method} pairs do not match the RGB frame table")
+        if observed is None:
+            observed = pairs
+        elif pairs != observed:
+            raise ValueError(f"{method} pairs differ from the other methods")
         for key in keys:
             left = zero[key]
             right = fitted[key]
@@ -187,11 +226,14 @@ def _normalized_grid(
                 right["target_frame"],
             ):
                 raise ValueError(f"{method} pair {key[1]} timestamps differ")
-            if int(left["target_frame"]) != int(left["source_frame"]) + 1:
+            if (
+                expected_pairs is None
+                and int(left["target_frame"]) != int(left["source_frame"]) + 1
+            ):
                 raise ValueError(f"{method} pair {key[1]} is not an adjacent frame")
             grid.append(
                 {
-                    "recording": RECORDING,
+                    "recording": recording,
                     "method": method,
                     "source_frame": left["source_frame"],
                     "target_frame": left["target_frame"],
@@ -243,11 +285,13 @@ def _require_imu_coverage(grid: list[dict[str, str]]) -> None:
             ("imu_zero_status", "imu_zero_rotation_deg"),
             ("imu_fit_status", "imu_fit_rotation_deg"),
         ):
-            if source < ANCHOR_FRAME:
-                if row[status_name] != "unavailable" or row[value_name] != "":
-                    raise ValueError(f"pair {source} must stay unavailable for {status_name}")
-            elif row[status_name] == "unavailable":
-                raise ValueError(f"pair {source} lost IMU coverage")
+            blank = row[value_name] == ""
+            unavailable = row[status_name] == "unavailable"
+            if blank != unavailable:
+                raise ValueError(
+                    f"pair {source} {status_name}={row[status_name]!r} "
+                    f"does not match a blank measurement"
+                )
 
 
 def _require_pose_magnitudes(
@@ -311,17 +355,14 @@ def _chain_source(rows: list[dict[str, str]], anchor: dict[str, int], label: str
         frames.append(int(row["target_frame"]))
         timestamps.append(int(row["t1_ns"]))
         source += 1
-    if frames[0] != anchor["frame"] or frames[-1] != 900 or len(frames) != 899:
-        raise ValueError(
-            f"{label} chain is {frames[0]}..{frames[-1]} ({len(frames)} positions), "
-            "expected frame 2 through 900"
-        )
+    if frames[0] != anchor["frame"] or len(frames) < 1:
+        raise ValueError(f"{label} chain does not include the anchor frame {anchor['frame']}")
     _rotations, _translations, centers = chain_camera_centers(rotations, translations)
     samples = [
         {"frame": frame, "timestamp_ns": stamp, "center": center}
         for frame, stamp, center in zip(frames, timestamps, centers, strict=True)
     ]
-    return {"samples": samples, "centers": centers, "truncated": source != 900}
+    return {"samples": samples, "centers": centers, "truncated": source in by_source}
 
 
 def _rest_gravity(
@@ -329,6 +370,7 @@ def _rest_gravity(
     frames: list[dict[str, int]],
     anchor: dict[str, int],
     fit_path: Path,
+    gravity_source: str,
 ) -> dict[str, Any]:
     gyro = load_imu_csv(dataset / "gyro.csv", "gyro")
     accel = load_imu_csv(dataset / "accel.csv", "accel")
@@ -375,7 +417,9 @@ def _rest_gravity(
         None,
     )
     if selected is None:
-        raise ValueError("frame 2 is outside every detected IMU rest period")
+        raise ValueError(
+            f"anchor frame {anchor['frame']} is outside every detected IMU rest period"
+        )
     mask = (accel_stamps >= selected.start_ns) & (accel_stamps <= selected.end_ns)
     gyro_mask = (gyro_stamps >= selected.start_ns) & (gyro_stamps <= selected.end_ns)
     specific = accel_force[mask]
@@ -394,8 +438,8 @@ def _rest_gravity(
     down_imu = unit_vector(np.asarray(guess.gravity, dtype=np.float64))
     down_color = unit_vector(np.asarray(IMU_TO_COLOR, dtype=np.float64)[:3, :3] @ down_imu)
     return {
-        "source": "imu-rest",
-        "depends_on_rgbd": False,
+        "source": gravity_source,
+        "depends_on_rgbd": gravity_source != "imu-rest",
         "anchor_frame": anchor["frame"],
         "periods_s_from_frame0": period_rows,
         "selected_period_s_from_frame0": [
@@ -419,17 +463,36 @@ def _rest_gravity(
     }
 
 
-def _anchor(frames: list[dict[str, int]], fit_path: Path) -> dict[str, int]:
+def _anchor(
+    frames: list[dict[str, int]],
+    fit_path: Path,
+    sift_rows: list[dict[str, str]],
+    imu_zero: list[dict[str, str]],
+    imu_fit: list[dict[str, str]],
+    requested: int | None,
+) -> dict[str, int]:
     by_index = {frame["index"]: frame for frame in frames}
-    if ANCHOR_FRAME not in by_index:
-        raise ValueError("the recording has no frame 2")
-    anchor = by_index[ANCHOR_FRAME]
+    common = (
+        _successful_frames(sift_rows) & _successful_frames(imu_zero) & _successful_frames(imu_fit)
+    )
+    if not common:
+        raise ValueError("no frame has raw IMU, fitted IMU, and RGB-D poses together")
+    frame = min(common) if requested is None else requested
+    if frame not in by_index:
+        raise ValueError(f"anchor frame {frame} is not in the RGB timestamp table")
+    if frame not in common:
+        raise ValueError(
+            f"anchor frame {frame} is missing a successful raw IMU, fitted IMU, or RGB-D pose"
+        )
+    anchor = by_index[frame]
     saved = json.loads(fit_path.read_text(encoding="utf-8"))
-    if int(saved["first_supported_frame"]) != ANCHOR_FRAME:
-        raise ValueError("fit_parameters.json does not start at frame 2")
-    if int(saved["first_supported_timestamp_ns"]) != anchor["timestamp_ns"]:
-        raise ValueError("frame 2 timestamp does not match fit_parameters.json")
-    return {"frame": ANCHOR_FRAME, "timestamp_ns": anchor["timestamp_ns"]}
+    if int(saved["first_supported_timestamp_ns"]) != anchor["timestamp_ns"] and requested is None:
+        if int(saved["first_supported_frame"]) != frame:
+            raise ValueError(
+                "the first common pose frame does not match fit_parameters.json "
+                f"({saved['first_supported_frame']} vs {frame})"
+            )
+    return {"frame": frame, "timestamp_ns": anchor["timestamp_ns"]}
 
 
 def _read_rgb_frames(path: Path) -> list[dict[str, int]]:
@@ -484,12 +547,95 @@ def _summary_text(manifest: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "IMU pairs 0→1 and 1→2 remain unavailable. The fitted IMU is one offline",
-            "fit to SIFT and is drawn against every RGB-D method without refitting.",
+            "Unavailable IMU pairs are the source frames whose status is unavailable.",
+            "The fitted IMU is one offline fit to SIFT and is drawn against every",
+            "RGB-D method without refitting.",
             "",
         ]
     )
     return "\n".join(lines)
+
+
+def _expected_pairs(
+    frames: list[dict[str, int]], start_frame: int | None, end_frame: int | None
+) -> list[tuple[int, int]]:
+    indexes = [frame["index"] for frame in frames]
+    if start_frame is not None and start_frame not in indexes:
+        raise ValueError(f"start frame {start_frame} is not an RGB frame")
+    if end_frame is not None and end_frame not in indexes:
+        raise ValueError(f"end frame {end_frame} is not an RGB frame")
+    selected = [
+        index
+        for index in indexes
+        if (start_frame is None or index >= start_frame)
+        and (end_frame is None or index <= end_frame)
+    ]
+    if len(selected) < 2:
+        raise ValueError("the requested frame range has fewer than two RGB frames")
+    return [(selected[index], selected[index + 1]) for index in range(len(selected) - 1)]
+
+
+def _recording_name(dataset: Path, source: Path) -> str:
+    names: list[str] = []
+    metadata_path = dataset / "metadata.json"
+    if metadata_path.is_file():
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        origin = metadata.get("source")
+        if isinstance(origin, dict) and origin.get("path"):
+            names.append(Path(str(origin["path"])).stem)
+    names.append(dataset.name)
+    fit = json.loads((source / "fit_parameters.json").read_text(encoding="utf-8"))
+    if fit.get("recording"):
+        names.append(str(fit["recording"]))
+    provenance = source / "provenance.json"
+    if provenance.is_file():
+        document = json.loads(provenance.read_text(encoding="utf-8"))
+        recorded = str(document.get("dataset") or document.get("recording") or "")
+        if recorded:
+            names.append(Path(recorded).name)
+    unique = list(dict.fromkeys(names))
+    if len(unique) != 1:
+        raise ValueError(f"recording names disagree: {unique}")
+    return unique[0]
+
+
+def _successful_frames(rows: list[dict[str, str]]) -> set[int]:
+    return {int(row["pair_index"]) for row in rows if row.get("status") == "ok" and row.get("r00")}
+
+
+def _unavailable_sources(grid: list[dict[str, str]]) -> list[int]:
+    return sorted(
+        {
+            int(row["source_frame"])
+            for row in grid
+            if row["method"] == "sift" and row["imu_zero_status"] == "unavailable"
+        }
+    )
+
+
+def _write_unavailable_manifest(
+    destination: Path,
+    recording: str,
+    source: Path,
+    dataset: Path,
+    anchor: dict[str, int],
+    grid: list[dict[str, str]],
+    reason: str,
+) -> Path:
+    path = destination / "manifest.json"
+    payload = {
+        "recording": recording,
+        "input_directory": str(source),
+        "dataset": str(dataset),
+        "anchor_frame": anchor["frame"],
+        "anchor_timestamp_ns": anchor["timestamp_ns"],
+        "world_status": "unavailable",
+        "world_reason": reason,
+        "pair_count": len({int(row["source_frame"]) for row in grid if row["method"] == "sift"}),
+        "unavailable_imu_pairs": _unavailable_sources(grid),
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
 
 
 def _rotation(row: dict[str, str]) -> np.ndarray:

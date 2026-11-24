@@ -337,15 +337,8 @@ def _draw_trajectory(
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, alpha=0.3)
     axes[1].legend(fontsize=8, loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
-    figure.text(
-        0.01,
-        0.01,
-        "World camera height is constant. The x-z panel keeps equal scale and is not a zoom.",
-        fontsize=8,
-        color="#64748b",
-    )
     figure.suptitle(_title(case), fontsize=10)
-    figure.tight_layout(rect=(0.0, 0.05, 0.78, 0.94))
+    figure.tight_layout(rect=(0.0, 0.0, 0.78, 0.96))
     return _save(figure, stem)
 
 

@@ -1,6 +1,6 @@
 # Third-party stubs type NumPy reductions as Unknown.
 # pyright: reportUnknownMemberType=false, reportUnknownArgumentType=false
-"""Export camera-frame gravity directions for frame 0 and frame 2.
+"""Export camera-frame gravity directions at the requested frames.
 
 This reads the saved dual-IMU manifest and the raw IMU timestamps. It does not
 estimate a pose, refit the IMU, or rebuild the world trajectory.
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import sys
 from pathlib import Path
@@ -17,20 +18,28 @@ from typing import Any
 
 import numpy as np
 
+from channels.calibration import IMU_TO_COLOR
 from channels.imu.io import load_imu_csv
+from channels.imu.strapdown import trapezoid_rotation
 from channels.trajectory.gravity_frame import unit_vector
-
-ANCHOR_FRAME = 2
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Export frame-0 and frame-2 gravity directions")
+    parser = argparse.ArgumentParser(description="Export camera gravity directions")
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--frame", type=int, action="append", dest="frames")
+    parser.add_argument("--assume-initial-rest", action="store_true")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        written = export_gravity_vectors(args.dataset, args.manifest, args.out)
+        written = export_gravity_vectors(
+            args.dataset,
+            args.manifest,
+            args.out,
+            frames=args.frames,
+            assume_initial_rest=bool(args.assume_initial_rest),
+        )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -49,6 +58,9 @@ def gravity_vector_records(
     first_accel_timestamp_ns: int,
     rest_start_s: float,
     rest_end_s: float,
+    anchor_frame: int = 2,
+    first_frame: int = 0,
+    assume_initial_rest: bool = False,
 ) -> list[dict[str, str]]:
     """Camera-frame physical-down directions for the first RGB frame and frame 2.
 
@@ -77,7 +89,7 @@ def gravity_vector_records(
     rows = [
         _record(
             recording=recording,
-            frame=ANCHOR_FRAME,
+            frame=anchor_frame,
             timestamp_ns=frame2_timestamp_ns,
             direction=direction if frame2_covered else None,
             status="estimated_from_imu_rest" if frame2_covered else "unavailable",
@@ -89,30 +101,35 @@ def gravity_vector_records(
             frame0_timestamp_ns=frame0_timestamp_ns,
             rest_start_s=rest_start_s,
             rest_end_s=rest_end_s,
+            anchor_frame=anchor_frame,
         )
     ]
-    rows.append(
-        _record(
-            recording=recording,
-            frame=0,
-            timestamp_ns=frame0_timestamp_ns,
-            direction=direction if frame0_covered else None,
-            status="estimated_from_imu_rest" if frame0_covered else "unavailable",
-            source="estimated_from_imu_rest" if frame0_covered else "no_direct_imu_sample",
-            covered=frame0_covered,
-            assumption="none",
-            first_gyro_timestamp_ns=first_gyro_timestamp_ns,
-            first_accel_timestamp_ns=first_accel_timestamp_ns,
-            frame0_timestamp_ns=frame0_timestamp_ns,
-            rest_start_s=rest_start_s,
-            rest_end_s=rest_end_s,
-        )
-    )
-    if frame2_covered and not frame0_covered:
+    if first_frame != anchor_frame:
         rows.append(
             _record(
                 recording=recording,
-                frame=0,
+                frame=first_frame,
+                timestamp_ns=frame0_timestamp_ns,
+                direction=None
+                if first_frame == anchor_frame
+                else (direction if frame0_covered else None),
+                status="estimated_from_imu_rest" if frame0_covered else "unavailable",
+                source="estimated_from_imu_rest" if frame0_covered else "no_direct_imu_sample",
+                covered=frame0_covered,
+                assumption="none",
+                first_gyro_timestamp_ns=first_gyro_timestamp_ns,
+                first_accel_timestamp_ns=first_accel_timestamp_ns,
+                frame0_timestamp_ns=frame0_timestamp_ns,
+                rest_start_s=rest_start_s,
+                rest_end_s=rest_end_s,
+                anchor_frame=anchor_frame,
+            )
+        )
+    if assume_initial_rest and frame2_covered and not frame0_covered:
+        rows.append(
+            _record(
+                recording=recording,
+                frame=first_frame,
                 timestamp_ns=frame0_timestamp_ns,
                 direction=direction,
                 status="estimated_from_initial_rest_assumption",
@@ -124,58 +141,89 @@ def gravity_vector_records(
                 frame0_timestamp_ns=frame0_timestamp_ns,
                 rest_start_s=rest_start_s,
                 rest_end_s=rest_end_s,
+                anchor_frame=anchor_frame,
             )
         )
     return rows
 
 
-def export_gravity_vectors(dataset: Path, manifest_path: Path, destination: Path) -> list[Path]:
-    """Write the frame-0 and frame-2 records beside the existing analysis."""
+def export_gravity_vectors(
+    dataset: Path,
+    manifest_path: Path,
+    destination: Path,
+    *,
+    frames: list[int] | None = None,
+    assume_initial_rest: bool = False,
+) -> list[Path]:
+    """Write one gravity record for every requested frame."""
     if destination.name == "gravity_unit_vector.csv":
         raise ValueError("refusing to overwrite a fitted gravity_unit_vector.csv")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     gravity = manifest["gravity"]
     if gravity.get("source") != "imu-rest" or gravity.get("depends_on_rgbd") is not False:
         raise ValueError("manifest gravity is not the raw IMU rest direction")
-    if int(manifest["anchor_frame"]) != ANCHOR_FRAME:
-        raise ValueError("the saved world frame is not anchored at frame 2")
+    anchor_frame = int(manifest["anchor_frame"])
     down = np.array(gravity["down_color"], dtype=np.float64)
     rotation = np.array(manifest["rotation_wc2"], dtype=np.float64)
     mapped = rotation @ unit_vector(down)
     if float(np.linalg.norm(mapped - np.array([0.0, 0.0, -1.0]))) > 1e-8:
-        raise ValueError("the saved world rotation does not map frame-2 down to -Z")
-    frames = _frames(dataset / "rgb_timestamps.csv")
-    by_index = {frame["index"]: frame for frame in frames}
+        raise ValueError("the saved world rotation does not map the anchor down direction to -Z")
+    rgb_frames = _frames(dataset / "rgb_timestamps.csv")
+    if not rgb_frames:
+        raise ValueError("the RGB timestamp table is empty")
+    by_index = {frame["index"]: frame for frame in rgb_frames}
+    origin_frame = rgb_frames[0]["index"]
+    origin_timestamp = rgb_frames[0]["timestamp_ns"]
+    if anchor_frame not in by_index:
+        raise ValueError("the manifest anchor is missing from the RGB timestamp table")
+    if int(by_index[anchor_frame]["timestamp_ns"]) != int(manifest["anchor_timestamp_ns"]):
+        raise ValueError("the anchor timestamp does not match the saved manifest")
+    requested = _requested_frames(frames, origin_frame, anchor_frame)
+    missing = [frame for frame in requested if frame not in by_index]
+    if missing:
+        raise ValueError(f"requested frames are missing from the RGB timestamp table: {missing}")
     gyro = load_imu_csv(dataset / "gyro.csv", "gyro")
     accel = load_imu_csv(dataset / "accel.csv", "accel")
+    if not gyro or not accel:
+        raise ValueError("gyro or accelerometer samples are missing")
     rest_start, rest_end = gravity["selected_period_s_from_frame0"]
-    rows = gravity_vector_records(
-        recording=str(manifest["recording"]),
-        frame0_timestamp_ns=by_index[0]["timestamp_ns"],
-        frame2_timestamp_ns=by_index[ANCHOR_FRAME]["timestamp_ns"],
-        down_color=down,
-        first_gyro_timestamp_ns=int(gyro[0]["timestamp_ns"]),
-        first_accel_timestamp_ns=int(accel[0]["timestamp_ns"]),
-        rest_start_s=float(rest_start),
-        rest_end_s=float(rest_end),
-    )
-    if int(by_index[ANCHOR_FRAME]["timestamp_ns"]) != int(manifest["anchor_timestamp_ns"]):
-        raise ValueError("frame 2 timestamp does not match the saved anchor")
+    gyro_stamps = np.array([row["timestamp_ns"] for row in gyro], dtype=np.float64)
+    omega = np.array([row["angular_velocity"] for row in gyro], dtype=np.float64)
+    accel_stamps = np.array([row["timestamp_ns"] for row in accel], dtype=np.float64)
+    rows = [
+        _frame_gravity(
+            recording=str(manifest["recording"]),
+            frame=frame,
+            timestamp_ns=by_index[frame]["timestamp_ns"],
+            anchor_frame=anchor_frame,
+            anchor_timestamp_ns=by_index[anchor_frame]["timestamp_ns"],
+            origin_timestamp_ns=origin_timestamp,
+            down=down,
+            gyro_stamps=gyro_stamps,
+            omega=omega,
+            accel_stamps=accel_stamps,
+            rest_start_s=float(rest_start),
+            rest_end_s=float(rest_end),
+            assume_initial_rest=assume_initial_rest,
+        )
+        for frame in requested
+    ]
+    reply = _jinming_reply(rows, gravity, anchor_frame)
+    note = _note(rows, gravity, reply, anchor_frame)
     destination.mkdir(parents=True, exist_ok=True)
     csv_path = destination / "gravity_unit_vectors.csv"
     json_path = destination / "gravity_unit_vectors.json"
     note_path = destination / "gravity_note.md"
-    _write_csv(csv_path, list(rows[0].keys()), rows)
-    reply = _jinming_reply(rows, gravity)
     payload = {
-        "world_anchor_frame": ANCHOR_FRAME,
-        "world_transform": "existing_frame_2_rotation",
+        "world_anchor_frame": anchor_frame,
+        "world_transform": "existing_anchor_rotation",
         "trajectory_rebuilt": False,
         "records": rows,
         "jinming_reply": reply,
     }
-    json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    note_path.write_text(_note(rows, gravity, reply), encoding="utf-8")
+    _write_text(csv_path, _csv_text(list(rows[0].keys()), rows))
+    _write_text(json_path, json.dumps(payload, indent=2) + "\n")
+    _write_text(note_path, note)
     return [csv_path, json_path, note_path]
 
 
@@ -208,6 +256,7 @@ def _record(
     frame0_timestamp_ns: int,
     rest_start_s: float,
     rest_end_s: float,
+    anchor_frame: int,
 ) -> dict[str, str]:
     if direction is None:
         components = ("", "", "")
@@ -238,54 +287,221 @@ def _record(
         "gyro_delay_from_frame0_s": f"{gyro_delay_s:.9f}",
         "accel_delay_from_frame0_s": f"{accel_delay_s:.9f}",
         "static_extension_assumption": assumption,
-        "world_anchor_frame": str(ANCHOR_FRAME),
-        "world_transform": "existing_frame_2_rotation",
+        "world_anchor_frame": str(anchor_frame),
+        "world_transform": "existing_anchor_rotation",
     }
 
 
-def _jinming_reply(rows: list[dict[str, str]], gravity: dict[str, Any]) -> str:
-    anchor = next(
-        row for row in rows if row["frame"] == "2" and row["status"] == "estimated_from_imu_rest"
+def _requested_frames(frames: list[int] | None, first: int, anchor: int) -> list[int]:
+    if frames is None:
+        raw = [first, anchor]
+    else:
+        raw = [int(frame) for frame in frames]
+    ordered: list[int] = []
+    for frame in raw:
+        if frame not in ordered:
+            ordered.append(frame)
+    return ordered
+
+
+def _frame_gravity(
+    *,
+    recording: str,
+    frame: int,
+    timestamp_ns: int,
+    anchor_frame: int,
+    anchor_timestamp_ns: int,
+    origin_timestamp_ns: int,
+    down: np.ndarray,
+    gyro_stamps: np.ndarray,
+    omega: np.ndarray,
+    accel_stamps: np.ndarray,
+    rest_start_s: float,
+    rest_end_s: float,
+    assume_initial_rest: bool,
+) -> dict[str, str]:
+    first_gyro = int(gyro_stamps[0])
+    first_accel = int(accel_stamps[0])
+    covered = _covered(
+        timestamp_ns,
+        origin_timestamp_ns,
+        first_gyro,
+        first_accel,
+        rest_start_s,
+        rest_end_s,
     )
-    first = next(row for row in rows if row["frame"] == "0")
-    assumed = next(
-        (row for row in rows if row["status"] == "estimated_from_initial_rest_assumption"),
-        None,
+    if frame == anchor_frame and covered:
+        return _gravity_record(
+            recording=recording,
+            frame=frame,
+            timestamp_ns=timestamp_ns,
+            first_gyro=first_gyro,
+            first_accel=first_accel,
+            origin_timestamp_ns=origin_timestamp_ns,
+            rest_start_s=rest_start_s,
+            rest_end_s=rest_end_s,
+            anchor_frame=anchor_frame,
+            direction=down,
+            status="estimated_from_imu_rest",
+            source="estimated_from_imu_rest",
+            covered=True,
+            assumption="none",
+        )
+    if _inside_imu(timestamp_ns, gyro_stamps, accel_stamps):
+        direction = _transport_down(down, anchor_timestamp_ns, timestamp_ns, gyro_stamps, omega)
+        return _gravity_record(
+            recording=recording,
+            frame=frame,
+            timestamp_ns=timestamp_ns,
+            first_gyro=first_gyro,
+            first_accel=first_accel,
+            origin_timestamp_ns=origin_timestamp_ns,
+            rest_start_s=rest_start_s,
+            rest_end_s=rest_end_s,
+            anchor_frame=anchor_frame,
+            direction=direction,
+            status="transported_from_anchor",
+            source="transported_from_anchor",
+            covered=True,
+            assumption="none",
+        )
+    if assume_initial_rest and timestamp_ns < max(first_gyro, first_accel):
+        return _gravity_record(
+            recording=recording,
+            frame=frame,
+            timestamp_ns=timestamp_ns,
+            first_gyro=first_gyro,
+            first_accel=first_accel,
+            origin_timestamp_ns=origin_timestamp_ns,
+            rest_start_s=rest_start_s,
+            rest_end_s=rest_end_s,
+            anchor_frame=anchor_frame,
+            direction=down,
+            status="estimated_from_initial_rest_assumption",
+            source="estimated_from_initial_rest_assumption",
+            covered=False,
+            assumption="initial_rest_same_attitude",
+        )
+    return _gravity_record(
+        recording=recording,
+        frame=frame,
+        timestamp_ns=timestamp_ns,
+        first_gyro=first_gyro,
+        first_accel=first_accel,
+        origin_timestamp_ns=origin_timestamp_ns,
+        rest_start_s=rest_start_s,
+        rest_end_s=rest_end_s,
+        anchor_frame=anchor_frame,
+        direction=None,
+        status="unavailable",
+        source="outside_imu_coverage",
+        covered=False,
+        assumption="none",
     )
-    vector = [anchor["gravity_unit_x"], anchor["gravity_unit_y"], anchor["gravity_unit_z"]]
+
+
+def _gravity_record(
+    *,
+    recording: str,
+    frame: int,
+    timestamp_ns: int,
+    first_gyro: int,
+    first_accel: int,
+    origin_timestamp_ns: int,
+    rest_start_s: float,
+    rest_end_s: float,
+    anchor_frame: int,
+    direction: np.ndarray | None,
+    status: str,
+    source: str,
+    covered: bool,
+    assumption: str,
+) -> dict[str, str]:
+    return _record(
+        recording=recording,
+        frame=frame,
+        timestamp_ns=timestamp_ns,
+        direction=direction,
+        status=status,
+        source=source,
+        covered=covered,
+        assumption=assumption,
+        first_gyro_timestamp_ns=first_gyro,
+        first_accel_timestamp_ns=first_accel,
+        frame0_timestamp_ns=origin_timestamp_ns,
+        rest_start_s=rest_start_s,
+        rest_end_s=rest_end_s,
+        anchor_frame=anchor_frame,
+    )
+
+
+def _inside_imu(timestamp_ns: int, gyro_stamps: np.ndarray, accel_stamps: np.ndarray) -> bool:
+    return bool(
+        gyro_stamps[0] <= timestamp_ns <= gyro_stamps[-1]
+        and accel_stamps[0] <= timestamp_ns <= accel_stamps[-1]
+    )
+
+
+def _transport_down(
+    down: np.ndarray,
+    anchor_timestamp_ns: int,
+    timestamp_ns: int,
+    gyro_stamps: np.ndarray,
+    omega: np.ndarray,
+) -> np.ndarray:
+    """Move the anchor color-frame down direction with the measured body rotation."""
+    rotation = IMU_TO_COLOR[:3, :3]
+    imu = rotation.T @ unit_vector(down)
+    body = trapezoid_rotation(gyro_stamps, omega, float(anchor_timestamp_ns), float(timestamp_ns))
+    return unit_vector(rotation @ (body.T @ imu))
+
+
+def _jinming_reply(rows: list[dict[str, str]], gravity: dict[str, Any], anchor_frame: int) -> str:
+    estimated = [row for row in rows if row["status"] == "estimated_from_imu_rest"]
+    assumed = [row for row in rows if row["status"] == "estimated_from_initial_rest_assumption"]
+    names = ", ".join(row["frame"] for row in rows)
     half = float(gravity["half_period_direction_deg"])
     carry = float(gravity["rest_midpoint_to_anchor_deg"])
-    text = (
-        f"g_hat_c2 at RGB frame {anchor['frame']} "
-        f"(timestamp {anchor['timestamp_ns']}) is [{', '.join(vector)}]. "
-        "It is the physical downward unit direction in that color-camera frame, "
-        "estimated from the raw IMU rest interval and rotated by the IMU-to-color "
-        "rotation only. It is not a world frame and does not set yaw. "
-        f"The plotted trajectories map this direction to [0, 0, -1] at frame 2. "
-        f"RGB frame 0 (timestamp {first['timestamp_ns']}) starts "
-        f"{float(anchor['gyro_delay_from_frame0_s']) * 1e3:.3f} ms before the first gyro "
-        f"sample and {float(anchor['accel_delay_from_frame0_s']) * 1e3:.3f} ms before "
-        "the first accelerometer sample, so its direct IMU coverage is false and the "
-        "strict result is unavailable. "
-    )
-    if assumed is None:
+    if not estimated and all(row["status"] == "unavailable" for row in rows):
+        return (
+            f"No camera-frame gravity direction was estimated. Requested frames {names} "
+            "are unavailable: they have no IMU coverage and no rest-attitude assumption."
+        )
+    if estimated:
+        anchor = estimated[0]
+        vector = ", ".join(
+            [anchor["gravity_unit_x"], anchor["gravity_unit_y"], anchor["gravity_unit_z"]]
+        )
+        text = (
+            f"The physical downward unit direction at RGB frame {anchor['frame']} "
+            f"(timestamp {anchor['timestamp_ns']}) is [{vector}]. "
+            "It comes from the raw IMU rest interval and the IMU-to-color rotation. "
+            f"The saved world rotation maps that anchor direction to [0, 0, -1]. "
+            f"Rest-window halves differ by {half:.3f} deg and the rest midpoint moves "
+            f"{carry:.3f} deg relative to anchor frame {anchor_frame}."
+        )
+    else:
+        text = (
+            f"Anchor frame {anchor_frame} is not in this output. Requested frames {names} "
+            "use attitude transport from that anchor where IMU samples cover them."
+        )
+    if not assumed:
         return text
+    assumed_frames = ", ".join(row["frame"] for row in assumed)
     return (
-        text + "Under the assumption that attitude stayed at rest from frame 0 until that "
-        "rest interval, the same direction is also listed for frame 0 with status "
-        "estimated_from_initial_rest_assumption and direct_imu_coverage false. "
-        f"The rest-window halves differ by {half:.3f} deg and the rest midpoint "
-        f"moves {carry:.3f} deg relative to frame 2; that supports a short-interval "
-        "approximation and does not prove the unmeasured gap was motionless."
+        text + f" Frames {assumed_frames} copy the anchor direction under the explicit "
+        "initial-rest assumption. Their direct IMU coverage remains false."
     )
 
 
-def _note(rows: list[dict[str, str]], gravity: dict[str, Any], reply: str) -> str:
+def _note(
+    rows: list[dict[str, str]], gravity: dict[str, Any], reply: str, anchor_frame: int
+) -> str:
     lines = [
         "# Camera-frame gravity unit vectors",
         "",
         "The unit vector is physical down, `g_c / ||g_c||`. It has no m/s^2 unit.",
-        "The world trajectory stays on the existing frame-2 anchor and rotation.",
+        f"The world trajectory stays on anchor frame {anchor_frame} and its saved rotation.",
         "",
         "| frame | status | direct IMU coverage | assumption |",
         "| ---: | --- | --- | --- |",
@@ -295,12 +511,16 @@ def _note(rows: list[dict[str, str]], gravity: dict[str, Any], reply: str) -> st
             f"| {row['frame']} | {row['status']} | {row['direct_imu_coverage']} | "
             f"{row['static_extension_assumption']} |"
         )
+    window = rows[0]["rest_window"] if rows else ""
     lines.extend(
         [
             "",
-            f"Rest window: `{rows[0]['rest_window']}`.",
+            f"Rest window: `{window}`.",
             f"Half-period direction change: `{gravity['half_period_direction_deg']}` deg.",
-            f"Rest midpoint to frame 2: `{gravity['rest_midpoint_to_anchor_deg']}` deg.",
+            (
+                f"Rest midpoint to anchor frame {anchor_frame}: "
+                f"`{gravity['rest_midpoint_to_anchor_deg']}` deg."
+            ),
             "",
             "## Reply",
             "",
@@ -311,6 +531,20 @@ def _note(rows: list[dict[str, str]], gravity: dict[str, Any], reply: str) -> st
     return "\n".join(lines)
 
 
+def _csv_text(header: list[str], rows: list[dict[str, str]]) -> str:
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=header, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return buffer.getvalue()
+
+
+def _write_text(path: Path, text: str) -> None:
+    temporary = path.with_name(f".{path.name}.partial")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
+
+
 def _frames(path: Path) -> list[dict[str, int]]:
     frames: list[dict[str, int]] = []
     with path.open(newline="", encoding="utf-8") as handle:
@@ -319,13 +553,6 @@ def _frames(path: Path) -> list[dict[str, int]]:
                 {"index": int(row["index"]), "timestamp_ns": int(row["global_timestamp_ns"])}
             )
     return frames
-
-
-def _write_csv(path: Path, fields: list[str], rows: list[dict[str, str]]) -> None:
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 if __name__ == "__main__":

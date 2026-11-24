@@ -240,18 +240,8 @@ def _draw_trajectory(rows: list[dict[str, str]], case: dict[str, str], stem: Pat
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, alpha=0.3)
     axes[1].legend(fontsize=8, loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
-    figure.text(
-        0.01,
-        0.01,
-        "World camera height is constant. The x-z panel keeps equal scale and is not a zoom.",
-        fontsize=8,
-        color="#64748b",
-    )
-    note = ""
-    if case.get("route") == "square":
-        note = "\nTrue rotation is zero. Side displacement is piecewise constant."
-    figure.suptitle(_title(rows[0], case) + note, fontsize=10)
-    figure.tight_layout(rect=(0.0, 0.05, 0.78, 0.94))
+    figure.suptitle(_title(rows[0], case), fontsize=10)
+    figure.tight_layout(rect=(0.0, 0.0, 0.78, 0.96))
     return _save(figure, stem)
 
 
@@ -317,13 +307,10 @@ def _title(row: dict[str, str], case: dict[str, str]) -> str:
     route = case.get("route", row.get("route", ""))
     wind = case.get("wind", row.get("wind", ""))
     bias = case.get("bias_deg", row.get("bias_deg", ""))
-    note = ""
-    if case.get("selection_status") == "no_supported_filtering_policy":
-        note = " | reference, not a recommended policy"
     return (
         f"{case.get('recording', '')} frame {case.get('source_frame', '')} | "
         f"{_route_name(route)} | {wind} | field {case.get('field_seed', '')} | "
-        f"PnP {case.get('pnp_seed', '')} | prior {float(bias):.1f} deg | {policy}{note}"
+        f"PnP {case.get('pnp_seed', '')} | prior {float(bias):.1f} deg | {policy}"
     )
 
 

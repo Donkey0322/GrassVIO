@@ -106,13 +106,12 @@ def _separation(rows: list[dict[str, str]], destination: Path) -> list[Path]:
     labels = []
     residual_rates = []
     fused_rates = []
-    support = []
     for key in sorted(grouped):
         group = grouped[key]
-        labels.append(f"{key[0]}\n{key[1]} deg")
+        count = sum(int(row.get("residual_dynamic_total") or 0) for row in group)
+        labels.append(f"{key[0]}\n{key[1]} deg\nn={count}")
         residual_rates.append(_ratio(group, "residual_dynamic_rejected", "residual_dynamic_total"))
         fused_rates.append(_ratio(group, "fused_dynamic_rejected", "fused_dynamic_total"))
-        support.append(sum(int(row.get("residual_dynamic_total") or 0) for row in group))
     figure, axis = plt.subplots(figsize=(max(8.0, len(labels) * 0.55), 4.8))
     positions = np.arange(len(labels))
     axis.bar(
@@ -148,11 +147,7 @@ def _separation(rows: list[dict[str, str]], destination: Path) -> list[Path]:
     axis.set_title("Dynamic-correct rejection at >=90% static retention")
     axis.legend(fontsize=8)
     axis.grid(True, axis="y", alpha=0.3)
-    note = ", ".join(
-        f"{label.splitlines()[0]} n={count}" for label, count in zip(labels, support, strict=True)
-    )
-    figure.text(0.01, 0.01, f"Support counts: {note}", fontsize=7)
-    figure.tight_layout(rect=(0, 0.08, 1, 1))
+    figure.tight_layout()
     return _save(figure, destination / "dynamic_rejection")
 
 

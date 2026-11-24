@@ -20,9 +20,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-from matplotlib.lines import Line2D
 
 from channels.rgbd.method.registry import METHOD_COLORS, METHOD_NAMES
+from scripts.plot.display_labels import require_public
 
 IMU_ZERO_LIGHT_BLUE = "#60a5fa"
 IMU_FIT_BLUE = "#2563eb"
@@ -40,9 +40,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Plot dual-IMU motion and world trajectories")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--prefix", default=None, help="Filename prefix. Default is the recording id."
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        written = plot_directory(args.input, args.out)
+        written = plot_directory(args.input, args.out, prefix=args.prefix)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -51,24 +54,33 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def plot_directory(source: Path, destination: Path) -> list[Path]:
+def plot_directory(source: Path, destination: Path, *, prefix: str | None = None) -> list[Path]:
     """Write the eight-panel comparison and the world-frame figure."""
     destination.mkdir(parents=True, exist_ok=True)
     pairs = _read_csv(source / "pairs_dual.csv")
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     recording = str(manifest["recording"])
-    stem_name = "073137" if recording == "20261119_073137" else recording
+    stem_name = prefix or recording
     written = _plot_pairs(pairs, destination / f"{stem_name}_four_methods_dual_imu", recording)
     world_path = source / "world_trajectory.csv"
     if world_path.is_file():
         stem = destination / f"{stem_name}_world_trajectory"
-        written.extend(_plot_world(_read_csv(world_path), stem))
+        written.extend(
+            _plot_world(_read_csv(world_path), stem, anchor_frame=int(manifest["anchor_frame"]))
+        )
     return written
+
+
+def plot_motion_rows(rows: list[dict[str, str]], stem: Path, recording: str) -> list[Path]:
+    """Draw the eight-panel RGB-D and dual-IMU comparison from normalized rows."""
+    return _plot_pairs(rows, stem, recording)
 
 
 def _plot_pairs(rows: list[dict[str, str]], stem: Path, recording: str) -> list[Path]:
     methods = [method for method in METHOD_NAMES if any(row["method"] == method for row in rows)]
-    figure, axes = plt.subplots(len(methods), 2, figsize=(11.5, 9.6), sharex=True, squeeze=False)
+    figure, axes = plt.subplots(
+        len(methods), 2, figsize=(12.4, 3.4 * len(methods) + 0.9), sharex=True, squeeze=False
+    )
     for index, method in enumerate(methods):
         kept = [row for row in rows if row["method"] == method]
         source = _column(kept, "source_frame")
@@ -79,23 +91,7 @@ def _plot_pairs(rows: list[dict[str, str]], stem: Path, recording: str) -> list[
     axes[-1, 0].set_xlabel("Frame pair (i -> i+1)")
     axes[-1, 1].set_xlabel("Frame pair (i -> i+1)")
     figure.suptitle(f"{recording}: frame-to-frame motion comparison", y=0.995)
-    figure.legend(
-        _pair_handles(methods),
-        [f"{method.upper()} RGB-D" for method in methods] + [FIT_LABEL, ZERO_LABEL],
-        loc="lower center",
-        ncol=3,
-        fontsize=8,
-        frameon=False,
-        bbox_to_anchor=(0.5, 0.0),
-    )
-    figure.text(
-        0.5,
-        0.075,
-        "Fitted IMU uses an offline SIFT RGB-D fit; neither IMU is ground truth.",
-        ha="center",
-        fontsize=8,
-    )
-    figure.tight_layout(rect=(0, 0.11, 1, 0.98))
+    figure.tight_layout(rect=(0, 0.0, 1, 0.98), h_pad=3.0, w_pad=3.0)
     return _save(figure, stem)
 
 
@@ -126,9 +122,10 @@ def _panel(
     axis.set_ylabel("Relative rotation (deg)" if rotation else "Relative displacement (mm)")
     title = "rotation" if rotation else "translation"
     axis.set_title(f"{label.split()[0]} {title}")
+    axis.legend(loc="upper left", fontsize=8, framealpha=0.9)
 
 
-def _plot_world(rows: list[dict[str, str]], stem: Path) -> list[Path]:
+def _plot_world(rows: list[dict[str, str]], stem: Path, *, anchor_frame: int) -> list[Path]:
     grouped = {name: [row for row in rows if row["source"] == name] for name in WORLD_LABELS}
     figure, axes = plt.subplots(1, 2, figsize=(12.4, 5.8))
     for name, label in WORLD_LABELS.items():
@@ -146,15 +143,7 @@ def _plot_world(rows: list[dict[str, str]], stem: Path) -> list[Path]:
         frameon=False,
         bbox_to_anchor=(0.5, 0.90),
     )
-    figure.text(
-        0.5,
-        0.01,
-        "Z up; origin at frame 2; yaw set by camera heading. "
-        "Fitted IMU uses an offline SIFT RGB-D fit.",
-        ha="center",
-        fontsize=8,
-    )
-    figure.tight_layout(rect=(0, 0.05, 1, 0.90))
+    figure.tight_layout(rect=(0, 0.0, 1, 0.90))
     written = _save(figure, stem)
     written.extend(_plot_detail(grouped, stem.parent / f"{stem.name}_detail"))
     return written
@@ -192,15 +181,7 @@ def _plot_detail(grouped: dict[str, list[dict[str, str]]], stem: Path) -> list[P
         frameon=False,
         bbox_to_anchor=(0.5, 0.90),
     )
-    figure.text(
-        0.5,
-        0.01,
-        "This view selects RGB-D VO and the fitted IMU. "
-        "See the main figure for the full zero-velocity IMU.",
-        ha="center",
-        fontsize=8,
-    )
-    figure.tight_layout(rect=(0, 0.04, 1, 0.95))
+    figure.tight_layout(rect=(0, 0.0, 1, 0.95))
     return _save(figure, stem)
 
 
@@ -263,16 +244,6 @@ def _mark(
     )
 
 
-def _pair_handles(methods: list[str]) -> list[Line2D]:
-    handles = [
-        Line2D([0], [0], color=METHOD_COLORS.get(method, "#111827"), linewidth=1.2)
-        for method in methods
-    ]
-    handles.append(Line2D([0], [0], color=IMU_FIT_BLUE, linewidth=1.5))
-    handles.append(Line2D([0], [0], color=IMU_ZERO_LIGHT_BLUE, linewidth=1.8, linestyle="--"))
-    return handles
-
-
 def _style(name: str) -> tuple[str, str, bool]:
     if name == "imu_initial_v0":
         return IMU_ZERO_LIGHT_BLUE, "--", True
@@ -307,6 +278,7 @@ def _column(rows: list[dict[str, str]], name: str) -> np.ndarray:
 
 
 def _save(figure: Figure, stem: Path) -> list[Path]:
+    require_public(figure)
     figure.savefig(stem.with_suffix(".png"), dpi=160)
     figure.savefig(stem.with_suffix(".pdf"))
     plt.close(figure)

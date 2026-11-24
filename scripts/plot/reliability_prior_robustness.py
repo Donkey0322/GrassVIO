@@ -26,30 +26,50 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from channels.rgbd.method.errors import FeatureError
+from scripts.plot.display_labels import public_label, require_public
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Plot a prior-robustness stage")
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--recording", help="Recording already present in the stage table.")
+    parser.add_argument("--condition", default=None)
+    parser.add_argument("--prior-deg", type=float, default=None)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         destination = args.out or _default_out(args.stage)
-        plot_stage(args.stage, destination)
+        plot_stage(
+            args.stage,
+            destination,
+            recording=args.recording,
+            condition=args.condition,
+            prior_deg=args.prior_deg,
+        )
     except (OSError, FeatureError, ValueError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
 
 
-def plot_stage(stage: Path, destination: Path) -> Path:
+def plot_stage(
+    stage: Path,
+    destination: Path,
+    *,
+    recording: str | None = None,
+    condition: str | None = None,
+    prior_deg: float | None = None,
+) -> Path:
     decision = json.loads((stage / "decision.json").read_text(encoding="utf-8"))
     frames = list(csv.DictReader((stage / "frames.csv").open(newline="", encoding="utf-8")))
     view_count = str(decision["view_count"])
     frames = [row for row in frames if row["view_count"] == view_count]
     destination.mkdir(parents=True, exist_ok=True)
-    recording = "20260926_102608b"
+    recording_argument = recording
+    recording = _resolve_recording(frames, decision, recording)
     operating = str(decision["operating_method"])
+    demo_condition = condition or "primary"
+    demo_prior = 0.5 if prior_deg is None else prior_deg
     _prior_panels(
         frames,
         destination / "primary_priors.png",
@@ -77,13 +97,16 @@ def plot_stage(stage: Path, destination: Path) -> Path:
         operating,
         "scattered 65 percent at 3 px",
     )
-    video = _video(frames, destination, recording, "primary", "0.5", operating)
+    video = _video(frames, destination, recording, demo_condition, demo_prior, operating)
     lines = [
         "# Prior robustness figures",
         "",
-        f"Status: `{decision['status']}`.",
-        f"Operating method: `{operating}`.",
+        f"Recording: `{recording}`.",
+        f"Demo condition: `{demo_condition}`.",
+        f"Demo prior: `{demo_prior:g}` deg.",
         "",
+        "Curves: Ground truth, RGB-D VO (unfiltered), Reliability filtered (baseline),",
+        "Reliability filtered (with fallback), and Reliability filtered (current).",
         "The panels share the ground-truth coordinate frame.",
         "Fallback completion is not drawn as a corrected path.",
         "",
@@ -94,6 +117,23 @@ def plot_stage(stage: Path, destination: Path) -> Path:
         "",
     ]
     (destination / "index.md").write_text("\n".join(lines), encoding="utf-8")
+    (destination / "plot_manifest.json").write_text(
+        json.dumps(
+            {
+                "stage": str(stage),
+                "recording": recording,
+                "condition": demo_condition,
+                "prior_deg": demo_prior,
+                "internal_operating_method": operating,
+                "predeclared": (
+                    recording_argument is None and condition is None and prior_deg is None
+                ),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return video
 
 
@@ -114,10 +154,10 @@ def _prior_panels(
         if len(truth):
             collected.append(truth[:, 3:6])
         for method, color, label in (
-            ("unfiltered", "#b45309", "unfiltered"),
-            ("sobol-0218", "#6b7280", "frozen"),
-            ("sobol-0218-guard", "#1d4ed8", "guard"),
-            (operating, "#15803d", "operating"),
+            ("unfiltered", "#b45309", public_label("unfiltered")),
+            ("sobol-0218", "#6b7280", public_label("frozen")),
+            ("sobol-0218-guard", "#1d4ed8", public_label("guard")),
+            (operating, "#15803d", public_label("operating")),
         ):
             path_xyz = _path(frames, recording, condition, prior, method)
             if len(path_xyz) == 0:
@@ -134,7 +174,7 @@ def _prior_panels(
                 truth[:, 4],
                 color="black",
                 linestyle="--",
-                label="ground truth",
+                label=public_label("ground-truth"),
                 linewidth=1.2,
             )
         axis.set_title(f"{prior} deg")
@@ -146,6 +186,7 @@ def _prior_panels(
     _share_limits(axes[0], collected)
     figure.suptitle(f"{recording} {title}")
     figure.tight_layout()
+    require_public(figure)
     figure.savefig(path, dpi=140)
     plt.close(figure)
 
@@ -155,7 +196,7 @@ def _video(
     destination: Path,
     recording: str,
     condition: str,
-    prior: str,
+    prior: str | float,
     operating: str,
 ) -> Path:
     folder = destination / "demo_frames"
@@ -163,10 +204,10 @@ def _video(
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     series = {
-        "ground truth": _path(frames, recording, condition, prior, "unfiltered"),
-        "unfiltered": _path(frames, recording, condition, prior, "unfiltered"),
-        "guard": _path(frames, recording, condition, prior, "sobol-0218-guard"),
-        "operating": _path(frames, recording, condition, prior, operating),
+        "ground truth": _path(frames, recording, condition, str(prior), "unfiltered"),
+        "unfiltered": _path(frames, recording, condition, str(prior), "unfiltered"),
+        "guard": _path(frames, recording, condition, str(prior), "sobol-0218-guard"),
+        "operating": _path(frames, recording, condition, str(prior), operating),
     }
     truth = series["ground truth"]
     count = len(truth)
@@ -180,12 +221,12 @@ def _video(
             truth[: index + 1, 4],
             color="black",
             linestyle="--",
-            label="ground truth",
+            label=public_label("ground-truth"),
         )
         for label, color, column in (
-            ("unfiltered", "#b45309", "unfiltered"),
-            ("guard", "#1d4ed8", "guard"),
-            ("operating", "#15803d", "operating"),
+            (public_label("unfiltered"), "#b45309", "unfiltered"),
+            (public_label("guard"), "#1d4ed8", "guard"),
+            (public_label("operating"), "#15803d", "operating"),
         ):
             path = series[column]
             if len(path) == 0:
@@ -202,13 +243,14 @@ def _video(
         axis.set_aspect("equal", adjustable="box")
         axis.set_xlabel("camera x (m)")
         axis.set_ylabel("camera y (m)")
-        axis.set_title(f"{recording} {condition} prior {prior} deg")
+        axis.set_title(f"{recording} {condition} prior {float(prior):g} deg")
         axis.legend(fontsize=8)
         axis.grid(True, linewidth=0.4)
         figure.tight_layout()
+        require_public(figure)
         figure.savefig(folder / f"frame_{index:04d}.png", dpi=100)
         plt.close(figure)
-    video = destination / "demo.mp4"
+    video = destination / "simulation_demo.mp4"
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         raise FeatureError("ffmpeg is required for the H.264 demo")
@@ -307,6 +349,25 @@ def _share_limits(axes: np.ndarray, chunks: list[np.ndarray]) -> None:
     for axis in axes:
         axis.set_xlim(limits[0], limits[1])
         axis.set_ylim(limits[2], limits[3])
+
+
+def _resolve_recording(
+    frames: list[dict[str, str]], decision: dict[str, object], recording: str | None
+) -> str:
+    known = sorted({row["recording"] for row in frames})
+    if recording is not None:
+        if recording not in known:
+            raise FeatureError(f"recording {recording} is not in this stage. Available: {known}")
+        return recording
+    declared = decision.get("demo_recording")
+    if isinstance(declared, str) and declared in known:
+        return declared
+    if len(known) == 1:
+        return known[0]
+    raise FeatureError(
+        "this stage contains more than one recording. Pass --recording. "
+        f"Available: {', '.join(known)}"
+    )
 
 
 def _default_out(stage: Path) -> Path:
