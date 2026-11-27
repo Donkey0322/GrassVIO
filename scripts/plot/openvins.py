@@ -23,6 +23,14 @@ from matplotlib.axes import Axes  # noqa: E402
 from channels.trajectory.io import read_trajectory  # noqa: E402
 from channels.trajectory.types import TrajectoryPoint  # noqa: E402
 from extract.repo import repo_root  # noqa: E402
+from scripts.plot.openvins_frames import (  # noqa: E402
+    LEGACY_LABEL,
+    WORLD_LABEL,
+    add_options,
+    convert_aligned,
+    plot_positions_mm,
+)
+from scripts.plot.trajectory_frames import require_world_output
 
 REPO = repo_root()
 VISUAL_COLOR = "#0f766e"
@@ -68,7 +76,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Figure directory; defaults to <comparison>/figures",
     )
-    return parser.parse_args(argv)
+    add_options(parser)
+    args = parser.parse_args(argv)
+    require_world_output(parser, args)
+    return args
 
 
 def plot_comparison(
@@ -76,17 +87,47 @@ def plot_comparison(
     visual_path: Path,
     aligned_path: Path,
     output: Path,
+    *,
+    frame_options: argparse.Namespace | None = None,
 ) -> list[Path]:
     visual = read_trajectory(visual_path)
     openvins = read_trajectory(aligned_path)
-    matches = _read_matches(comparison / "time_matches.csv")
+    frame_label = LEGACY_LABEL
+    matches_path = comparison / "time_matches.csv"
+    if frame_options is not None and frame_options.frame == "grassvio-world":
+        converted = convert_aligned(
+            frame_options,
+            visual,
+            {"openvins": openvins},
+            visual_path,
+            {"openvins": comparison},
+            output,
+            aligned_paths={"openvins": aligned_path},
+        )
+        visual, openvins = converted["visual"], converted["openvins"]
+        frame_label = WORLD_LABEL
+        matches_path = output / "openvins_time_matches_grassvio_world.csv"
+    matches = _read_matches(matches_path)
     summary = _read_summary(comparison / "alignment_summary.json")
     output.mkdir(parents=True, exist_ok=True)
     written = [
-        _plot_overlay(visual=visual, openvins=openvins, output=output / "trajectory_overlay.png"),
-        _plot_3d(visual=visual, openvins=openvins, output=output / "trajectory_3d.png"),
+        _plot_overlay(
+            visual=visual,
+            openvins=openvins,
+            frame_label=frame_label,
+            output=output / "trajectory_overlay.png",
+        ),
+        _plot_3d(
+            visual=visual,
+            openvins=openvins,
+            frame_label=frame_label,
+            output=output / "trajectory_3d.png",
+        ),
         _plot_diagnostics(
-            matches=matches, summary=summary, output=output / "position_diagnostics.png"
+            matches=matches,
+            summary=summary,
+            frame_label=frame_label,
+            output=output / "position_diagnostics.png",
         ),
     ]
     return written
@@ -96,9 +137,10 @@ def _plot_overlay(
     visual: Sequence[TrajectoryPoint],
     openvins: Sequence[TrajectoryPoint],
     output: Path,
+    frame_label: str,
 ) -> Path:
-    visual_mm = _positions(visual)
-    openvins_mm = _positions(openvins)
+    visual_mm = plot_positions_mm(visual)
+    openvins_mm = plot_positions_mm(openvins)
     figure, axes = plt.subplots(1, 2, figsize=(12, 5.4), constrained_layout=True)
     for axis, horizontal, vertical, hlabel, vlabel in (
         (axes[0], 0, 1, "X (mm)", "Y (mm)"),
@@ -152,11 +194,11 @@ def _plot_overlay(
         axis.set_aspect("equal", adjustable="datalim")
         axis.grid(color=GRID_COLOR, linewidth=0.6, alpha=0.7)
         _style_axis(axis)
-    axes[0].set_title("Top view: XY")
-    axes[1].set_title("Side view: XZ")
+    axes[0].set_title("Top view (XY)" if frame_label == WORLD_LABEL else "Visual-aligned XY")
+    axes[1].set_title("Side view (XZ)" if frame_label == WORLD_LABEL else "Visual-aligned XZ")
     handles, labels = axes[0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="outside lower center", ncol=5)
-    figure.suptitle("GrassVIO visual and OpenVINS camera trajectories", fontsize=15, weight="bold")
+    figure.suptitle(f"Visual and OpenVINS trajectories · {frame_label}", fontsize=15)
     figure.savefig(output, dpi=180, bbox_inches="tight")
     plt.close(figure)
     return output
@@ -166,9 +208,10 @@ def _plot_3d(
     visual: Sequence[TrajectoryPoint],
     openvins: Sequence[TrajectoryPoint],
     output: Path,
+    frame_label: str,
 ) -> Path:
-    visual_mm = _positions(visual)
-    openvins_mm = _positions(openvins)
+    visual_mm = plot_positions_mm(visual)
+    openvins_mm = plot_positions_mm(openvins)
     figure = plt.figure(figsize=(8.4, 6.4), constrained_layout=True)
     axis = figure.add_subplot(111, projection="3d")
     axis.plot(
@@ -193,7 +236,10 @@ def _plot_3d(
     axis.set_xlabel("X (mm)")
     axis.set_ylabel("Y (mm)")
     axis.set_zlabel("Z (mm)")
-    axis.set_title("Camera-center trajectory in three dimensions", fontsize=14, weight="bold")
+    spatial = np.vstack((visual_mm, openvins_mm))
+    span = np.nanmax(spatial, axis=0) - np.nanmin(spatial, axis=0)
+    axis.set_box_aspect(np.maximum(span, max(float(np.max(span)) * 0.01, 1e-6)))
+    axis.set_title(f"Camera trajectories · {frame_label}", fontsize=14)
     axis.legend(loc="best")
     axis.grid(True, alpha=0.45)
     figure.savefig(output, dpi=180, bbox_inches="tight")
@@ -201,7 +247,9 @@ def _plot_3d(
     return output
 
 
-def _plot_diagnostics(matches: MatchTable, summary: dict[str, Any], output: Path) -> Path:
+def _plot_diagnostics(
+    matches: MatchTable, summary: dict[str, Any], output: Path, frame_label: str
+) -> Path:
     relative_s = (matches.timestamp_ns - matches.timestamp_ns[0]) / 1_000_000_000
     figure, axes = plt.subplots(
         3,
@@ -237,7 +285,7 @@ def _plot_diagnostics(matches: MatchTable, summary: dict[str, Any], output: Path
         )
     axes[0].set_ylabel("Position (mm)")
     axes[0].set_xlabel("Time since first matched pose (s)")
-    axes[0].set_title("Matched camera-center components", loc="left", weight="bold")
+    axes[0].set_title(f"Matched XYZ components · {frame_label}", loc="left", weight="bold")
     axes[0].legend(loc="best")
     axes[1].plot(relative_s, matches.error_mm, color="#7c3aed", linewidth=2.0)
     axes[1].fill_between(relative_s, 0, matches.error_mm, color="#7c3aed", alpha=0.15)
@@ -314,10 +362,6 @@ def _read_summary(path: Path) -> dict[str, Any]:
     return cast("dict[str, Any]", parsed)
 
 
-def _positions(points: Sequence[TrajectoryPoint]) -> np.ndarray:
-    return np.asarray([point.position_m for point in points], dtype=np.float64) * 1000
-
-
 def _style_axis(axis: Axes) -> None:
     axis.spines["top"].set_visible(False)
     axis.spines["right"].set_visible(False)
@@ -341,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     aligned = (args.aligned_openvins or comparison / "openvins_camera_aligned.csv").resolve()
     output = (args.out or comparison / "figures").resolve()
     try:
-        written = plot_comparison(comparison, visual, aligned, output)
+        written = plot_comparison(comparison, visual, aligned, output, frame_options=args)
     except (OSError, ValueError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -16,6 +16,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
@@ -23,24 +26,30 @@ from matplotlib.axes import Axes
 from channels.rgbd.method.errors import FeatureError
 from channels.rgbd.simulation.sequence import load_views, read_color
 from channels.rgbd.trajectory.evaluation import truth_trajectory
-from extract.repo import repo_root
+from scripts.plot import simulation_frames as sim
+from scripts.plot.display_labels import public_label
+from scripts.plot.trajectory_frames import require_world_output
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path)
+    sim.add_options(parser)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    require_world_output(parser, args)
     try:
         source = args.input
         run = source if (source / "trajectory").is_dir() else source.parent
         if not (run / "trajectory").is_dir() and not (run / "smoke").is_dir():
             run = source
         destination = args.out or _default_plot_dir(run)
-        _draw_run(run, destination)
+        if args.frame == "simulation-world" and run.resolve() == destination.resolve():
+            raise ValueError("simulation-world plots require a separate --out")
+        _draw_run(run, destination, args.simulation_root, args.frame == "simulation-world")
         print(destination)
         return 0
-    except (OSError, FeatureError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, FeatureError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -54,7 +63,7 @@ def _default_plot_dir(run: Path) -> Path:
     return out / "plots" / "reliability_corruption" / run.name
 
 
-def _draw_run(run: Path, destination: Path) -> None:
+def _draw_run(run: Path, destination: Path, root: Path, world: bool) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for folder in ("pairs", "smoke", "trajectory"):
         points = run / folder / "points"
@@ -65,7 +74,9 @@ def _draw_run(run: Path, destination: Path) -> None:
             _draw_example(payload, destination / "perturbation_examples", f"{folder}_{path.stem}")
     trajectories = run / "trajectory" / "trajectories.csv"
     if trajectories.is_file():
-        _draw_trajectories(trajectories, destination / "trajectories")
+        _draw_trajectories(trajectories, destination / "trajectories", root, world)
+    elif world:
+        raise ValueError(f"{trajectories}: missing saved paths for simulation-world")
     (destination / "index.md").write_text(
         "\n".join(
             (
@@ -130,95 +141,110 @@ def _example_title(payload: dict[str, Any]) -> str:
     return "Injected correspondence offsets (" + ", ".join(identity) + ")"
 
 
-def _draw_trajectories(path: Path, destination: Path) -> None:
+def _draw_trajectories(path: Path, destination: Path, root: Path, world: bool) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     with path.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
-    keys = {
-        (row["recording"], row["pattern"], row["fraction"], row["prior_deg"], row["method"])
-        for row in rows
-    }
-    wanted = [
-        key
-        for key in sorted(keys)
-        if key[1] in {"zero", "clustered_coherent", "scattered_random"} and key[3] == "0.0"
-    ]
-    for recording, pattern, fraction, prior, _method in wanted:
-        if pattern == "zero" and fraction != "0.00":
-            continue
-        if pattern != "zero" and fraction not in {"0.10", "0.65"}:
-            continue
-        selected = [
-            row
-            for row in rows
-            if row["recording"] == recording
-            and row["pattern"] == pattern
-            and row["fraction"] == fraction
-            and row["prior_deg"] == prior
-        ]
-        name = f"{recording}_{pattern}_{fraction}_prior{prior}.png"
-        _one_trajectory(selected, destination / name, _truth_centers(recording))
-
-
-def _truth_centers(recording: str) -> list[tuple[float, float]] | None:
-    frame = "000030" if recording == "20261007_075947" else "000020"
-    poses = (
-        repo_root()
-        / "out/simulation/rgbd/reliability_loop"
-        / f"{recording}_f{frame}_primary_none_s11_n121"
-        / "truth"
-        / "poses.csv"
-    )
-    if not poses.is_file():
-        return None
-    centers = []
-    for frame_pose in truth_trajectory(load_views(poses)):
-        if frame_pose.center is None:
-            return None
-        centers.append((float(frame_pose.center[0]), float(frame_pose.center[2])))
-    return centers
+    groups: dict[tuple[str, str, str, str], list[dict[str, str]]] = {}
+    for row in rows:
+        pattern, fraction, prior = row["pattern"], row["fraction"], row["prior_deg"]
+        shown = (pattern == "zero" and fraction == "0.00") or (
+            pattern in {"clustered_coherent", "scattered_random"} and fraction in {"0.10", "0.65"}
+        )
+        if shown and float(prior) == 0.0:
+            groups.setdefault((row["recording"], pattern, fraction, prior), []).append(row)
+    frame_sources: dict[str, tuple[Path, dict[str, Any], dict[str, object]] | None] = {}
+    for (recording, pattern, fraction, prior), selected in sorted(groups.items()):
+        if recording not in frame_sources:
+            try:
+                frame_sources[recording] = sim.stage_sequence(
+                    path.parent, root, recording, "corruption"
+                )
+            except (OSError, ValueError, KeyError):
+                if world:
+                    raise
+                frame_sources[recording] = None
+        source = frame_sources[recording]
+        name = f"{recording}_{pattern}_{fraction}_prior{prior}"
+        truth: list[dict[str, str]] = []
+        if source is not None:
+            sequence, metadata, evidence = source
+            frames = {int(row["frame"]) for row in selected}
+            for point in truth_trajectory(load_views(sequence / "truth" / "poses.csv")):
+                if point.center is not None and point.index in frames:
+                    truth.append(
+                        {
+                            **selected[0],
+                            "method": "ground-truth",
+                            "frame": str(point.index),
+                            "reached": "yes",
+                            "position_error_m": "",
+                            **dict(zip(sim.COLUMNS, map(str, point.center.tolist()), strict=True)),
+                        }
+                    )
+            if world:
+                drawn = sim.convert_rows(
+                    [*truth, *selected],
+                    sequence,
+                    metadata,
+                    path,
+                    destination / "world_data" / name,
+                    evidence,
+                )
+                truth, selected = drawn[: len(truth)], drawn[len(truth) :]
+        _one_trajectory(
+            selected, destination / f"{name}.png", truth, sim.WORLD if world else sim.CAMERA
+        )
 
 
 def _one_trajectory(
     rows: list[dict[str, str]],
     path: Path,
-    truth: list[tuple[float, float]] | None,
+    truth: list[dict[str, str]],
+    frame_label: str,
 ) -> None:
     figure, axes = plt.subplots(1, 2, figsize=(10, 4))
     path_axis = axes[0]
     error_axis = axes[1]
     assert isinstance(path_axis, Axes)
     assert isinstance(error_axis, Axes)
+    vertical = "y_m" if frame_label == sim.WORLD else "z_m"
     if truth:
         path_axis.plot(
-            [item[0] for item in truth],
-            [item[1] for item in truth],
+            [float(item["x_m"]) for item in truth],
+            [float(item[vertical]) for item in truth],
             color="black",
             linestyle="--",
             label="Ground truth",
         )
-    colors = {
-        "unfiltered": "#2563eb",
-        "existing-ranked-0.90": "#ea580c",
-        "rw0.50-ranked-0.90": "#16a34a",
-        "random-11-ranked-0.90": "#6b7280",
-        "oracle-remove": "#7c3aed",
+    styles = {
+        "unfiltered": ("#2563eb", public_label("unfiltered")),
+        "existing-ranked-0.90": ("#ea580c", "Reliability filtered (baseline)"),
+        "rw0.50-ranked-0.90": ("#16a34a", public_label("searched")),
+        "random-11-ranked-0.90": ("#6b7280", "Random selection"),
+        "oracle-remove": ("#7c3aed", "Oracle removal"),
     }
-    for method, color in colors.items():
-        series = [row for row in rows if row["method"] == method and row["reached"] == "yes"]
+    for method, (color, label) in styles.items():
+        series = sorted(
+            (row for row in rows if row["method"] == method),
+            key=lambda row: int(row["frame"]),
+        )
         if not series:
             continue
-        xs = [float(row["x_m"]) for row in series]
-        zs = [float(row["z_m"]) for row in series]
-        path_axis.plot(xs, zs, color=color, label=method)
-        errors = [
-            float(row["position_error_m"]) * 1000 for row in series if row["position_error_m"]
-        ]
-        frames = [int(row["frame"]) for row in series[: len(errors)]]
-        error_axis.plot(frames, errors, color=color)
+        xs = [float(row["x_m"]) if row["reached"] == "yes" else np.nan for row in series]
+        ys = [float(row[vertical]) if row["reached"] == "yes" else np.nan for row in series]
+        path_axis.plot(xs, ys, color=color, label=label)
+        matched = [row for row in series if row["position_error_m"]]
+        error_axis.plot(
+            [int(row["frame"]) for row in matched],
+            [float(row["position_error_m"]) * 1000 for row in matched],
+            color=color,
+        )
     path_axis.set_aspect("equal", adjustable="datalim")
-    path_axis.set_xlabel("x (m)")
-    path_axis.set_ylabel("z (m)")
+    path_axis.set_xlabel("X (m)")
+    path_axis.set_ylabel("Y (m)" if vertical == "y_m" else "Z (m)")
+    path_axis.set_title(sim.projection(1 if vertical == "y_m" else 2, frame_label))
+    figure.suptitle(f"{rows[0]['recording']} · {frame_label}")
     path_axis.legend(fontsize=7)
     error_axis.set_xlabel("frame")
     error_axis.set_ylabel("position error (mm)")

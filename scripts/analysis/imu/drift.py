@@ -1072,7 +1072,7 @@ def _plot_detection(
         ax.plot(t, _column(rows, f"rgbd_{axis}_m"), "-", lw=1.5, color=color, label=f"RGB-D {axis}")
         ax.plot(t, _column(rows, f"imu_{axis}_m"), "--", lw=1.2, color=color, label=f"IMU {axis}")
     mark_onset(ax)
-    ax.set_ylabel("camera position (m, start camera)")
+    ax.set_ylabel("Position in start-camera frame (m)")
     ax.set_title(f"{recording}: IMU vs RGB-D pose and detected drift")
     ax.grid(True, alpha=0.25)
     ax.legend(fontsize=8, ncol=3, loc="upper left")
@@ -1091,7 +1091,7 @@ def _plot_detection(
             t, _column(rows, f"imu_rot_{axis}_deg"), "--", lw=1.2, color=color, label=f"IMU {axis}"
         )
     mark_onset(ax)
-    ax.set_ylabel("camera orientation (deg, rotation vector)")
+    ax.set_ylabel("Start-camera rotation vector (deg)")
     ax.grid(True, alpha=0.25)
     ax.legend(fontsize=8, ncol=3, loc="upper left")
 

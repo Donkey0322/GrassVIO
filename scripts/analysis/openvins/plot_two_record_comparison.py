@@ -166,7 +166,7 @@ def write_figure(path: Path, records: list[RecordSeries]) -> None:
                 ),
                 component,
                 f"{record.recording} | Translation {name.upper()}",
-                f"camera center {name} change (m)",
+                f"Reference-camera Δ{name.upper()} (m)",
             )
             _plot_series(
                 axes[rotation_row, component],
@@ -183,7 +183,7 @@ def write_figure(path: Path, records: list[RecordSeries]) -> None:
                 ),
                 component,
                 f"{record.recording} | Rotation {name.upper()}",
-                f"rotation change {name} (deg)",
+                f"Reference-camera rotation vector {name.upper()} (deg)",
             )
             axes[translation_row, component].set_xlabel("time from visual start (s)")
             axes[rotation_row, component].set_xlabel("time from visual start (s)")
@@ -214,7 +214,7 @@ def write_record_figure(path: Path, record: RecordSeries) -> None:
             ),
             component,
             f"Translation {name.upper()}",
-            f"camera center {name} change (m)",
+            f"Reference-camera Δ{name.upper()} (m)",
         )
         _plot_series(
             axes[1, component],
@@ -231,7 +231,7 @@ def write_record_figure(path: Path, record: RecordSeries) -> None:
             ),
             component,
             f"Rotation {name.upper()}",
-            f"rotation change {name} (deg)",
+            f"Reference-camera rotation vector {name.upper()} (deg)",
         )
         axes[1, component].set_xlabel("time from visual start (s)")
     figure.suptitle(

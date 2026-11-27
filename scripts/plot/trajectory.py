@@ -14,6 +14,7 @@ import json
 import sys
 import textwrap
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import matplotlib
@@ -27,6 +28,7 @@ from matplotlib.axes import Axes
 
 from channels.geometry import rotation_angle_deg  # noqa: E402
 from channels.rgbd.trajectory.drawing import (  # noqa: E402
+    SpatialFrame,
     write_orientation_plot,
     write_series_plot,
     write_trajectory_plot,
@@ -37,6 +39,8 @@ from channels.rgbd.trajectory.model import (  # noqa: E402
     TimeSeries,
     TrajectoryNode,
 )
+from scripts.plot.legacy_frames import convert_reference_camera  # noqa: E402
+from scripts.plot.trajectory_frames import require_world_output
 
 _REPO = repo_root()
 _WIND = "#c2410c"
@@ -84,14 +88,26 @@ def main(argv: list[str] | None = None) -> int:
             "Marks the start and the last frame. Does not rerun VO or the IMU."
         ),
     )
+    parser.add_argument("--frame", choices=("legacy", "grassvio-world"), default="legacy")
+    parser.add_argument(
+        "--world-frame", type=Path, help="Verified GrassVIO v1 metadata for this recording"
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    require_world_output(parser, args)
+    world_frame: Path | None = args.world_frame
+    if args.frame == "grassvio-world" and world_frame is None:
+        print("error: grassvio-world requires --world-frame", file=sys.stderr)
+        return 1
+    if args.frame == "legacy" and world_frame is not None:
+        print("error: use --frame grassvio-world with --world-frame", file=sys.stderr)
+        return 1
     if args.aligned_overview:
         if args.loop_overview:
             print("error: --aligned-overview is separate from --loop-overview.", file=sys.stderr)
             return 1
         destination = args.out or args.input
         try:
-            written = aligned_overview(args.input, destination)
+            written = aligned_overview(args.input, destination, world_frame=world_frame)
         except (OSError, ValueError, KeyError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
@@ -106,9 +122,9 @@ def main(argv: list[str] | None = None) -> int:
         destination = folder if args.out is None else args.out / folder.name
         try:
             if args.loop_overview:
-                written = loop_overview(folder, destination, args.labels)
+                written = loop_overview(folder, destination, args.labels, world_frame=world_frame)
             else:
-                written = redraw(folder, destination, args.labels)
+                written = redraw(folder, destination, args.labels, world_frame=world_frame)
         except (OSError, ValueError, KeyError) as exc:
             print(f"error: {folder}: {exc}", file=sys.stderr)
             return 1
@@ -117,16 +133,24 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def redraw(folder: Path, destination: Path, labels: Path | None) -> list[Path]:
+def redraw(
+    folder: Path,
+    destination: Path,
+    labels: Path | None,
+    *,
+    world_frame: Path | None = None,
+) -> list[Path]:
     table = folder / "trajectory.csv"
     with table.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     if not rows:
         raise ValueError(f"{table} is empty")
     destination.mkdir(parents=True, exist_ok=True)
+    if world_frame is not None and folder.resolve() == destination.resolve():
+        raise ValueError("world plots require a destination outside the source directory")
     if "mode" in rows[0]:
-        return _wind(folder, rows, destination, labels)
-    return _loop(folder, rows, destination, labels)
+        return _wind(folder, rows, destination, labels, world_frame=world_frame)
+    return _loop(folder, rows, destination, labels, world_frame=world_frame)
 
 
 def _folders(path: Path) -> list[Path]:
@@ -138,7 +162,12 @@ def _folders(path: Path) -> list[Path]:
 
 
 def _loop(
-    folder: Path, rows: list[dict[str, str]], destination: Path, labels: Path | None
+    folder: Path,
+    rows: list[dict[str, str]],
+    destination: Path,
+    labels: Path | None,
+    *,
+    world_frame: Path | None = None,
 ) -> list[Path]:
     nodes = [_node(row) for row in rows if _has_position(row)]
     if len(nodes) < 2:
@@ -157,7 +186,17 @@ def _loop(
         positions = np.vstack(
             [[float(row["x_m"]), float(row["y_m"]), float(row["z_m"])] for row in imu_rows]
         )
-        extra.append(PlotSeries("IMU position", _IMU, positions))
+        extra.append(
+            PlotSeries(
+                "IMU position",
+                _IMU,
+                positions,
+                tuple(
+                    int(right["frame"]) != int(left["frame"]) + 1
+                    for left, right in zip(imu_rows, imu_rows[1:], strict=False)
+                ),
+            )
+        )
         title = f"{recording}: IMU position and RGB-D VO"
     else:
         title += "; IMU position unavailable"
@@ -165,7 +204,26 @@ def _loop(
         nodes[index + 1].index - nodes[index].index > 1 for index in range(len(nodes) - 1)
     )
     spatial = destination / "trajectory_marked.svg"
-    write_trajectory_plot(spatial, nodes, breaks, title, marks, extra)
+    frame = SpatialFrame.REFERENCE_CAMERA
+    plotted_nodes = nodes
+    if world_frame is not None:
+        if imu_rows:
+            raise ValueError(f"{folder}: IMU overlay lacks a verified shared source pose")
+        plotted = convert_reference_camera(
+            world_frame,
+            folder / "trajectory.csv",
+            destination,
+            recording,
+            {"RGB-D VO": [(node.index, node.timestamp_ns, node.position) for node in nodes]},
+            {node.index: node.rotation.T for node in nodes},
+        )
+        plotted_nodes = [
+            replace(node, position=position)
+            for node, (_, _, position) in zip(nodes, plotted["RGB-D VO"], strict=True)
+        ]
+        frame = SpatialFrame.GRASSVIO_WORLD
+        title = f"{recording} · RGB-D VO · GrassVIO world frame"
+    write_trajectory_plot(spatial, plotted_nodes, breaks, title, marks, extra, frame=frame)
     orientation = destination / "orientation.svg"
     _orientation(nodes, rows, destination, orientation, "RGB-D rotation", ())
     return [spatial, orientation]
@@ -176,6 +234,8 @@ def _wind(
     rows: list[dict[str, str]],
     destination: Path,
     labels: Path | None,
+    *,
+    world_frame: Path | None = None,
 ) -> list[Path]:
     settings = _settings(folder)
     selection = str(settings.get("plotted_selection", "off"))
@@ -185,30 +245,64 @@ def _wind(
     recording = visual[0].get("recording") or _recording_name(folder)
     segment_path = labels or (_REPO / "data" / "recording_labels" / "segments.csv")
     clips = _wind_clips(segment_path, recording)
-    series = _wind_series(visual, clips)
     imu = [row for row in rows if row.get("mode") == "imu" and _has_position(row)]
     imu_rotation = [row for row in rows if row.get("mode") == "imu" and _has_rotation(row)]
-    origin = _center(visual[0])
-    end = _center(visual[-1])
+    plotted_visual, plotted_imu = visual, imu
+    frame = SpatialFrame.REFERENCE_CAMERA
+    if world_frame is not None:
+        first = visual[0]
+        series = {"RGB-D VO": _positions_with_stamps(visual)}
+        if imu:
+            series["IMU"] = _positions_with_stamps(imu)
+        if (
+            settings.get("recording") != recording
+            or str(settings.get("start_frame")) != first["frame"]
+            or not _has_rotation(first)
+            or not np.allclose(_rotation(first), np.eye(3), atol=1e-8)
+            or any(
+                points[0][0] != int(first["frame"]) or not np.allclose(points[0][2], 0, atol=1e-8)
+                for points in series.values()
+            )
+        ):
+            raise ValueError(f"{folder}: saved wind paths do not verify a common start camera")
+        converted = convert_reference_camera(
+            world_frame,
+            folder / "trajectory.csv",
+            destination,
+            recording,
+            series,
+            {int(row["frame"]): _rotation(row).T for row in visual if _has_rotation(row)},
+        )
+        plotted_visual = _world_rows(visual, converted["RGB-D VO"])
+        if imu:
+            plotted_imu = _world_rows(imu, converted["IMU"])
+        frame = SpatialFrame.GRASSVIO_WORLD
+    portions = _wind_series(plotted_visual, clips)
+    origin = _center(plotted_visual[0])
+    end = _center(plotted_visual[-1])
     spatial = destination / "trajectory_portions.svg"
-    title = f"{recording}: RGB-D VO selection {selection}. " + _filter_note(settings)
-    if not imu:
-        title += " IMU position unavailable."
+    title = f"{recording} · RGB-D VO by wind segment"
     write_series_plot(
-        spatial, series, title, origin=origin, end=end, end_label=f"frame {visual[-1]['frame']}"
+        spatial,
+        portions,
+        title,
+        origin=origin,
+        end=end,
+        end_label=f"frame {visual[-1]['frame']}",
+        frame=frame,
     )
     written = [spatial]
     if imu:
         comparison = destination / "trajectory_comparison.svg"
-        imu_positions = np.vstack([_center(row) for row in imu])
-        overlay = [PlotSeries("IMU position", _IMU, imu_positions), *series]
+        overlay = [_position_series("IMU position", _IMU, plotted_imu), *portions]
         write_series_plot(
             comparison,
             overlay,
-            f"{recording}: IMU position and RGB-D VO ({selection})",
+            f"{recording} · IMU position and RGB-D VO",
             origin=origin,
             end=end,
             end_label=f"frame {visual[-1]['frame']}",
+            frame=frame,
         )
         written.append(comparison)
     orientation = destination / "orientation.svg"
@@ -298,25 +392,40 @@ def _wind_clips(path: Path, recording: str) -> list[tuple[int, int, str]]:
     return clips
 
 
+def _positions_with_stamps(rows: list[dict[str, str]]) -> list[tuple[int, int, np.ndarray]]:
+    return [(int(row["frame"]), int(row["timestamp_ns"]), _center(row)) for row in rows]
+
+
+def _world_rows(
+    rows: list[dict[str, str]], converted: list[tuple[int, int, np.ndarray]]
+) -> list[dict[str, str]]:
+    return [
+        {**row, **dict(zip(("x_m", "y_m", "z_m"), map(str, position.tolist()), strict=True))}
+        for row, (_, _, position) in zip(rows, converted, strict=True)
+    ]
+
+
+def _position_series(name: str, color: str, rows: list[dict[str, str]]) -> PlotSeries:
+    frames = [int(row["frame"]) for row in rows]
+    breaks = tuple(right != left + 1 for left, right in zip(frames, frames[1:], strict=False))
+    return PlotSeries(name, color, np.vstack([_center(row) for row in rows]), breaks)
+
+
 def _wind_series(rows: list[dict[str, str]], clips: list[tuple[int, int, str]]) -> list[PlotSeries]:
-    grouped: dict[str, list[np.ndarray]] = {}
+    grouped: dict[str, list[dict[str, str]]] = {}
     for row in rows:
-        frame = int(row["frame"])
-        label = _label_at(clips, frame)
-        if not label:
-            continue
-        grouped.setdefault(label, []).append(_center(row))
+        label = _label_at(clips, int(row["frame"]))
+        if label:
+            grouped.setdefault(label, []).append(row)
     series: list[PlotSeries] = []
     for label, color, title in (
         ("visible_wind", _WIND, "RGB-D VO — Visible wind"),
         ("no_visible_wind", _STILL, "RGB-D VO — No visible wind"),
     ):
-        points = grouped.get(label)
-        if points:
-            series.append(PlotSeries(title, color, np.vstack(points)))
-    if not series:
-        series.append(PlotSeries("RGB-D VO", "#1d4ed8", np.vstack([_center(row) for row in rows])))
-    return series
+        chosen = grouped.get(label)
+        if chosen:
+            series.append(_position_series(title, color, chosen))
+    return series or [_position_series("RGB-D VO", "#1d4ed8", rows)]
 
 
 def _label_at(clips: list[tuple[int, int, str]], frame: int) -> str:
@@ -335,15 +444,6 @@ def _settings(folder: Path) -> dict[str, object]:
         return {"plotted_selection": "off"}
     loaded.setdefault("plotted_selection", "off")
     return loaded
-
-
-def _filter_note(settings: dict[str, object]) -> str:
-    selection = settings.get("plotted_selection", "off")
-    schema = settings.get("schema", "")
-    detail = f"Plotted selection: {selection}."
-    if schema:
-        detail += f" Settings schema: {schema}."
-    return detail
 
 
 def _recording_name(folder: Path) -> str:
@@ -415,7 +515,9 @@ def _time_series(name: str, color: str, rows: list[dict[str, str]]) -> TimeSerie
     return TimeSeries(name, color, times, angles)
 
 
-def aligned_overview(folder: Path, destination: Path) -> list[Path]:
+def aligned_overview(
+    folder: Path, destination: Path, *, world_frame: Path | None = None
+) -> list[Path]:
     """Equal-scale RGB-D and IMU paths, plus a zoomed RGB-D panel.
 
     Both series come from ``aligned_centers.csv``. Only the start and the last
@@ -436,8 +538,8 @@ def aligned_overview(folder: Path, destination: Path) -> list[Path]:
     recording = path.parent.name
     visual_last = _aligned_xyz(visual, last)
     imu_last = _aligned_xyz(inertial, last)
-    visual_m = float(np.linalg.norm(visual_last))
-    imu_m = float(np.linalg.norm(imu_last))
+    visual_m = float(np.linalg.norm(visual_last - _aligned_xyz(visual, start)))
+    imu_m = float(np.linalg.norm(imu_last - _aligned_xyz(inertial, start)))
     gap_m = float(np.linalg.norm(visual_last - imu_last))
     footer = (
         f"Last frame {last} from the start: RGB-D {visual_m:.4f} m, "
@@ -446,10 +548,26 @@ def aligned_overview(folder: Path, destination: Path) -> list[Path]:
     destination.mkdir(parents=True, exist_ok=True)
     output = destination / "trajectory_aligned.png"
     fig, axes = plt.subplots(1, 2, figsize=(11, 5.2))
+    frame_label = f"Reference-camera XZ · f{coordinate}"
+    if world_frame is not None:
+        if path.parent.resolve() == destination.resolve():
+            raise ValueError("world plots require a destination outside the source directory")
+        if len({row["coordinate_frame"] for row in rows}) != 1:
+            raise ValueError(f"{path}: rows do not share one reference camera")
+        converted = convert_reference_camera(
+            world_frame,
+            path,
+            destination,
+            recording,
+            {"RGB-D": visual, "IMU": inertial},
+            {int(coordinate): np.eye(3)},
+        )
+        visual, inertial = converted["RGB-D"], converted["IMU"]
+        frame_label = "GrassVIO world frame · XZ"
     _draw_aligned(axes[0], visual, inertial, start, last, zoom=False)
     _draw_aligned(axes[1], visual, inertial, start, last, zoom=True)
     fig.suptitle(
-        f"{recording}\ncamera frame of frame {coordinate}; IMU aligned to SIFT RGB-D",
+        f"{recording} · {frame_label}",
         fontsize=12,
     )
     fig.tight_layout(rect=(0, 0.0, 1, 0.90))
@@ -546,7 +664,13 @@ def _draw_aligned(
     axis.legend(fontsize=7)
 
 
-def loop_overview(folder: Path, destination: Path, labels: Path | None) -> list[Path]:
+def loop_overview(
+    folder: Path,
+    destination: Path,
+    labels: Path | None,
+    *,
+    world_frame: Path | None = None,
+) -> list[Path]:
     """Two-panel x–z overview from a saved loop result.
 
     Both paths are read from ``imu_position.csv`` when that table exists.
@@ -571,6 +695,38 @@ def loop_overview(folder: Path, destination: Path, labels: Path | None) -> list[
     last = drawn_visual[-1][0]
     footer = _revisit_gap(revisits, visual, imu)
     subtitle = _overview_subtitle(common, initialization, imu)
+    frame_label = "Reference-camera XZ"
+    if world_frame is not None:
+        if folder.resolve() == destination.resolve():
+            raise ValueError("world plots require a destination outside the source directory")
+        if imu:
+            raise ValueError(f"{folder}: loop overview lacks a verified shared IMU source pose")
+        source = folder / "trajectory.csv"
+        with source.open(newline="", encoding="utf-8") as handle:
+            nodes = {
+                int(row["frame"]): _node(row)
+                for row in csv.DictReader(handle)
+                if _has_position(row) and _has_rotation(row)
+            }
+        if not all(
+            index in nodes and np.allclose(nodes[index].position, point, atol=1e-8, rtol=0)
+            for index, point in drawn_visual
+        ):
+            raise ValueError(f"{source}: the overview positions do not match the saved RGB-D poses")
+        converted = convert_reference_camera(
+            world_frame,
+            source,
+            destination,
+            recording,
+            {
+                "RGB-D VO": [
+                    (index, nodes[index].timestamp_ns, point) for index, point in drawn_visual
+                ]
+            },
+            {index: node.rotation.T for index, node in nodes.items()},
+        )
+        drawn_visual = [(index, point) for index, _, point in converted["RGB-D VO"]]
+        frame_label = "GrassVIO world frame · Side view (XZ)"
     output = destination / "trajectory_overview.png"
     _draw_overview(
         output,
@@ -580,6 +736,7 @@ def loop_overview(folder: Path, destination: Path, labels: Path | None) -> list[
         revisits,
         last,
         reason,
+        frame_label=frame_label,
     )
     print(f"recording: {recording}")
     print(subtitle)
@@ -599,9 +756,11 @@ def _draw_overview(
     revisits: list[int],
     last: int,
     reason: str,
+    *,
+    frame_label: str = "Reference-camera XZ",
 ) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(12.6, 6.8))
-    fig.suptitle(recording, fontsize=16, y=0.98)
+    fig.suptitle(f"{recording} · {frame_label}", fontsize=16, y=0.98)
     if imu:
         _draw_pair(axes[0], visual, imu)
     else:

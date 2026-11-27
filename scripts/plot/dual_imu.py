@@ -21,8 +21,11 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from channels.camera_world import DEFAULT_GRASS_HEIGHT_M
 from channels.rgbd.method.registry import METHOD_COLORS, METHOD_NAMES
 from scripts.plot.display_labels import require_public
+from scripts.plot.recorded_frames import add_frame_options, convert_comparison
+from scripts.plot.trajectory_frames import consecutive_chunks
 
 IMU_ZERO_LIGHT_BLUE = "#60a5fa"
 IMU_FIT_BLUE = "#2563eb"
@@ -43,10 +46,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--prefix", default=None, help="Filename prefix. Default is the recording id."
     )
+    add_frame_options(parser)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        written = plot_directory(args.input, args.out, prefix=args.prefix)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        written = plot_directory(
+            args.input,
+            args.out,
+            prefix=args.prefix,
+            ground_world=args.frame == "grassvio-world",
+            image_root=args.image_root,
+            grass_depth_m=args.grass_depth_m,
+            grass_height_m=args.grass_height_m,
+            allow_fitted_gravity=args.allow_fitted_gravity,
+        )
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     for path in written:
@@ -54,19 +67,47 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def plot_directory(source: Path, destination: Path, *, prefix: str | None = None) -> list[Path]:
+def plot_directory(
+    source: Path,
+    destination: Path,
+    *,
+    prefix: str | None = None,
+    ground_world: bool = False,
+    image_root: Path | None = None,
+    grass_depth_m: float | None = None,
+    grass_height_m: float = DEFAULT_GRASS_HEIGHT_M,
+    allow_fitted_gravity: bool = False,
+) -> list[Path]:
     """Write the eight-panel comparison and the world-frame figure."""
     destination.mkdir(parents=True, exist_ok=True)
     pairs = _read_csv(source / "pairs_dual.csv")
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     recording = str(manifest["recording"])
     stem_name = prefix or recording
-    written = _plot_pairs(pairs, destination / f"{stem_name}_four_methods_dual_imu", recording)
     world_path = source / "world_trajectory.csv"
-    if world_path.is_file():
+    rows = _read_csv(world_path) if world_path.is_file() or ground_world else []
+    if ground_world:
+        if source.resolve() == destination.resolve():
+            raise ValueError("world plots require a destination outside the source directory")
+        rows = convert_comparison(
+            rows,
+            source,
+            destination,
+            manifest,
+            manifest["gravity"],
+            dual=True,
+            image_root=image_root,
+            grass_depth_m=grass_depth_m,
+            grass_height_m=grass_height_m,
+            allow_fitted_gravity=allow_fitted_gravity,
+        )
+    written = _plot_pairs(pairs, destination / f"{stem_name}_four_methods_dual_imu", recording)
+    if rows:
         stem = destination / f"{stem_name}_world_trajectory"
         written.extend(
-            _plot_world(_read_csv(world_path), stem, anchor_frame=int(manifest["anchor_frame"]))
+            _plot_world(
+                rows, stem, anchor_frame=int(manifest["anchor_frame"]), ground_world=ground_world
+            )
         )
     return written
 
@@ -107,32 +148,39 @@ def _panel(
     visual = "visual_rotation_deg" if rotation else "visual_translation_mm"
     fitted = "imu_fit_rotation_deg" if rotation else "imu_fit_translation_mm"
     zero = "imu_zero_rotation_deg" if rotation else "imu_zero_translation_mm"
-    axis.plot(source, _column(rows, visual), "-", color=color, linewidth=1.2, label=label)
-    axis.plot(
-        source, _column(rows, fitted), "-", color=IMU_FIT_BLUE, linewidth=1.5, label=FIT_LABEL
-    )
-    axis.plot(
-        source,
-        _column(rows, zero),
-        "--",
-        color=IMU_ZERO_LIGHT_BLUE,
-        linewidth=1.8,
-        label=ZERO_LABEL,
-    )
+    chunks = consecutive_chunks(source)
+    for column, line_color, style, width, name in (
+        (visual, color, "-", 1.2, label),
+        (fitted, IMU_FIT_BLUE, "-", 1.5, FIT_LABEL),
+        (zero, IMU_ZERO_LIGHT_BLUE, "--", 1.8, ZERO_LABEL),
+    ):
+        values = _column(rows, column)
+        for index, chunk in enumerate(chunks):
+            axis.plot(
+                source[chunk],
+                values[chunk],
+                style,
+                color=line_color,
+                linewidth=width,
+                label=name if index == 0 else None,
+            )
     axis.set_ylabel("Relative rotation (deg)" if rotation else "Relative displacement (mm)")
     title = "rotation" if rotation else "translation"
     axis.set_title(f"{label.split()[0]} {title}")
     axis.legend(loc="upper left", fontsize=8, framealpha=0.9)
 
 
-def _plot_world(rows: list[dict[str, str]], stem: Path, *, anchor_frame: int) -> list[Path]:
+def _plot_world(
+    rows: list[dict[str, str]], stem: Path, *, anchor_frame: int, ground_world: bool = False
+) -> list[Path]:
     grouped = {name: [row for row in rows if row["source"] == name] for name in WORLD_LABELS}
     figure, axes = plt.subplots(1, 2, figsize=(12.4, 5.8))
     for name, label in WORLD_LABELS.items():
-        _trace([axes[0], axes[1]], _xyz(grouped[name]), name, label)
+        _trace([axes[0], axes[1]], grouped[name], name, label)
     _decorate(axes[0], "World X (m)", "World Y (m)", "Top view (horizontal plane)")
     _decorate(axes[1], "World X (m)", "Height Z (m)", "Side view")
-    figure.suptitle("Camera trajectory in a gravity-aligned local world frame", y=0.98)
+    frame_label = "GrassVIO world frame" if ground_world else "Gravity-aligned camera-origin frame"
+    figure.suptitle(f"Camera trajectories · {frame_label} · anchor f{anchor_frame}", y=0.98)
     handles, labels = axes[0].get_legend_handles_labels()
     figure.legend(
         handles,
@@ -143,13 +191,15 @@ def _plot_world(rows: list[dict[str, str]], stem: Path, *, anchor_frame: int) ->
         frameon=False,
         bbox_to_anchor=(0.5, 0.90),
     )
-    figure.tight_layout(rect=(0, 0.0, 1, 0.90))
+    figure.tight_layout(rect=(0.02, 0.07, 0.99, 0.90))
     written = _save(figure, stem)
-    written.extend(_plot_detail(grouped, stem.parent / f"{stem.name}_detail"))
+    written.extend(_plot_detail(grouped, stem.parent / f"{stem.name}_detail", frame_label))
     return written
 
 
-def _plot_detail(grouped: dict[str, list[dict[str, str]]], stem: Path) -> list[Path]:
+def _plot_detail(
+    grouped: dict[str, list[dict[str, str]]], stem: Path, frame_label: str
+) -> list[Path]:
     raw = _xyz(grouped["imu_initial_v0"])
     close = np.vstack([_xyz(grouped["imu_fitted_to_sift_rgbd"]), _xyz(grouped["sift_rgbd"])])
     raw_span = float(np.max(np.ptp(raw, axis=0)))
@@ -163,14 +213,14 @@ def _plot_detail(grouped: dict[str, list[dict[str, str]]], stem: Path) -> list[P
     for name, label in WORLD_LABELS.items():
         if name == "imu_initial_v0":
             continue
-        _trace([axes[0], axes[1]], _xyz(grouped[name]), name, label)
+        _trace([axes[0], axes[1]], grouped[name], name, label)
     axes[0].set_xlim(float(low[0] - pad[0]), float(high[0] + pad[0]))
     axes[0].set_ylim(float(low[1] - pad[1]), float(high[1] + pad[1]))
     axes[1].set_xlim(float(low[0] - pad[0]), float(high[0] + pad[0]))
     axes[1].set_ylim(float(low[2] - pad[2]), float(high[2] + pad[2]))
     _decorate(axes[0], "World X (m)", "World Y (m)", "Detail top view (horizontal plane)")
     _decorate(axes[1], "World X (m)", "Height Z (m)", "Detail side view")
-    figure.suptitle("Detail: RGB-D VO and the fitted IMU", y=0.98)
+    figure.suptitle(f"Trajectory detail · {frame_label}", y=0.98)
     handles, labels = axes[0].get_legend_handles_labels()
     figure.legend(
         handles,
@@ -181,22 +231,26 @@ def _plot_detail(grouped: dict[str, list[dict[str, str]]], stem: Path) -> list[P
         frameon=False,
         bbox_to_anchor=(0.5, 0.90),
     )
-    figure.tight_layout(rect=(0, 0.0, 1, 0.95))
+    figure.tight_layout(rect=(0.02, 0.07, 0.99, 0.90))
     return _save(figure, stem)
 
 
-def _trace(axes: list[Axes], points: np.ndarray, name: str, label: str) -> None:
+def _trace(axes: list[Axes], rows: list[dict[str, str]], name: str, label: str) -> None:
+    ordered = sorted(rows, key=lambda row: int(row["frame"]))
+    points = _xyz(ordered)
+    chunks = consecutive_chunks(np.array([int(row["frame"]) for row in ordered]))
     color, style, hollow = _style(name)
     for axis, east, north in ((axes[0], 0, 1), (axes[1], 0, 2)):
-        axis.plot(
-            points[:, east],
-            points[:, north],
-            style,
-            color=color,
-            linewidth=1.8 if name == "imu_initial_v0" else 1.5,
-            label=label,
-            zorder=3 if name == "imu_initial_v0" else 2,
-        )
+        for index, chunk in enumerate(chunks):
+            axis.plot(
+                points[chunk, east],
+                points[chunk, north],
+                style,
+                color=color,
+                linewidth=1.8 if name == "imu_initial_v0" else 1.5,
+                label=label if index == 0 else None,
+                zorder=3 if name == "imu_initial_v0" else 2,
+            )
         _mark(
             axis,
             float(points[0, east]),

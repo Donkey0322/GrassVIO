@@ -34,6 +34,8 @@ from channels.camera_world import (
 )
 from channels.rgbd.pose.backprojection import bilinear_depth
 from channels.rgbd.pose.depth_alignment import align_depth_to_color
+from channels.rgbd.trajectory.drawing import SpatialFrame, write_series_plot
+from channels.rgbd.trajectory.model import PlotSeries
 from channels.trajectory.io import read_trajectory, write_trajectory, write_tum
 from channels.trajectory.types import TrajectoryPoint
 from extract.frames import Frame, read_frames
@@ -54,6 +56,7 @@ class GravityAnchor:
     frame: int
     timestamp_ns: int
     gravity_camera: np.ndarray
+    provenance: dict[str, object] | None = None
 
     @property
     def gravity_norm(self) -> float:
@@ -102,7 +105,20 @@ def read_gravity_anchor(dataset: Path) -> GravityAnchor:
         )
     except (KeyError, ValueError) as error:
         raise ValueError(f"{path} has invalid gravity fields") from error
-    anchor = GravityAnchor(frame, timestamp_ns, gravity)
+    if row.get("recording", dataset.name) != dataset.name:
+        raise ValueError(f"{path} recording does not match {dataset.name}")
+    anchor = GravityAnchor(
+        frame,
+        timestamp_ns,
+        gravity,
+        {
+            "source": "rest accelerometer transported with bias-corrected gyro",
+            "source_file": str(path.resolve()),
+            "gyro_bias_source": row.get("gyro_bias_source") or "GrassVIO alignment.txt",
+            "depends_on_rgbd": True,
+            "table": row,
+        },
+    )
     if not math.isfinite(anchor.gravity_norm) or abs(anchor.gravity_norm - 1.0) > 1e-6:
         raise ValueError(f"{path} gravity must be a unit vector")
     return anchor
@@ -124,7 +140,7 @@ def _has_image_stream(root: Path) -> bool:
 def resolve_image_root(dataset: Path, image_root: Path | None) -> Path:
     """Find the color/depth images belonging to a component-CSV recording."""
     if image_root is not None:
-        candidate = image_root / dataset.name
+        candidate = image_root if image_root.name == dataset.name else image_root / dataset.name
         if not _has_image_stream(candidate):
             raise FileNotFoundError(f"no complete RGB/depth image stream under {candidate}")
         return candidate
@@ -138,7 +154,7 @@ def resolve_image_root(dataset: Path, image_root: Path | None) -> Path:
     )
 
 
-def _anchor_frame(image_root: Path, anchor: GravityAnchor) -> Frame:
+def verify_image_anchor(image_root: Path, anchor: GravityAnchor) -> Frame:
     frames = read_frames(image_root / "rgb_timestamps.csv")
     matching = [frame for frame in frames if frame.index == anchor.frame]
     if not matching:
@@ -154,7 +170,7 @@ def _anchor_frame(image_root: Path, anchor: GravityAnchor) -> Frame:
 
 def estimate_feature_depth(image_root: Path, anchor: GravityAnchor) -> FeatureDepthEstimate:
     """Estimate ``Z_c^0`` from SIFT feature depths at the anchor camera."""
-    frame = _anchor_frame(image_root, anchor)
+    frame = verify_image_anchor(image_root, anchor)
     rgb_path = image_root / "rgb" / frame.filename
     gray = cv2.imread(str(rgb_path), cv2.IMREAD_GRAYSCALE)
     if gray is None:
@@ -308,30 +324,21 @@ def _write_world_trajectories(
     return csv_path, tum_path, metadata_path
 
 
-def convert_recording(
+def build_ground_frame(
     dataset: Path,
-    destination: Path,
+    anchor: GravityAnchor,
     *,
     grass_height_m: float,
     grass_depth_override_m: float | None,
     image_root: Path | None,
-) -> tuple[Path, Path, Path, dict[str, object]]:
-    """Convert one recording and write its world trajectory products."""
-    anchor = read_gravity_anchor(dataset)
-    source_path = (
-        repo_root()
-        / "out"
-        / "analysis"
-        / "openvins"
-        / dataset.name
-        / "runtime"
-        / "openvins_camera_trajectory.csv"
-    )
-    source = read_trajectory(source_path)
-    if not source:
-        raise ValueError(f"OpenVINS trajectory is empty: {source_path}")
-    anchor_point = _nearest_anchor_point(source, anchor)
-
+) -> tuple[CameraToWorldConverter, dict[str, object]]:
+    """Build the shared ground frame from gravity already expressed at the camera anchor."""
+    if abs(anchor.gravity_norm - 1.0) > 1e-6 or not math.isfinite(anchor.gravity_norm):
+        raise ValueError(f"{dataset.name} anchor gravity must be a unit vector")
+    if anchor.gravity_camera[2] <= 1e-6:
+        raise ValueError(
+            f"{dataset.name} anchor optical axis does not intersect the grass in front"
+        )
     if grass_depth_override_m is None:
         image_root = resolve_image_root(dataset, image_root)
         depth = estimate_feature_depth(image_root, anchor)
@@ -348,26 +355,31 @@ def convert_recording(
             camera_height_m=float(grass_depth_override_m) * anchor.gravity_camera[2],
             plane_height_mad_m=0.0,
         )
-        image_root = None
+        if image_root is not None:
+            image_root = resolve_image_root(dataset, image_root)
+            verify_image_anchor(image_root, anchor)
 
     converter = CameraToWorldConverter(
         gravity_camera=anchor.gravity_camera,
         grass_depth_m=depth.grass_depth_m,
         grass_height_m=grass_height_m,
     )
-    world = _convert_points(source, anchor_point, converter)
-    source_to_world = (
-        converter.rotation_world_from_camera
-        @ np.asarray(anchor_point.rotation_world_from_body, dtype=np.float64).T
-    )
     world_gravity = converter.rotation_world_from_camera @ anchor.gravity_camera
     if not np.allclose(world_gravity, [0.0, 0.0, -1.0], atol=1e-9):
         raise RuntimeError("converted anchor gravity is not world down")
 
+    stamps = (
+        dataset / "rgb_timestamps.csv" if image_root is None else image_root / "rgb_timestamps.csv"
+    )
+    if image_root is None and stamps.is_file():
+        verify_image_anchor(dataset, anchor)
     metadata: dict[str, object] = {
         "format": "grassvio-world-frame-v1",
         "recording": dataset.name,
+        "frame_kind": "grassvio-world",
+        "gravity_provenance": anchor.provenance,
         "documentation": "docs/world_camera_frames.md",
+        "source_stamp_table": str(stamps.resolve()) if stamps.is_file() else None,
         "camera_convention": "OpenCV: x right, y down, z optical forward",
         "world_convention": {
             "axes": "x heading, y left, z up; right-handed",
@@ -384,7 +396,6 @@ def convert_recording(
         "gravity_world": _vector_values(world_gravity),
         "rotation_world_from_camera": _matrix_values(converter.rotation_world_from_camera),
         "translation_world_from_camera_m": _vector_values(converter.translation_world_from_camera),
-        "source_world_to_world_rotation": _matrix_values(source_to_world),
         "grass_depth_m": depth.grass_depth_m,
         "grass_depth_estimate": {
             "method": (
@@ -404,15 +415,89 @@ def convert_recording(
             "plane_height_mad_m": depth.plane_height_mad_m,
         },
         "grass_height_m": grass_height_m,
+        "grass_height_source": "CLI/default assumption",
+        "camera_height_above_ground_m": float(converter.camera_center_world_m[2]),
         "camera_height_above_grass_m": converter.camera_height_above_grass_m,
-        "source_trajectory": str(source_path.resolve()),
-        "source_pose_count": len(source),
-        "output_pose_count": len(world),
         "position_unit": "m",
         "rotation": "rotation_world_from_camera maps camera-frame vectors to world",
     }
+    return converter, metadata
+
+
+def convert_recording(
+    dataset: Path,
+    destination: Path,
+    *,
+    grass_height_m: float,
+    grass_depth_override_m: float | None,
+    image_root: Path | None,
+    source_path: Path | None = None,
+) -> tuple[Path, Path, Path, dict[str, object]]:
+    """Convert one recording and write its world trajectory products."""
+    anchor = read_gravity_anchor(dataset)
+    source_path = source_path or (
+        repo_root()
+        / "out"
+        / "analysis"
+        / "openvins"
+        / dataset.name
+        / "runtime"
+        / "openvins_camera_trajectory.csv"
+    )
+    if source_path.resolve() == (destination / WORLD_TRAJECTORY_FILENAME).resolve():
+        raise ValueError(f"{destination}: world output would overwrite the source trajectory")
+    source = read_trajectory(source_path)
+    if not source:
+        raise ValueError(f"OpenVINS trajectory is empty: {source_path}")
+    anchor_point = _nearest_anchor_point(source, anchor)
+
+    converter, metadata = build_ground_frame(
+        dataset,
+        anchor,
+        grass_height_m=grass_height_m,
+        grass_depth_override_m=grass_depth_override_m,
+        image_root=image_root,
+    )
+    world = _convert_points(source, anchor_point, converter)
+    rotation = converter.rotation_world_from_camera @ anchor_point.rotation_world_from_body.T
+    translation = converter.translation_world_from_camera - rotation @ anchor_point.position_m
+    metadata.update(
+        source_trajectory=str(source_path.resolve()),
+        source_pose_count=len(source),
+        output_pose_count=len(world),
+        source_world_to_world_rotation=_matrix_values(rotation),
+        source_world_to_world_translation_m=_vector_values(translation),
+        alignment="registered at the saved OpenVINS camera anchor pose",
+        support_frames=[point.frame for point in source],
+    )
     paths = _write_world_trajectories(destination, world, metadata)
     return *paths, metadata
+
+
+def plot_world_trajectory(path: Path) -> Path:
+    """Draw the independently registered OpenVINS path in its own world frame."""
+    points = read_trajectory(path)
+    if not points:
+        raise ValueError(f"empty world trajectory: {path}")
+    breaks = tuple(
+        left.frame is not None and right.frame is not None and right.frame > left.frame + 1
+        for left, right in zip(points, points[1:], strict=False)
+    )
+    series = PlotSeries(
+        "OpenVINS", "#c2410c", np.vstack([point.position_m for point in points]), breaks
+    )
+    output = path.with_suffix(".svg")
+    last = points[-1].frame
+    write_series_plot(
+        output,
+        [series],
+        "OpenVINS · GrassVIO world frame",
+        origin=points[0].position_m,
+        end=points[-1].position_m,
+        end_label=f"frame {last}" if last is not None else "",
+        frame=SpatialFrame.GRASSVIO_WORLD,
+    )
+    return output
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -459,6 +544,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Override Z_c and skip feature-depth estimation",
     )
+    parser.add_argument(
+        "--source-trajectory", type=Path, help="Override runtime CSV for one recording"
+    )
+    parser.add_argument("--plot", action="store_true", help="Also write the world trajectory SVG")
     return parser.parse_args(argv)
 
 
@@ -477,6 +566,9 @@ def main(argv: list[str] | None = None) -> int:
         datasets = [path.resolve() for path in args.datasets]
     else:
         root = args.dataset_root.resolve()
+        if not root.is_dir():
+            print(f"error: dataset root does not exist: {root}", file=sys.stderr)
+            return 1
         datasets = sorted(
             path.resolve()
             for path in root.iterdir()
@@ -486,6 +578,9 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no recording directories selected", file=sys.stderr)
         return 2
 
+    if args.source_trajectory is not None and len(datasets) != 1:
+        print("error: --source-trajectory requires one recording", file=sys.stderr)
+        return 2
     try:
         for dataset in datasets:
             if not dataset.is_dir():
@@ -499,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
                 grass_height_m=args.grass_height_m,
                 grass_depth_override_m=args.grass_depth_m,
                 image_root=args.image_root,
+                source_path=args.source_trajectory,
             )
             depth = cast(float, metadata["grass_depth_m"])
             height = cast(float, metadata["camera_height_above_grass_m"])
@@ -507,6 +603,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {csv_path}")
             print(f"  {tum_path}")
             print(f"  {metadata_path}")
+            if args.plot:
+                print(f"  {plot_world_trajectory(csv_path)}")
     except (FileNotFoundError, OSError, ValueError, RuntimeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

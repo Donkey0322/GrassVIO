@@ -20,13 +20,16 @@ from typing import Any
 
 import matplotlib
 
+from scripts.plot import simulation_frames as sim
+from scripts.plot.trajectory_frames import require_world_output
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 MAIN_SERIES = (
     ("ground_truth", "Ground truth", "black", "--", "o"),
-    ("unfiltered", "Unfiltered", "#2563eb", "-", "s"),
-    ("new", "New reliability filtered", "#ea580c", "-", "^"),
+    ("unfiltered", "RGB-D VO (unfiltered)", "#2563eb", "-", "s"),
+    ("new", "RGB-D VO (reliability filtered)", "#ea580c", "-", "^"),
 )
 COMPARISON_COLORS = {
     "ground": ("black", "--", "o"),
@@ -42,13 +45,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Redraw residual-fusion ablation figures.")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path)
+    sim.add_options(parser)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    require_world_output(parser, args)
     try:
         destination = args.out or (
             args.input.parent.parent.parent / "plots" / "reliability_ablation" / args.input.name
         )
-        written = plot_ablation(args.input, destination)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        written = plot_ablation(
+            args.input,
+            destination,
+            simulation_root=args.simulation_root if args.frame == "simulation-world" else None,
+        )
+    except (OSError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     for path in written:
@@ -56,8 +65,12 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def plot_ablation(source: Path, destination: Path) -> list[Path]:
+def plot_ablation(
+    source: Path, destination: Path, *, simulation_root: Path | None = None
+) -> list[Path]:
     """Write the summary and the three-series case figures."""
+    if simulation_root is not None and source.resolve() == destination.resolve():
+        raise ValueError("simulation-world plots require a separate --out")
     selection = _read_json(source / "trajectory" / "policy_selection.json")
     if selection is None:
         raise ValueError(f"{source} has no frozen trajectory policy")
@@ -85,10 +98,33 @@ def plot_ablation(source: Path, destination: Path) -> list[Path]:
         for case in showcases:
             folder = destination / split / "cases" / _readable(case["case_id"])
             folder.mkdir(parents=True, exist_ok=True)
-            written.extend(_draw_main(case, frames, paths, folder))
+            frame_label = sim.CAMERA
+            plotted_paths = paths
+            if simulation_root is not None:
+                controls = {
+                    row["case_id"]: row for row in _read_csv(source / "controls" / "cases.csv")
+                }
+                split_cases = {row["case_id"]: row for row in cases}
+                by_id = {**controls, **split_cases}
+                ids = {case["case_id"], *related[case["case_id"]].values()}
+                plotted_paths = {}
+                for item in sorted(ids & paths.keys()):
+                    sibling = by_id[item]
+                    if sibling["sequence_id"] != case["sequence_id"]:
+                        raise ValueError(f"{item}: control does not share {case['sequence_id']}")
+                    tables = split if item in split_cases else "controls"
+                    plotted_paths[item] = sim.case_rows(
+                        paths[item],
+                        sibling,
+                        simulation_root,
+                        source / tables / "trajectories.csv",
+                        folder / "world_data" / item,
+                    )
+                frame_label = sim.WORLD
+            written.extend(_draw_main(case, frames, plotted_paths, folder, frame_label))
             written.extend(
                 _draw_comparison(
-                    case, related[case["case_id"]], frames, paths, policy_id, existing_id, folder
+                    case, related[case["case_id"]], frames, plotted_paths, folder, frame_label
                 )
             )
     if not written:
@@ -165,6 +201,7 @@ def _draw_main(
     frames: dict[str, list[dict[str, str]]],
     paths: dict[str, list[dict[str, str]]],
     folder: Path,
+    frame_label: str,
 ) -> list[Path]:
     case_id = case["case_id"]
     motion = frames.get(case_id, [])
@@ -173,7 +210,9 @@ def _draw_main(
         raise ValueError(f"{case_id} is missing pair or trajectory rows")
     written = _draw_motion(motion, case, folder / "motion_comparison", MAIN_SERIES, "new")
     written.extend(
-        _draw_trajectory(trajectory, case, folder / "trajectory_comparison", MAIN_SERIES, "new")
+        _draw_trajectory(
+            trajectory, case, folder / "trajectory_comparison", MAIN_SERIES, "new", frame_label
+        )
     )
     return written
 
@@ -183,14 +222,13 @@ def _draw_comparison(
     siblings: dict[str, str],
     frames: dict[str, list[dict[str, str]]],
     paths: dict[str, list[dict[str, str]]],
-    policy_id: str,
-    existing_id: str,
     folder: Path,
+    frame_label: str,
 ) -> list[Path]:
     order = (
         ("ground", "Ground truth", case["case_id"], "ground_truth"),
-        ("unfiltered", "Unfiltered", case["case_id"], "unfiltered"),
-        ("new", "New reliability filtered", siblings.get("new", ""), "filtered"),
+        ("unfiltered", "RGB-D VO (unfiltered)", case["case_id"], "unfiltered"),
+        ("new", "RGB-D VO (reliability filtered)", siblings.get("new", ""), "filtered"),
         ("existing", "Existing fusion", siblings.get("existing", ""), "filtered"),
         ("residual", "Residual-only", siblings.get("residual", ""), "filtered"),
         ("random", "Random", siblings.get("random", ""), "filtered"),
@@ -203,8 +241,7 @@ def _draw_comparison(
         usable.append((key, label, case_id, method, color, linestyle))
     if len(usable) < 2:
         return []
-    _ = (policy_id, existing_id)
-    return _draw_overlay(usable, frames, paths, case, folder)
+    return _draw_overlay(usable, frames, paths, case, folder, frame_label)
 
 
 def _draw_overlay(
@@ -213,6 +250,7 @@ def _draw_overlay(
     paths: dict[str, list[dict[str, str]]],
     case: dict[str, str],
     folder: Path,
+    frame_label: str,
 ) -> list[Path]:
     figure, axes = plt.subplots(1, 2, figsize=(11.4, 4.8))
     path_figure, path_axes = plt.subplots(1, 2, figsize=(11.4, 5.2))
@@ -269,12 +307,14 @@ def _draw_overlay(
     for axis in path_axes:
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, alpha=0.3)
-    path_axes[0].set_xlabel("camera x (m)")
-    path_axes[0].set_ylabel("camera y (m)")
-    path_axes[1].set_xlabel("camera x (m)")
-    path_axes[1].set_ylabel("camera z (m)")
+    path_axes[0].set_xlabel("X (m)")
+    path_axes[0].set_ylabel("Y (m)")
+    path_axes[1].set_xlabel("X (m)")
+    path_axes[1].set_ylabel("Z (m)")
+    path_axes[0].set_title(sim.projection(1, frame_label))
+    path_axes[1].set_title(sim.projection(2, frame_label))
     path_axes[1].legend(fontsize=7, loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
-    path_figure.suptitle(_title(case) + " | controls", fontsize=10)
+    path_figure.suptitle(f"{case['recording']} controls · {frame_label}", fontsize=10)
     path_figure.tight_layout(rect=(0.0, 0.02, 0.78, 0.94))
     written.extend(_save(path_figure, folder / "trajectory_controls"))
     return written
@@ -316,6 +356,7 @@ def _draw_trajectory(
     stem: Path,
     series: tuple[tuple[str, str, str, str, str], ...],
     filtered_name: str,
+    frame_label: str,
 ) -> list[Path]:
     figure, axes = plt.subplots(1, 2, figsize=(11.4, 5.2))
     for method, label, color, linestyle, marker in series:
@@ -329,15 +370,17 @@ def _draw_trajectory(
         zs = [_optional(row.get("z_m")) for row in method_rows]
         _plot(axes[0], xs, ys, label, color, linestyle, marker)
         _plot(axes[1], xs, zs, label, color, linestyle, marker)
-    axes[0].set_xlabel("camera x (m)")
-    axes[0].set_ylabel("camera y (m)")
-    axes[1].set_xlabel("camera x (m)")
-    axes[1].set_ylabel("camera z (m)")
+    axes[0].set_xlabel("X (m)")
+    axes[0].set_ylabel("Y (m)")
+    axes[1].set_xlabel("X (m)")
+    axes[1].set_ylabel("Z (m)")
+    axes[0].set_title(sim.projection(1, frame_label))
+    axes[1].set_title(sim.projection(2, frame_label))
     for axis in axes:
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, alpha=0.3)
     axes[1].legend(fontsize=8, loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
-    figure.suptitle(_title(case), fontsize=10)
+    figure.suptitle(f"{case['recording']} · {frame_label}", fontsize=10)
     figure.tight_layout(rect=(0.0, 0.0, 0.78, 0.96))
     return _save(figure, stem)
 
@@ -398,7 +441,8 @@ def _stream_many(
     for folder in folders:
         found = _stream(source / folder / name, case_ids)
         for case_id, rows in found.items():
-            grouped[case_id].extend(rows)
+            if not grouped[case_id]:
+                grouped[case_id] = rows
     return grouped
 
 

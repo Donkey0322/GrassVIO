@@ -20,6 +20,10 @@ from typing import Any
 
 import matplotlib
 
+from scripts.plot import simulation_frames as sim
+from scripts.plot.display_labels import public_label
+from scripts.plot.trajectory_frames import require_world_output
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
@@ -37,7 +41,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--case", help="Draw one case id.")
     parser.add_argument("--all-cases", action="store_true")
+    sim.add_options(parser, "loop")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if not args.list:
+        require_world_output(parser, args)
     try:
         cases = _read(args.input / "cases.csv")
         chosen = select_case_ids(cases, args, _selection(args.input))
@@ -56,8 +63,9 @@ def main(argv: list[str] | None = None) -> int:
             _read(args.input / "trajectories.csv"),
             cases,
             _selection(args.input),
+            simulation_root=args.simulation_root if args.frame == "simulation-world" else None,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     for path in written:
@@ -142,11 +150,15 @@ def plot_directory(
     trajectories: list[dict[str, str]],
     cases: list[dict[str, str]],
     selection: dict[str, object] | None = None,
+    *,
+    simulation_root: Path | None = None,
 ) -> list[Path]:
     by_id = {row["case_id"]: row for row in cases}
     missing = [case_id for case_id in case_ids if case_id not in by_id]
     if missing:
         raise ValueError(f"requested cases are missing: {', '.join(missing)}")
+    if simulation_root is not None and source.resolve() == destination.resolve():
+        raise ValueError("simulation-world plots require a separate --out")
     destination.mkdir(parents=True, exist_ok=True)
     folders = [_readable(by_id[case_id]) for case_id in case_ids]
     if len(folders) != len(set(folders)):
@@ -175,7 +187,13 @@ def plot_directory(
         folder = destination / "cases" / _readable(row)
         folder.mkdir(parents=True, exist_ok=True)
         written.extend(_draw_motion(case_pairs, row, folder / "motion_comparison"))
-        written.extend(_draw_trajectory(case_frames, row, folder / "trajectory_comparison"))
+        label = sim.CAMERA
+        if simulation_root is not None:
+            case_frames = sim.case_rows(
+                case_frames, row, simulation_root, source / "trajectories.csv", folder
+            )
+            label = sim.WORLD
+        written.extend(_draw_trajectory(case_frames, row, folder / "trajectory_comparison", label))
         role = roles.get(case_id, "requested")
         index.append(
             "- "
@@ -217,9 +235,15 @@ def _draw_motion(rows: list[dict[str, str]], case: dict[str, str], stem: Path) -
     return _save(figure, stem)
 
 
-def _draw_trajectory(rows: list[dict[str, str]], case: dict[str, str], stem: Path) -> list[Path]:
+def _draw_trajectory(
+    rows: list[dict[str, str]], case: dict[str, str], stem: Path, frame_label: str
+) -> list[Path]:
     figure, axes = plt.subplots(1, 2, figsize=(11.4, 5.2))
     for method, label, color, linestyle, marker in SERIES:
+        if frame_label == sim.WORLD and method != "ground_truth":
+            label = public_label("unfiltered" if method == "unfiltered" else "searched")
+            if method == "filtered" and case.get("policy_kind") == "oracle":
+                label = "Oracle static matches"
         method_rows = sorted(
             (row for row in rows if row["method"] == method),
             key=lambda row: int(row["frame"]),
@@ -230,17 +254,20 @@ def _draw_trajectory(rows: list[dict[str, str]], case: dict[str, str], stem: Pat
         _plot(axes[0], xs, ys, label, color, linestyle, marker)
         _plot(axes[1], xs, zs, label, color, linestyle, marker)
         _arrows(axes[0], xs, ys, color)
-    axes[0].set_xlabel("camera x (m)")
-    axes[0].set_ylabel("camera y (m)")
-    axes[0].set_title("x-y in the first camera frame")
-    axes[1].set_xlabel("camera x (m)")
-    axes[1].set_ylabel("camera z (m)")
-    axes[1].set_title("x-z in the first camera frame")
+    axes[0].set_xlabel("X (m)")
+    axes[0].set_ylabel("Y (m)")
+    axes[0].set_title(sim.projection(1, frame_label))
+    axes[1].set_xlabel("X (m)")
+    axes[1].set_ylabel("Z (m)")
+    axes[1].set_title(sim.projection(2, frame_label))
     for axis in axes:
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, alpha=0.3)
     axes[1].legend(fontsize=8, loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
-    figure.suptitle(_title(rows[0], case), fontsize=10)
+    figure.suptitle(
+        f"{case.get('recording', '')} · {_route_name(case.get('route', ''))} · {frame_label}",
+        fontsize=10,
+    )
     figure.tight_layout(rect=(0.0, 0.0, 0.78, 0.96))
     return _save(figure, stem)
 
