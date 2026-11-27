@@ -1470,12 +1470,7 @@ def write_condition_plots(folder: Path, take: TakeSpec, *, overlay_available: bo
     position = imu_position_series(imu) if overlay_available else None
     origin = _center(visual[0])
     end = _center(visual[-1])
-    spatial_title = (
-        f"{take.recording} frames {take.start_frame}-{take.end_frame}: "
-        f"RGB-D VO only ({PLOT_SELECTION})"
-    )
-    if position is None:
-        spatial_title += "; IMU position overlay unavailable"
+    spatial_title = f"{take.recording} frames {take.start_frame}-{take.end_frame}: RGB-D VO"
     write_series_plot(
         folder / "trajectory_portions.svg",
         portions,

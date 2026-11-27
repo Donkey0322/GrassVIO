@@ -22,8 +22,11 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
+from channels.camera_world import DEFAULT_GRASS_HEIGHT_M
 from extract.repo import repo_root
 from scripts.plot.display_labels import require_public
+from scripts.plot.recorded_frames import add_frame_options, convert_comparison
+from scripts.plot.trajectory_frames import consecutive_chunks, require_world_output
 
 _REPO = repo_root()
 COLOR_UNFILTERED = "#ea580c"
@@ -47,14 +50,24 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Figure directory. Default mirrors the analysis path under out/plots/...",
     )
+    add_frame_options(parser)
     args = parser.parse_args(argv)
+    require_world_output(parser, args)
     source = args.input.resolve()
     if not (source / "trajectory.csv").is_file():
         print(f"error: {source} has no trajectory.csv", file=sys.stderr)
         return 1
     destination = args.out.resolve() if args.out is not None else _default_plot_dir(source)
     try:
-        written = plot_run(source, destination)
+        written = plot_run(
+            source,
+            destination,
+            ground_world=args.frame == "grassvio-world",
+            image_root=args.image_root,
+            grass_depth_m=args.grass_depth_m,
+            grass_height_m=args.grass_height_m,
+            allow_fitted_gravity=args.allow_fitted_gravity,
+        )
     except (OSError, ValueError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -72,12 +85,53 @@ def _default_plot_dir(source: Path) -> Path:
     return _REPO / "out" / "plots" / "visual_inertial" / "real_wind_comparison" / relative
 
 
-def plot_run(source: Path, destination: Path) -> list[Path]:
+def plot_run(
+    source: Path,
+    destination: Path,
+    *,
+    ground_world: bool = False,
+    image_root: Path | None = None,
+    grass_depth_m: float | None = None,
+    grass_height_m: float = DEFAULT_GRASS_HEIGHT_M,
+    allow_fitted_gravity: bool = False,
+) -> list[Path]:
     destination.mkdir(parents=True, exist_ok=True)
     rows = _read_csv(source / "trajectory.csv")
     diagnostics = _read_csv(source / "diagnostics.csv")
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     world = json.loads((source / "world_frame.json").read_text(encoding="utf-8"))
+    segments = _wind_segments(manifest)
+    if ground_world:
+        if source.resolve() == destination.resolve():
+            raise ValueError("world plots require a destination outside the source directory")
+        rows = convert_comparison(
+            rows,
+            source,
+            destination,
+            manifest,
+            world,
+            dual=False,
+            image_root=image_root,
+            grass_depth_m=grass_depth_m,
+            grass_height_m=grass_height_m,
+            allow_fitted_gravity=allow_fitted_gravity,
+            wind_segments=tuple(segments),
+        )
+    camera = not ground_world and world.get("frame") != "gravity"
+    untransported = (
+        not ground_world
+        and world.get("gravity_source") == "rgbd_fitted_imu"
+        and world.get("gravity_transported_to_anchor") is not True
+    )
+    frame_label = (
+        "GrassVIO world frame"
+        if ground_world
+        else "Reference-camera frame"
+        if camera
+        else "Camera-origin frame with start-pose gravity"
+        if untransported
+        else "Gravity-aligned camera-origin frame"
+    )
     grouped = {
         name: [row for row in rows if row["source"] == name] for name, _label, _color in SERIES
     }
@@ -88,7 +142,6 @@ def plot_run(source: Path, destination: Path) -> list[Path]:
         "IMU is fitted offline to unfiltered SIFT RGB-D; "
         "agreement is not independent accuracy validation."
     )
-    segments = _wind_segments(manifest)
     written: list[Path] = []
     written.extend(
         _plot_full(
@@ -97,6 +150,8 @@ def plot_run(source: Path, destination: Path) -> list[Path]:
             manifest,
             destination / "trajectory_full",
             segments,
+            frame_label,
+            camera,
         )
     )
     if segments:
@@ -105,6 +160,8 @@ def plot_run(source: Path, destination: Path) -> list[Path]:
                 grouped,
                 destination / "trajectory_wind",
                 segments,
+                frame_label,
+                camera,
             )
         )
     written.extend(
@@ -124,7 +181,7 @@ def plot_run(source: Path, destination: Path) -> list[Path]:
             [
                 f"# Real-wind trajectories for `{manifest['recording']}`",
                 "",
-                f"- world frame: {world.get('frame')} ({world.get('gravity_source')})",
+                f"- frame: {frame_label} ({world.get('gravity_source')})",
                 f"- depends_on_rgbd: {world.get('depends_on_rgbd')}",
                 f"- common support: {world.get('common_support_frames', ['?'])[0]}"
                 f"..{world.get('common_support_frames', ['?'])[-1]}",
@@ -145,6 +202,7 @@ def plot_run(source: Path, destination: Path) -> list[Path]:
                 "internal_run_id": manifest.get("run_id"),
                 "internal_operating_method": manifest.get("operating_method"),
                 "wind_segments": segments,
+                "frame": frame_label,
             },
             indent=2,
         )
@@ -160,34 +218,40 @@ def _plot_full(
     manifest: dict[str, Any],
     stem: Path,
     segments: list[tuple[int, int]],
+    frame_label: str = "Gravity-aligned camera-origin frame",
+    camera: bool = False,
 ) -> list[Path]:
     figure, axes = plt.subplots(1, 2, figsize=(12.4, 5.8))
     last_frames = dict(world.get("last_frames") or {})
     common = list(world.get("common_support_frames") or [])
+    ends: dict[str, list[tuple[np.ndarray, str]]] = {}
     for name, label, color in SERIES:
-        points = _xyz(grouped[name])
+        rows = _ordered(grouped[name])
+        points = _xyz(rows)
         wind_mask = np.array(
-            [row["in_wind_segment"].lower() == "true" for row in _ordered(grouped[name])],
+            [row["in_wind_segment"].lower() == "true" for row in rows],
             dtype=bool,
         )
-        _trace(axes, points, color, label, wind_mask=wind_mask)
-        end = points[-1]
-        end_frame = last_frames.get(name, _ordered(grouped[name])[-1]["frame"])
+        _trace(axes, points, rows, color, label, wind_mask=wind_mask)
+        end_frame = str(last_frames.get(name, rows[-1]["frame"]))
+        ends.setdefault(end_frame, []).append((points[-1], color))
+    for end_frame, points in ends.items():
+        end, color = points[0]
         axes[0].annotate(
             f"f{end_frame}",
             (float(end[0]), float(end[1])),
             textcoords="offset points",
             xytext=(4, 4),
             fontsize=7,
-            color=color,
+            color=color if len(points) == 1 else "#111827",
         )
-    _decorate(axes[0], "World X (m)", "World Y (m)", "Top view (XY)")
-    _decorate(axes[1], "World X (m)", "World Z (m)", "Side view (XZ)")
+    _decorate(axes[0], "X (m)", "Y (m)", "Reference-camera XY" if camera else "Top view (XY)")
+    _decorate(axes[1], "X (m)", "Z (m)", "Reference-camera XZ" if camera else "Side view (XZ)")
     support = (
         f"common support f{common[0]}..f{common[-1]}" if common else "common support unavailable"
     )
     figure.suptitle(
-        f"{manifest.get('recording')} three-trajectory comparison\n{support}",
+        f"{manifest.get('recording')} · {frame_label}\n{support}",
         y=0.99,
         fontsize=11,
     )
@@ -199,7 +263,7 @@ def _plot_full(
             f"Wind segment, frames {span}",
         )
     _legend(figure, axes[0], extra, anchor_y=0.845)
-    figure.tight_layout(rect=(0, 0.0, 1, 0.80))
+    figure.tight_layout(rect=(0.02, 0.07, 0.99, 0.80))
     return _save(figure, stem)
 
 
@@ -207,31 +271,40 @@ def _plot_wind(
     grouped: dict[str, list[dict[str, str]]],
     stem: Path,
     segments: list[tuple[int, int]],
+    frame_label: str = "Gravity-aligned camera-origin frame",
+    camera: bool = False,
 ) -> list[Path]:
     figure, axes = plt.subplots(1, 2, figsize=(12.4, 5.8))
-    for _name, label, color in SERIES:
-        rows = [
+    wind_rows = {
+        name: [
             row
-            for row in _ordered(grouped[_name])
+            for row in _ordered(grouped[name])
             if _frame_in_segments(int(row["frame"]), segments)
         ]
-        if not rows:
-            continue
-        points = np.array(
-            [
-                [float(row["world_x_m"]), float(row["world_y_m"]), float(row["world_z_m"])]
-                for row in rows
-            ],
-            dtype=np.float64,
+        for name, _, _ in SERIES
+    }
+    shared = set.intersection(
+        *(
+            {(int(row["frame"]), int(row.get("timestamp_ns") or 0)) for row in rows}
+            for rows in wind_rows.values()
         )
-        points = points - points[0]
-        _trace(axes, points, color, label, wind_mask=None, linewidth=2.0)
-    _decorate(axes[0], "ΔX (m)", "ΔY (m)", "Top view (XY)")
-    _decorate(axes[1], "ΔX (m)", "ΔZ (m)", "Side view (XZ)")
+    )
+    if not shared:
+        raise ValueError("no common frame in the specified wind segment")
+    first = min(shared)
+    for name, label, color in SERIES:
+        rows = wind_rows[name]
+        anchor = next(
+            row for row in rows if (int(row["frame"]), int(row.get("timestamp_ns") or 0)) == first
+        )
+        points = _xyz(rows) - _xyz([anchor])[0]
+        _trace(axes, points, rows, color, label, wind_mask=None, linewidth=2.0)
+    _decorate(axes[0], "ΔX (m)", "ΔY (m)", "Reference-camera XY" if camera else "Top view (XY)")
+    _decorate(axes[1], "ΔX (m)", "ΔZ (m)", "Reference-camera XZ" if camera else "Side view (XZ)")
     span = ", ".join(f"{start}–{end}" for start, end in segments)
-    figure.suptitle(f"Wind segment {span}", y=0.98)
+    figure.suptitle(f"Wind segment f{span} · {frame_label}", y=0.98)
     _legend(figure, axes[0])
-    figure.tight_layout(rect=(0, 0.0, 1, 0.90))
+    figure.tight_layout(rect=(0.02, 0.07, 0.99, 0.90))
     return _save(figure, stem)
 
 
@@ -287,85 +360,33 @@ def _plot_diagnostics(
 def _trace(
     axes: list[Axes] | np.ndarray,
     points: np.ndarray,
+    rows: list[dict[str, str]],
     color: str,
     label: str,
     *,
     wind_mask: np.ndarray | None,
     linewidth: float = 1.6,
 ) -> None:
-    panels = (axes[0], axes[1])
-    pairs = ((0, 1), (0, 2))
-    if wind_mask is None or not np.any(wind_mask) or points.shape[0] < 2:
-        for axis, (east, north) in zip(panels, pairs, strict=True):
+    frames = np.array([int(row["frame"]) for row in rows])
+    if wind_mask is not None and np.any(wind_mask) and len(frames) > 1:
+        layers = [
+            (consecutive_chunks(frames, ~wind_mask), 1.3),
+            (consecutive_chunks(frames, wind_mask), 2.8),
+        ]
+    else:
+        layers = [(consecutive_chunks(frames), linewidth)]
+    segments = [(chunk, width) for chunks, width in layers for chunk in chunks]
+    for axis, north in ((axes[0], 1), (axes[1], 2)):
+        for index, (chunk, width) in enumerate(segments):
             axis.plot(
-                points[:, east],
-                points[:, north],
-                "-",
-                color=color,
-                linewidth=linewidth,
-                label=label,
-            )
-            _mark(
-                axis,
-                points[0, east],
-                points[0, north],
-                points[-1, east],
-                points[-1, north],
-                color,
-            )
-        return
-    # Draw non-wind and wind segments with different widths.
-    for axis, (east, north) in zip(panels, pairs, strict=True):
-        _plot_masked(axis, points[:, east], points[:, north], ~wind_mask, color, 1.3, label)
-        _plot_masked(axis, points[:, east], points[:, north], wind_mask, color, 2.8, None)
-        _mark(
-            axis,
-            points[0, east],
-            points[0, north],
-            points[-1, east],
-            points[-1, north],
-            color,
-        )
-
-
-def _plot_masked(
-    axis: Axes,
-    xs: np.ndarray,
-    ys: np.ndarray,
-    mask: np.ndarray,
-    color: str,
-    width: float,
-    label: str | None,
-) -> None:
-    if not np.any(mask):
-        return
-    drawn = False
-    start = None
-    for index, keep in enumerate(mask):
-        if keep and start is None:
-            start = index
-        elif not keep and start is not None:
-            chunk = slice(start, index)
-            axis.plot(
-                xs[chunk],
-                ys[chunk],
+                points[chunk, 0],
+                points[chunk, north],
                 "-",
                 color=color,
                 linewidth=width,
-                label=label if not drawn else None,
+                label=label if index == 0 else None,
             )
-            drawn = True
-            start = None
-    if start is not None:
-        chunk = slice(start, len(mask))
-        axis.plot(
-            xs[chunk],
-            ys[chunk],
-            "-",
-            color=color,
-            linewidth=width,
-            label=label if not drawn else None,
-        )
+        _mark(axis, points[0, 0], points[0, north], points[-1, 0], points[-1, north], color)
 
 
 def _mark(
@@ -441,11 +462,10 @@ def _ordered(rows: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def _xyz(rows: list[dict[str, str]]) -> np.ndarray:
-    ordered = _ordered(rows)
     return np.array(
         [
             [float(row["world_x_m"]), float(row["world_y_m"]), float(row["world_z_m"])]
-            for row in ordered
+            for row in rows
         ],
         dtype=np.float64,
     )

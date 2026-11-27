@@ -26,7 +26,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from channels.rgbd.method.errors import FeatureError
+from scripts.plot import simulation_frames as sim
 from scripts.plot.display_labels import public_label, require_public
+from scripts.plot.trajectory_frames import require_world_output
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,7 +43,9 @@ def main(argv: list[str] | None = None) -> int:
         nargs="+",
         help="Optional subset of recordings for the summary grids.",
     )
+    sim.add_options(parser)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    require_world_output(parser, args)
     try:
         stage = args.stage if args.stage.is_absolute() else Path.cwd() / args.stage
         destination = args.out or _default_output(stage)
@@ -52,8 +56,9 @@ def main(argv: list[str] | None = None) -> int:
             condition=args.condition,
             prior_deg=args.prior_deg,
             recordings=args.recordings,
+            simulation_root=args.simulation_root if args.frame == "simulation-world" else None,
         )
-    except (OSError, FeatureError, json.JSONDecodeError) as exc:
+    except (OSError, FeatureError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"wrote {len(written)} files to {destination}", flush=True)
@@ -68,6 +73,7 @@ def plot_stage(
     condition: str | None = None,
     prior_deg: float | None = None,
     recordings: list[str] | None = None,
+    simulation_root: Path | None = None,
 ) -> list[Path]:
     """Read ``stage`` and write figures plus an H.264 demo."""
     decision = json.loads((stage / "decision.json").read_text(encoding="utf-8"))
@@ -91,26 +97,87 @@ def plot_stage(
         if row["recording"] == selection["recording"] and row["method"] == "ground-truth"
     ]
     heading = _heading(selection)
+    label = sim.CAMERA
+    grid = selection["grid"]
+    draw_frames = frames
+    if simulation_root is not None:
+        if stage.resolve() == destination.resolve():
+            raise ValueError("simulation-world plots require a separate --out")
+        label = sim.WORLD
+        draw_frames = []
+        if not isinstance(grid, list):
+            raise ValueError("grid recordings must be a list")
+        requested = list(
+            dict.fromkeys([str(selection["recording"]), *[str(item) for item in grid]])
+        )
+        for item in requested:
+            sequence, metadata, evidence = sim.stage_sequence(
+                stage, simulation_root, str(item), "joint_search"
+            )
+            # The same converted rows feed the demo, recording grids, and MP4.
+            bank = [
+                row
+                for row in frames
+                if row["recording"] == item
+                and row["method"] in {"ground-truth", "unfiltered", decision["searched_policy_id"]}
+            ]
+            draw_frames.extend(
+                sim.convert_rows(
+                    bank,
+                    sequence,
+                    metadata,
+                    stage / "frames.csv",
+                    destination / "world_data" / str(item),
+                    evidence,
+                )
+            )
+    draw_demo = [
+        row
+        for row in draw_frames
+        if row["recording"] == selection["recording"] and row["method"] == "ground-truth"
+    ] + _select(
+        draw_frames,
+        str(selection["recording"]),
+        str(selection["condition"]),
+        str(selection["prior"]),
+        [str(decision["searched_policy_id"]), "unfiltered"],
+    )
     written = [
-        _trajectory(destination / "simulation_trajectory.png", [*truth, *demo], decision, heading),
+        _trajectory(destination / "simulation_trajectory.png", draw_demo, decision, heading, label),
         _errors(destination / "simulation_error.png", [*truth, *demo], decision, heading),
         _retention(destination / "simulation_retention.png", demo, decision, heading),
         _recording_grid(
-            destination / "primary_recordings.png", frames, decision, "primary", "0.0", selection
+            destination / "primary_recordings.png",
+            draw_frames,
+            decision,
+            "primary",
+            "0.0",
+            selection,
+            label,
         ),
         _recording_grid(
-            destination / "clean_recordings.png", frames, decision, "clean", "0.0", selection
+            destination / "clean_recordings.png",
+            draw_frames,
+            decision,
+            "clean",
+            "0.0",
+            selection,
+            label,
         ),
     ]
-    video = _video(destination / "simulation_demo.mp4", [*truth, *demo], decision, heading)
+    video = _video(destination / "simulation_demo.mp4", draw_demo, decision, heading, label)
     written.append(video)
     _index(destination / "index.md", selection, written)
-    _manifest(destination / "plot_manifest.json", stage, decision, selection)
+    _manifest(destination / "plot_manifest.json", stage, decision, selection, label)
     return written
 
 
 def _trajectory(
-    path: Path, rows: list[dict[str, str]], decision: dict[str, object], heading: str
+    path: Path,
+    rows: list[dict[str, str]],
+    decision: dict[str, object],
+    heading: str,
+    frame_label: str,
 ) -> Path:
     figure, axes = plt.subplots(1, 2, figsize=(12.0, 7.2))
     series = _series(rows, decision)
@@ -121,8 +188,10 @@ def _trajectory(
         zs = [point[2] for point in points]
         axes[0].plot(xs, ys, color=color, linestyle=style, linewidth=1.5, label=label)
         axes[1].plot(xs, zs, color=color, linestyle=style, linewidth=1.5, label=label)
-    _style_path(axes[0], limits[0], limits[1], "camera x (m)", "camera y (m)")
-    _style_path(axes[1], limits[0], limits[2], "camera x (m)", "camera z (m)")
+    _style_path(axes[0], limits[0], limits[1], "X (m)", "Y (m)")
+    _style_path(axes[1], limits[0], limits[2], "X (m)", "Z (m)")
+    axes[0].set_title(sim.projection(1, frame_label))
+    axes[1].set_title(sim.projection(2, frame_label))
     span = max(high - low for low, high in limits)
     x_center = sum(limits[0]) / 2
     for axis, y_limits in zip(axes, limits[1:], strict=True):
@@ -130,7 +199,7 @@ def _trajectory(
         axis.set_xlim(x_center - span / 2, x_center + span / 2)
         axis.set_ylim(y_center - span / 2, y_center + span / 2)
         axis.legend(loc="upper right", fontsize=8)
-    figure.suptitle(heading, fontsize=10)
+    figure.suptitle(f"{heading} · {frame_label}", fontsize=10)
     figure.tight_layout()
     require_public(figure)
     figure.savefig(path, dpi=100)
@@ -200,6 +269,7 @@ def _recording_grid(
     condition: str,
     prior: str,
     selection: dict[str, object],
+    frame_label: str,
 ) -> Path:
     raw_recordings = selection["grid"]
     if not isinstance(raw_recordings, list):
@@ -208,6 +278,7 @@ def _recording_grid(
     figure, axes = plt.subplots(
         1, len(recordings), figsize=(4.0 * len(recordings), 4.2), squeeze=False
     )
+    vertical = 1 if frame_label == sim.WORLD else 2
     for axis, recording in zip(axes[0], recordings, strict=True):
         rows = _select(
             frames, recording, condition, prior, [str(decision["searched_policy_id"]), "unfiltered"]
@@ -222,20 +293,23 @@ def _recording_grid(
         for label, color, style, points in series:
             axis.plot(
                 [point[0] for point in points],
-                [point[2] for point in points],
+                [point[vertical] for point in points],
                 color=color,
                 linestyle=style,
                 linewidth=1.3,
                 label=label,
             )
-        _apply_limits(axis, (limits[0], limits[2]))
+        _apply_limits(axis, (limits[0], limits[vertical]))
         axis.set_aspect("equal", adjustable="box")
         axis.set_title(recording, fontsize=8)
-        axis.set_xlabel("camera x (m)")
-        axis.set_ylabel("camera z (m)")
+        axis.set_xlabel("X (m)")
+        axis.set_ylabel("Y (m)" if vertical == 1 else "Z (m)")
         axis.grid(True, alpha=0.3)
     axes[0][-1].legend(fontsize=7, loc="center left", bbox_to_anchor=(1.02, 0.5))
-    figure.suptitle(f"{condition} prior {prior} deg", fontsize=10)
+    figure.suptitle(
+        f"{condition} prior {prior} deg · {frame_label} · {sim.projection(vertical, frame_label)}",
+        fontsize=10,
+    )
     figure.tight_layout()
     require_public(figure)
     figure.savefig(path, dpi=100, bbox_inches="tight")
@@ -244,7 +318,11 @@ def _recording_grid(
 
 
 def _video(
-    path: Path, rows: list[dict[str, str]], decision: dict[str, object], heading: str
+    path: Path,
+    rows: list[dict[str, str]],
+    decision: dict[str, object],
+    heading: str,
+    frame_label: str,
 ) -> Path:
     series = _series(rows, decision)
     limits = _limits(series)
@@ -277,7 +355,11 @@ def _video(
                 linewidth=1.4,
                 label=label,
             )
-        _style_path(axes[0], limits[0], limits[1], "camera x (m)", "camera y (m)")
+        _style_path(axes[0], limits[0], limits[1], "X (m)", "Y (m)")
+        axes[0].set_title(sim.projection(1, frame_label))
+        path_legend = axes[0].get_legend()
+        if path_legend is not None:
+            path_legend.remove()
         error_values = [
             point[4] * 1000.0
             for _label, _color, _style, points in series
@@ -290,8 +372,8 @@ def _video(
         axes[1].set_xlabel("frame")
         axes[1].set_ylabel("position error (mm)")
         axes[1].grid(True, alpha=0.3)
-        axes[1].legend(fontsize=7)
-        figure.suptitle(f"{heading} frame {frame}", fontsize=10)
+        axes[1].legend(loc="upper left", fontsize=7)
+        figure.suptitle(f"{heading} · {frame_label} · f{frame}", fontsize=10)
         figure.tight_layout()
         require_public(figure)
         figure.savefig(folder / f"frame_{image_index:04d}.png", dpi=100)
@@ -485,10 +567,15 @@ def _index(path: Path, selection: dict[str, object], written: list[Path]) -> Non
 
 
 def _manifest(
-    path: Path, stage: Path, decision: dict[str, object], selection: dict[str, object]
+    path: Path,
+    stage: Path,
+    decision: dict[str, object],
+    selection: dict[str, object],
+    frame_label: str,
 ) -> None:
     payload = {
         "stage": str(stage),
+        "frame": frame_label,
         "stage_sha256": {
             "decision.json": _sha256(stage / "decision.json"),
             "frames.csv": _sha256(stage / "frames.csv"),

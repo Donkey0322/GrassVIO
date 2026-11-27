@@ -26,7 +26,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from channels.rgbd.method.errors import FeatureError
+from scripts.plot import simulation_frames as sim
 from scripts.plot.display_labels import public_label, require_public
+from scripts.plot.trajectory_frames import require_world_output
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,7 +38,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--recording", help="Recording already present in the stage table.")
     parser.add_argument("--condition", default=None)
     parser.add_argument("--prior-deg", type=float, default=None)
+    sim.add_options(parser)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    require_world_output(parser, args)
     try:
         destination = args.out or _default_out(args.stage)
         plot_stage(
@@ -45,8 +49,9 @@ def main(argv: list[str] | None = None) -> int:
             recording=args.recording,
             condition=args.condition,
             prior_deg=args.prior_deg,
+            simulation_root=args.simulation_root if args.frame == "simulation-world" else None,
         )
-    except (OSError, FeatureError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, FeatureError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -59,6 +64,7 @@ def plot_stage(
     recording: str | None = None,
     condition: str | None = None,
     prior_deg: float | None = None,
+    simulation_root: Path | None = None,
 ) -> Path:
     decision = json.loads((stage / "decision.json").read_text(encoding="utf-8"))
     frames = list(csv.DictReader((stage / "frames.csv").open(newline="", encoding="utf-8")))
@@ -67,6 +73,23 @@ def plot_stage(
     destination.mkdir(parents=True, exist_ok=True)
     recording_argument = recording
     recording = _resolve_recording(frames, decision, recording)
+    label = sim.CAMERA
+    if simulation_root is not None:
+        if stage.resolve() == destination.resolve():
+            raise ValueError("simulation-world plots require a separate --out")
+        sequence, metadata, evidence = sim.stage_sequence(
+            stage, simulation_root, recording, "prior_robustness"
+        )
+        frames = sim.convert_rows(
+            [row for row in frames if row["recording"] == recording],
+            sequence,
+            metadata,
+            stage / "frames.csv",
+            destination / "world_data",
+            evidence,
+            embedded_truth=True,
+        )
+        label = sim.WORLD
     operating = str(decision["operating_method"])
     demo_condition = condition or "primary"
     demo_prior = 0.5 if prior_deg is None else prior_deg
@@ -78,6 +101,7 @@ def plot_stage(
         ("0.0", "0.5", "1.0"),
         operating,
         "primary 65 percent at 3 px",
+        label,
     )
     _prior_panels(
         frames,
@@ -87,6 +111,7 @@ def plot_stage(
         ("0.0", "0.5", "1.0"),
         operating,
         "clean",
+        label,
     )
     _prior_panels(
         frames,
@@ -96,8 +121,9 @@ def plot_stage(
         ("0.0",),
         operating,
         "scattered 65 percent at 3 px",
+        label,
     )
-    video = _video(frames, destination, recording, demo_condition, demo_prior, operating)
+    video = _video(frames, destination, recording, demo_condition, demo_prior, operating, label)
     lines = [
         "# Prior robustness figures",
         "",
@@ -123,6 +149,7 @@ def plot_stage(
                 "stage": str(stage),
                 "recording": recording,
                 "condition": demo_condition,
+                "frame": label,
                 "prior_deg": demo_prior,
                 "internal_operating_method": operating,
                 "predeclared": (
@@ -145,10 +172,10 @@ def _prior_panels(
     priors: tuple[str, ...],
     operating: str,
     title: str,
+    frame_label: str,
 ) -> None:
     figure, axes = plt.subplots(1, len(priors), figsize=(4.2 * len(priors), 4.2), squeeze=False)
     collected: list[np.ndarray] = []
-    drawn: list[tuple[object, str, str, str]] = []
     for axis, prior in zip(axes[0], priors, strict=True):
         truth = _path(frames, recording, condition, prior, "unfiltered")
         if len(truth):
@@ -163,10 +190,13 @@ def _prior_panels(
             if len(path_xyz) == 0:
                 continue
             collected.append(path_xyz[:, :3])
-            drawn.append((axis, color, label, prior))
             reached = path_xyz[:, 6] > 0.5
             axis.plot(
-                path_xyz[reached, 0], path_xyz[reached, 1], color=color, label=label, linewidth=1.4
+                np.where(reached, path_xyz[:, 0], np.nan),
+                np.where(reached, path_xyz[:, 1], np.nan),
+                color=color,
+                label=label,
+                linewidth=1.4,
             )
         if len(truth):
             axis.plot(
@@ -178,13 +208,13 @@ def _prior_panels(
                 linewidth=1.2,
             )
         axis.set_title(f"{prior} deg")
-        axis.set_xlabel("camera x (m)")
-        axis.set_ylabel("camera y (m)")
+        axis.set_xlabel("X (m)")
+        axis.set_ylabel("Y (m)")
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, linewidth=0.4)
         axis.legend(fontsize=7)
     _share_limits(axes[0], collected)
-    figure.suptitle(f"{recording} {title}")
+    figure.suptitle(f"{recording} {title} · {frame_label} · {sim.projection(1, frame_label)}")
     figure.tight_layout()
     require_public(figure)
     figure.savefig(path, dpi=140)
@@ -198,6 +228,7 @@ def _video(
     condition: str,
     prior: str | float,
     operating: str,
+    frame_label: str,
 ) -> Path:
     folder = destination / "demo_frames"
     if folder.exists():
@@ -215,6 +246,7 @@ def _video(
         [item[:, :3] for item in series.values() if len(item)] + ([truth[:, 3:6]] if count else [])
     )
     for index in range(count):
+        frame = int(truth[index, 7])
         figure, axis = plt.subplots(figsize=(6.4, 4.8))
         axis.plot(
             truth[: index + 1, 3],
@@ -231,22 +263,24 @@ def _video(
             path = series[column]
             if len(path) == 0:
                 continue
-            reached = path[: index + 1, 6] > 0.5
+            visible = path[path[:, 7] <= frame]
+            reached = visible[:, 6] > 0.5
             axis.plot(
-                path[: index + 1, 0][reached],
-                path[: index + 1, 1][reached],
+                np.where(reached, visible[:, 0], np.nan),
+                np.where(reached, visible[:, 1], np.nan),
                 color=color,
                 label=label,
             )
         axis.set_xlim(limits[0], limits[1])
         axis.set_ylim(limits[2], limits[3])
         axis.set_aspect("equal", adjustable="box")
-        axis.set_xlabel("camera x (m)")
-        axis.set_ylabel("camera y (m)")
-        axis.set_title(f"{recording} {condition} prior {float(prior):g} deg")
+        axis.set_xlabel("X (m)")
+        axis.set_ylabel("Y (m)")
+        figure.suptitle(f"{recording} · {frame_label}", fontsize=11)
+        axis.set_title(f"{condition} · prior {float(prior):g}° · f{frame}", fontsize=10)
         axis.legend(fontsize=8)
         axis.grid(True, linewidth=0.4)
-        figure.tight_layout()
+        figure.tight_layout(rect=(0, 0.02, 1, 0.95))
         require_public(figure)
         figure.savefig(folder / f"frame_{index:04d}.png", dpi=100)
         plt.close(figure)
@@ -294,7 +328,7 @@ def _path(
     ]
     rows.sort(key=lambda row: int(row["frame"]))
     if not rows:
-        return np.zeros((0, 7))
+        return np.zeros((0, 8))
     values = []
     for row in rows:
         values.append(
@@ -306,6 +340,7 @@ def _path(
                 _float(row["truth_y_m"]),
                 _float(row["truth_z_m"]),
                 1.0 if row["reached"] == "yes" else 0.0,
+                float(row["frame"]),
             ]
         )
     return np.asarray(values, dtype=np.float64)

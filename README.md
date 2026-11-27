@@ -334,6 +334,12 @@ commit `data/*.db3` or anything under `out/`.
 
 ## Figure notes
 
+Use the saved-table plotting commands to redraw absolute trajectories in the GrassVIO
+ground frame or in the simulator's native world frame. The frame definitions, input
+requirements, support matrix, and reproduction commands are in
+[World and camera frames](docs/world_camera_frames.md).
+
+
 Figures keep the title, axis labels, units, legend, and short objective markers such as
 frame numbers, `n=`, `Unavailable`, and `Threshold = x.xx px`. The notes below are not drawn.
 

@@ -53,6 +53,7 @@ FIELDS = (
     "gravity_unit_x",
     "gravity_unit_y",
     "gravity_unit_z",
+    "gyro_bias_source",
 )
 NORM_TOLERANCE_M_S2 = 0.05
 
@@ -89,6 +90,7 @@ class GravityUnitVector:
     rest_sample_count: int
     rest_selection: str
     unit_vector: np.ndarray
+    gyro_bias_source: str = ""
 
 
 def _parse_vector(text: str) -> np.ndarray:
@@ -107,9 +109,7 @@ def read_alignment_gravity(path: Path) -> AlignmentGravity:
         key, separator, value = line.partition(":")
         if separator:
             values[key.strip()] = value.strip()
-    missing = [
-        key for key in ("gravity_imu_m_s2", "gyro_bias_rad_s") if key not in values
-    ]
+    missing = [key for key in ("gravity_imu_m_s2", "gyro_bias_rad_s") if key not in values]
     if missing:
         raise ValueError(f"{path} is missing: {', '.join(missing)}")
     gravity = _parse_vector(values["gravity_imu_m_s2"])
@@ -216,9 +216,7 @@ def gravity_in_color_anchor(
         float(anchor_timestamp_ns),
     )
     gravity_imu_anchor = orientation_start_to_anchor.T @ gravity
-    gravity_color_anchor = (
-        np.asarray(IMU_TO_COLOR, dtype=np.float64)[:3, :3] @ gravity_imu_anchor
-    )
+    gravity_color_anchor = np.asarray(IMU_TO_COLOR, dtype=np.float64)[:3, :3] @ gravity_imu_anchor
     norm = float(np.linalg.norm(gravity_color_anchor))
     if not math.isfinite(norm) or norm < 1e-12:
         raise ValueError("gravity vector became non-finite or zero")
@@ -268,9 +266,7 @@ def extract_recording(
         min_rest_s=min_rest_s,
         fallback_min_rest_s=fallback_min_rest_s,
     )
-    gravity_imu_rest = -rest.mean_force_imu_m_s2 / float(
-        np.linalg.norm(rest.mean_force_imu_m_s2)
-    )
+    gravity_imu_rest = -rest.mean_force_imu_m_s2 / float(np.linalg.norm(rest.mean_force_imu_m_s2))
     rest_center_timestamp_ns = round(0.5 * (rest.period.start_ns + rest.period.end_ns))
     unit_vector = gravity_in_color_anchor(
         gravity_imu_rest,
@@ -291,6 +287,7 @@ def extract_recording(
         rest_sample_count=rest.sample_count,
         rest_selection=rest.selection,
         unit_vector=unit_vector,
+        gyro_bias_source=str(alignment_path.resolve()),
     )
 
 
@@ -315,6 +312,7 @@ def write_gravity_unit_vector(path: Path, value: GravityUnitVector) -> None:
                 value.rest_sample_count,
                 value.rest_selection,
                 *(format(float(item), ".17g") for item in value.unit_vector),
+                value.gyro_bias_source,
             )
         )
     partial.replace(path)

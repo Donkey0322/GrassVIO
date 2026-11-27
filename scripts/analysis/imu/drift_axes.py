@@ -85,9 +85,7 @@ class MotionTracks:
 
 def _euler_deg(relative_rotation: np.ndarray) -> np.ndarray:
     """Euler x/y/z angles in degrees from one relative rotation matrix."""
-    values = Rotation.from_matrix(relative_rotation).as_euler(
-        "xyz", degrees=True
-    )  # pyright: ignore[reportUnknownMemberType]
+    values = Rotation.from_matrix(relative_rotation).as_euler("xyz", degrees=True)  # pyright: ignore[reportUnknownMemberType]
     return np.asarray(values, dtype=np.float64).reshape(3)
 
 
@@ -364,7 +362,7 @@ def _plot_axes_figure(path: Path, dataset: str, tracks: MotionTracks) -> None:
             tracks.visual.translation_m,
             axis_index,
             f"Translation {name.upper()}",
-            f"camera center {name} from start (m)",
+            f"Start-camera Δ{name.upper()} (m)",
         )
         _plot_axis_comparison(
             axes[1, axis_index],
@@ -374,7 +372,7 @@ def _plot_axes_figure(path: Path, dataset: str, tracks: MotionTracks) -> None:
             tracks.visual.rotation_deg,
             axis_index,
             f"Rotation {name.upper()}",
-            f"rotation {name} from start (deg)",
+            f"Start-camera Euler {name.upper()} (deg)",
         )
     for axis in axes[-1]:
         axis.set_xlabel("time from common start (s)")
@@ -421,7 +419,7 @@ def _plot_compensation_figure(path: Path, dataset: str, tracks: MotionTracks) ->
     path_axis.set_aspect("equal", adjustable="datalim")
     path_axis.set_xlabel("x camera center (m)")
     path_axis.set_ylabel("z camera center (m)")
-    path_axis.set_title("Horizontal trajectory: before and after")
+    path_axis.set_title("Reference-camera XZ")
     path_axis.grid(True, alpha=0.25)
     path_axis.legend(fontsize=8)
 

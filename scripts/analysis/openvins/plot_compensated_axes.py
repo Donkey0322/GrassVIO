@@ -329,7 +329,7 @@ def write_figure(
             translations["visual translation"],
             component,
             f"Translation {name.upper()}",
-            f"camera center {name} change from first common pose (m)",
+            f"Reference-camera Δ{name.upper()} (m)",
         )
         _plot_component(
             axes[1, component],
@@ -339,7 +339,7 @@ def write_figure(
             rotations["visual rotation"],
             component,
             f"Rotation {name.upper()}",
-            f"rotation change {name} from first common pose (deg)",
+            f"Reference-camera rotation vector {name.upper()} (deg)",
         )
     for axis in axes[-1]:
         axis.set_xlabel("time from visual start (s)")

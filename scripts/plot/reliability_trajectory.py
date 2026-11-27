@@ -19,6 +19,10 @@ from typing import Any
 import matplotlib
 import numpy as np
 
+from scripts.plot import simulation_frames as sim
+from scripts.plot.display_labels import public_label
+from scripts.plot.trajectory_frames import require_world_output
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize
@@ -46,19 +50,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--case", help="Draw one case id.")
     parser.add_argument("--all-cases", action="store_true", help="Draw every case in the tables.")
     parser.add_argument("--retain-fraction", type=float, help="Keep cases at this retention.")
+    sim.add_options(parser, "trajectory")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if not args.list:
+        require_world_output(parser, args)
     try:
         cases = read_table(args.input / "cases.csv")
-        pairs = read_table(args.input / "pairs.csv")
-        trajectories = read_table(args.input / "trajectories.csv")
         chosen = select_case_ids(cases, args)
         if args.list:
             for case_id in chosen:
                 print(case_id)
             return 0
+        pairs = read_table(args.input / "pairs.csv")
+        trajectories = read_table(args.input / "trajectories.csv")
         destination = args.out or _default_out(args.input)
-        written = plot_directory(args.input, destination, chosen, pairs, trajectories)
-    except (OSError, ValueError) as exc:
+        written = plot_directory(
+            args.input,
+            destination,
+            chosen,
+            pairs,
+            trajectories,
+            simulation_root=args.simulation_root if args.frame == "simulation-world" else None,
+        )
+    except (OSError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     for path in written:
@@ -72,10 +86,14 @@ def plot_directory(
     case_ids: list[str],
     pairs: list[dict[str, str]] | None = None,
     trajectories: list[dict[str, str]] | None = None,
+    *,
+    simulation_root: Path | None = None,
 ) -> list[Path]:
     """Draw the requested cases and the retention summary when that table exists."""
     pair_rows = read_table(source / "pairs.csv") if pairs is None else pairs
     frame_rows = read_table(source / "trajectories.csv") if trajectories is None else trajectories
+    if simulation_root is not None and source.resolve() == destination.resolve():
+        raise ValueError("simulation-world plots require a separate --out")
     destination.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     index = [
@@ -88,6 +106,11 @@ def plot_directory(
     index.extend(
         ["", "Single-step motion and the accumulated camera center are separate figures.", ""]
     )
+    by_id = (
+        {row["case_id"]: row for row in read_table(source / "cases.csv")}
+        if simulation_root is not None
+        else {}
+    )
     for case_id in case_ids:
         case_pairs = [row for row in pair_rows if row["case_id"] == case_id]
         case_frames = [row for row in frame_rows if row["case_id"] == case_id]
@@ -96,7 +119,13 @@ def plot_directory(
         folder = destination / case_id
         folder.mkdir(parents=True, exist_ok=True)
         written.extend(_draw_motion(case_pairs, folder / "motion_comparison"))
-        written.extend(_draw_trajectory(case_frames, folder / "trajectory_comparison"))
+        label = sim.CAMERA
+        if simulation_root is not None:
+            case_frames = sim.case_rows(
+                case_frames, by_id[case_id], simulation_root, source / "trajectories.csv", folder
+            )
+            label = sim.WORLD
+        written.extend(_draw_trajectory(case_frames, folder / "trajectory_comparison", label))
         index.append(f"- [{case_id}]({case_id}/motion_comparison.png)")
         index.append(f"  [{case_id} trajectory]({case_id}/trajectory_comparison.png)")
     retention = source / "retention_summary.csv"
@@ -251,29 +280,29 @@ def _draw_motion(rows: list[dict[str, str]], stem: Path) -> list[Path]:
     return _save(figure, stem)
 
 
-def _draw_trajectory(rows: list[dict[str, str]], stem: Path) -> list[Path]:
+def _draw_trajectory(rows: list[dict[str, str]], stem: Path, frame_label: str) -> list[Path]:
     figure, axes = plt.subplots(1, 2, figsize=(11.2, 5.0))
     series = trajectory_series(rows)
     for method, label, color, linestyle, marker in SERIES:
+        if frame_label == sim.WORLD and method != "ground_truth":
+            label = public_label("unfiltered" if method == "unfiltered" else "searched")
         xs, ys, zs = series[method]
         _plot_breaks(axes[0], xs, ys, label, color, linestyle, marker)
         _plot_breaks(axes[1], xs, zs, label, color, linestyle, marker)
         _mark_ends(axes[0], xs, ys, color)
         _mark_ends(axes[1], xs, zs, color)
-    axes[0].set_xlabel("camera x (m)")
-    axes[0].set_ylabel("camera y (m)")
-    axes[0].set_title("x-y ground plane")
-    axes[1].set_xlabel("camera x (m)")
-    axes[1].set_ylabel("camera z (m)")
-    axes[1].set_title("x-z viewing plane")
+    axes[0].set_xlabel("X (m)")
+    axes[0].set_ylabel("Y (m)")
+    axes[0].set_title(sim.projection(1, frame_label))
+    axes[1].set_xlabel("X (m)")
+    axes[1].set_ylabel("Z (m)")
+    axes[1].set_title(sim.projection(2, frame_label))
     for axis in axes:
         axis.set_aspect("equal", adjustable="box")
         axis.grid(True, alpha=0.3)
         axis.legend(fontsize=8)
         _pad_collapsed(axis)
-    figure.suptitle(
-        _title(rows[0]) + "\nAccumulated camera center in the first camera frame", fontsize=9
-    )
+    figure.suptitle(f"{_title(rows[0])} · {frame_label}", fontsize=9)
     figure.tight_layout()
     return _save(figure, stem)
 

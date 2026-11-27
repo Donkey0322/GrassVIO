@@ -7,6 +7,7 @@ from __future__ import annotations
 import html
 import math
 from collections.abc import Callable, Sequence
+from enum import Enum
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,17 @@ from channels.rgbd.trajectory.model import PlotMark, PlotSeries, TimeSeries, Tra
 _FONT = 'font-family="Helvetica, Arial, sans-serif"'
 
 
+class SpatialFrame(Enum):
+    REFERENCE_CAMERA = (
+        ("Reference-camera XZ", 2),
+        ("Reference-camera XY", 1),
+    )
+    GRASSVIO_WORLD = (
+        ("Top view (XY)", 1),
+        ("Side view (XZ)", 2),
+    )
+
+
 def write_trajectory_plot(
     path: Path,
     nodes: Sequence[TrajectoryNode],
@@ -23,8 +35,10 @@ def write_trajectory_plot(
     title: str,
     marks: Sequence[PlotMark] = (),
     extra: Sequence[PlotSeries] = (),
+    *,
+    frame: SpatialFrame = SpatialFrame.REFERENCE_CAMERA,
 ) -> None:
-    """Top view (x, z) and side view (x, y) in meters, in the first camera frame.
+    """Two equal-aspect projections of position data expressed in the supplied frame.
 
     ``marks`` that name a frame without a pose are listed in the legend only.
     ``extra`` lines share the same axes. An empty extra list draws no second trajectory.
@@ -36,10 +50,7 @@ def write_trajectory_plot(
     width, height = 1180, 760 if extra else 720
     parts = _svg_header(width, height, title)
     positions = np.vstack([node.position for node in nodes])
-    for left, label, y_axis in (
-        (80, "Top view: x right, z forward", 2),
-        (680, "Side view: x right, y down", 1),
-    ):
+    for left, (label, y_axis) in zip((80, 680), frame.value, strict=True):
         _draw_panel(
             parts, positions, bridged, nodes, left, 56, 480, 460, label, 0, y_axis, marks, extra
         )
@@ -58,18 +69,16 @@ def write_series_plot(
     origin: np.ndarray | None = None,
     end: np.ndarray | None = None,
     end_label: str = "",
+    frame: SpatialFrame = SpatialFrame.REFERENCE_CAMERA,
 ) -> None:
-    """Top and side views of named polylines, in meters, with one shared equal scale."""
+    """Project named polylines expressed in the supplied frame, in meters."""
     if not series:
         raise ValueError("a spatial plot needs at least one series")
     for item in series:
         _check_breaks(item.positions, item.breaks, item.name)
     width, height = 1180, 720
     parts = _svg_header(width, height, title)
-    for left, label, y_axis in (
-        (80, "Top view: x right, z forward", 2),
-        (680, "Side view: x right, y down", 1),
-    ):
+    for left, (label, y_axis) in zip((80, 680), frame.value, strict=True):
         _draw_series_panel(
             parts, series, left, 56, 480, 460, label, 0, y_axis, origin, end, end_label
         )
