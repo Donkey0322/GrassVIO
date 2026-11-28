@@ -29,6 +29,9 @@ import numpy as np
 from channels.calibration import COLOR, DEPTH, DEPTH_SCALE
 from channels.geometry import camera_pose_world, relative_transform
 from channels.rgbd.simulation.files import filename, write_image, write_timestamps
+from channels.rgbd.simulation.photometric import PhotometricPerturbation
+from channels.rgbd.simulation.photometric import add_arguments as add_photometric_arguments
+from channels.rgbd.simulation.photometric import apply as apply_photometric
 from channels.rgbd.simulation.render import depth_planar, warp_planar
 from channels.rgbd.simulation.sequences import perturbed_pose, scale_intrinsics
 
@@ -101,8 +104,10 @@ def write_batch(
     motion: AxisMotion,
     height_m: float,
     source_name: str,
+    photometric: PhotometricPerturbation | None = None,
 ) -> int:
     """Write one simulation batch: interleaved source and simulated frames."""
+    settings = photometric or PhotometricPerturbation()
     rows = _read_rows(dataset)
     rgb_dir = out / "rgb"
     depth_dir = out / "depth"
@@ -128,14 +133,15 @@ def write_batch(
         source_index = 2 * order
         sim_index = source_index + 1
         warped, homography = warp_planar(source, color_k, c0, r_wc0, c1, r_wc1)
-        write_image(rgb_dir / filename(source_index, digits), source)
-        write_image(rgb_dir / filename(sim_index, digits), warped)
         shape = source.shape[:2]
         full = np.full(shape, 255, dtype=np.uint8)
         # 255 where the warp has source pixels, 0 in the holes the rotation opens.
         warped_mask = cv2.warpPerspective(
             full, homography, (shape[1], shape[0]), flags=cv2.INTER_NEAREST, borderValue=0
         )
+        warped = apply_photometric(warped, settings, warped_mask > 0)
+        write_image(rgb_dir / filename(source_index, digits), source)
+        write_image(rgb_dir / filename(sim_index, digits), warped)
         for index, mask, c_w, r_wc in (
             (source_index, full, c0, r_wc0),
             (sim_index, warped_mask, c1, r_wc1),
@@ -160,6 +166,7 @@ def write_batch(
                 "homography": np.eye(3).ravel().tolist(),
                 "source_dataset": source_name,
                 "source_frame": frame,
+                "photometric": None,
             }
         )
         ground_truth.append(
@@ -175,6 +182,7 @@ def write_batch(
                 "homography": homography.ravel().tolist(),
                 "source_dataset": source_name,
                 "source_frame": frame,
+                "photometric": settings.as_dict(),
             }
         )
     write_timestamps(out / "rgb_timestamps.csv", total, digits)
@@ -199,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--count", type=int, default=20, help="Evenly spaced source frames")
     parser.add_argument("--height", type=float, default=1.0, help="Camera height in meters")
+    add_photometric_arguments(parser)
     parser.add_argument(
         "--combined",
         action="store_true",
@@ -217,11 +226,29 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("invalid arguments")
     if not isinstance(combined, bool):
         raise ValueError("invalid arguments")
+    photometric = PhotometricPerturbation(
+        gain=float(namespace.intensity_gain),
+        offset=float(namespace.intensity_offset),
+        gamma=float(namespace.gamma),
+        shadow_gain=float(namespace.shadow_gain),
+        shadow_center=(float(namespace.shadow_center[0]), float(namespace.shadow_center[1])),
+        shadow_radius=(float(namespace.shadow_radius[0]), float(namespace.shadow_radius[1])),
+        shadow_softness=float(namespace.shadow_softness),
+        shadow_drift=(float(namespace.shadow_drift[0]), float(namespace.shadow_drift[1])),
+    )
     rows = _read_rows(dataset)
     frames = pick_frames(count, len(rows))
     motions = [combined_motion()] if combined else axis_motions()
     for motion in motions:
-        write_batch(dataset, out / motion.name, frames, motion, height, dataset.name)
+        write_batch(
+            dataset,
+            out / motion.name,
+            frames,
+            motion,
+            height,
+            dataset.name,
+            photometric=photometric,
+        )
         print(f"wrote {motion.name}: {len(frames)} source frames", file=sys.stderr)
     record = {
         "command": shlex.join(
@@ -230,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         "dataset": str(dataset),
         "source_frames": frames,
         "height_m": height,
+        "photometric": photometric.as_dict(),
         "motions": [
             {"name": m.name, "axis": m.axis, "level": m.level, "xyz": m.xyz, "rpy": m.rpy}
             for m in motions
