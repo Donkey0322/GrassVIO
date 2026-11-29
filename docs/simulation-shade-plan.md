@@ -1,5 +1,8 @@
 # Cloud-Induced Intensity Change and Visual Reliability
 
+Operating instructions and argument reference:
+[simulation-shade-usage.md](../src/channels/rgbd/simulation/simulation-shade-usage.md).
+
 ## Objective
 
 Determine whether cloud-induced illumination changes destabilise visual
