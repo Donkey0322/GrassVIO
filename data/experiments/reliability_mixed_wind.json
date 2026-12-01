@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "decision": "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full/decision.json",
+  "joint_config": "data/experiments/reliability_joint_search.json",
+  "simulation_root": "out/simulation/rgbd/reliability_loop",
+  "priors_deg": [0.0, 1.0],
+  "injection": {
+    "seed": 11,
+    "period_pairs": 32,
+    "margin_px": 6.0,
+    "coherent_roi": [0.04, 0.06, 0.48, 0.94],
+    "local_roi": [0.52, 0.06, 0.96, 0.94],
+    "coherent_fraction": 0.25,
+    "local_fraction": 0.15,
+    "scattered_fraction": 0.05,
+    "patch_max_px": 3.0,
+    "scattered_min_px": 3.0,
+    "scattered_max_px": 6.0
+  },
+  "profiles": {
+    "smoke": {
+      "frames": 9,
+      "sources": [
+        {"recording": "20260926_102608b", "frame": 20, "sequence": "20260926_102608b_f000020_primary_none_s11_n121"}
+      ]
+    },
+    "full": {
+      "frames": 121,
+      "sources": [
+        {"recording": "20261030_174745", "frame": 20, "sequence": "20261030_174745_f000020_primary_none_s11_n121_58891f9a52ee"},
+        {"recording": "20261106_085611", "frame": 20, "sequence": "20261106_085611_f000020_primary_none_s11_n121_79d688faa869"}
+      ]
+    }
+  }
+}
