@@ -15,7 +15,7 @@ src/channels/rgbd/           descriptors, pose, simulation, reliability, traject
 src/channels/imu/            IMU IO, integration, and alignment fit
 src/channels/openvins/       OpenVINS data, calibration, and config adapter
 src/channels/trajectory/     shared visual/OpenVINS trajectory tables
-src/channels/sfm/            reserved; no RGB-only SfM pipeline
+src/channels/sfm/            image-only multiview reconstruction
 src/channels/geometry.py     shared pose geometry
 src/channels/calibration.py  stored D455f matrices
 scripts/analysis/            numeric studies
@@ -143,6 +143,7 @@ out/simulation/rgbd/<scenario>/<recording>/
 out/analysis/rgbd/{method,pose,reliability,trajectory}/<run>/
 out/analysis/imu/{pairs,trajectory}/<run>/
 out/analysis/visual_inertial/{alignment,compare_pairs,compare_trajectories,wind_trajectory}/<run>/
+out/analysis/sfm/<recording>/   reconstruction, world export, and comparison
 out/openvins/<recording>/
 out/analysis/openvins/<recording>/{runtime,visual}/
 out/plots/<producer>/<run>/
@@ -219,6 +220,54 @@ Synthetic loop routes are `exact`, `near`, and `open`.
 
 `imu-trajectory`, `compare-trajectories`, and `compare-motion` use that whole-sequence
 alignment. `loop` stays RGB-D. The per-pair IMU estimator still accepts `--v0`.
+
+## SfM
+
+Image-only multiview reconstruction lives in `src/channels/sfm/`. It follows
+`hvsr-uw/grassvio-tools` `multiview-and-inertial-validation` at
+`060ba9e56c0a0b40c3110431a84036e1846895eb` (keyframe parallax check, temporal
+SIFT tracks, triangulation, PnP, robust bundle adjustment, and adaptive retry).
+Depth and IMU do not enter that fit. One median scale comes from registered
+depth at the first camera. The scale is applied once to pose translations and
+landmarks together, and only when its relative median absolute deviation is
+below 0.15. There is no LICENSE file in that commit; the module docstrings and
+`reconstruction.json` keep the repository, branch, and commit.
+
+The ordinary schedule is every 25 RGB frames, plus the last frame and, when a
+sidecar is available, that recording's anchor. Adaptive retry is a separate
+five-frame window around views the ordinary pass left unregistered. It is not
+evidence that the 25-frame setting handled the same motion.
+
+```bash
+poe sfm-reconstruct -- --dataset out/extract/<recording> --out out/analysis/sfm/<recording>
+poe sfm-batch -- --extract-root out/extract --recordings <id> <id> --out out/analysis/sfm
+poe sfm-import -- --dataset out/extract/<recording> --sfm reconstruction.json \
+  --world-frame world_frame.json --comparison world_trajectory.csv \
+  --out out/analysis/sfm/<recording>/world
+```
+
+`--bag recording.db3` extracts with the existing bag reader when
+`out/extract/<id>/rgb_timestamps.csv` is absent. A matching sidecar is used from
+`--world-frame` or, when that recording id matches, from
+`out/analysis/visual_inertial/dual_imu/<id>/world_frame.json` or
+`out/presentation/world_frame/<id>/world_frame.json`. The comparison CSV is
+`--comparison` or the sidecar's sibling `world_trajectory.csv`.
+
+`internal/reconstruction.json` holds camera-to-world poses in the SfM frame.
+`internal/structure.npz` and `internal/structure.ply` are the sparse cloud in
+that same frame. `internal/diagnostics.json` stores consecutive-pair parallax,
+reserved-track reprojection, and held-out depth. `internal/map/` is the
+registered-depth map when the scale is usable; empty bins are pixels without
+depth. Cache hits require the same timestamp tables, calibration, and config.
+
+When the scale is usable and the sidecar anchor was registered, `world/`
+contains `sfm_world.csv`, `world_frame.json`, `structure_world.ply`, and, when
+a comparison trajectory exists, the exact `(frame, timestamp_ns)` overlay.
+The alignment frame is excluded from scored differences. SfM stays labeled
+sparse. The fitted IMU remains RGB-D assisted. The same rigid transform is
+applied to the cloud and to registered-depth samples. A missing scale or a
+missing anchor leaves the SfM-frame reconstruction in place and records the
+blocked output in `status.json`.
 
 ## IMU drift
 

@@ -60,6 +60,9 @@ align = { cmd = "python -m scripts.analysis.visual_inertial.align", help = "Fit 
 compare-motion = { cmd = "python -m scripts.analysis.visual_inertial.compare_pairs", help = "Compare RGB-D and IMU motion" }
 compare-trajectories = { cmd = "python -m scripts.analysis.visual_inertial.compare_trajectories", help = "Compare accumulated RGB-D and IMU trajectories" }
 dual-imu = { cmd = "python -m scripts.analysis.visual_inertial.dual_imu", help = "Normalize dual-IMU poses and chain a shared world frame" }
+sfm-reconstruct = { cmd = "python -m scripts.analysis.sfm.reconstruct", help = "Reconstruct one recording and export a GrassVIO world when scale and anchor exist" }
+sfm-batch = { cmd = "python -m scripts.analysis.sfm.batch", help = "Reconstruct each requested extract" }
+sfm-import = { cmd = "python -m scripts.analysis.sfm.import_trajectory", help = "Import an existing metric SfM trajectory into a GrassVIO world" }
 motion-comparison = { cmd = "python -m scripts.analysis.visual_inertial.motion_comparison", help = "Inspect or compare RGB-D and IMU motion for one recording" }
 gravity-vectors = { cmd = "python -m scripts.analysis.visual_inertial.gravity_vectors", help = "Export camera gravity directions at requested frames" }
 wind-trajectory = { cmd = "python -m scripts.analysis.visual_inertial.wind_trajectory", help = "Compare trajectories with and without wind" }
