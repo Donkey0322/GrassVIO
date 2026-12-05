@@ -71,6 +71,7 @@ from scripts.analysis.rgbd.reliability.joint_search import (
 from scripts.analysis.rgbd.reliability.loop import _depth_valid, _pairs_from, _read_depth
 from scripts.plot.reliability_mixed_wind import write_figures
 from scripts.plot.reliability_mixed_wind_rank import write_rank_diagnostics
+from scripts.plot.trajectory_frames import RigidTransform
 
 ROOT = repo_root()
 MODULE = "scripts.analysis.rgbd.reliability.mixed_wind"
@@ -249,10 +250,13 @@ def check_injection(
     if restored != pair.original:
         raise ValueError("mixed injection changed non-target data or untouched candidates")
     lengths = np.linalg.norm(observed.delta_px, axis=1)
-    patch = (observed.category == 1) | (observed.category == 2)
+    coherent = observed.category == 1
+    local = observed.category == 2
     scatter = observed.category == 3
+    local_max = settings.patch_max_px if settings.local_max_px is None else settings.local_max_px
     if (
-        np.any(lengths[patch] > settings.patch_max_px + 1e-9)
+        np.any(lengths[coherent] > settings.patch_max_px + 1e-9)
+        or np.any(lengths[local] > local_max + 1e-9)
         or np.any(lengths[scatter] < settings.scattered_min_px - 1e-9)
         or np.any(lengths[scatter] > settings.scattered_max_px + 1e-9)
     ):
@@ -504,34 +508,42 @@ def measure(
             class_summary.append(
                 {**prefix, "method": method, "class": name, **counts, **rates(counts)}
             )
-    return summarize_frames(output, prefix, steps, views), class_summary
+    sequence = ROOT / source["sequence_path"]
+    return summarize_frames(output, prefix, steps, views, sequence), class_summary
 
 
 def summarize_frames(
-    output: Path, prefix: dict[str, Any], steps: dict[str, list[RelativeStep]], views: Any
+    output: Path, prefix: dict[str, Any], steps: dict[str, list[RelativeStep]], views: Any,
+    sequence: Path,
 ) -> list[dict[str, Any]]:
     truth = truth_trajectory(views)
+    interval = int(read_json(sequence / "input.json")["interval_ns"])
+    first = views[0]
+    transform = RigidTransform(first.r_wc, first.center)
+    coordinate_format = "grassvio-simulation-world-frame-v1"
     frame_rows: list[dict[str, Any]] = []
     for frame in truth:
         if frame.center is None:
             raise ValueError("known path is missing a truth center")
-        x, y, z = frame.center
+        x, y, z = views[frame.index].center
         frame_rows.append(
             {
                 **prefix,
                 "method": "truth",
                 "frame": frame.index,
+                "timestamp_ns": frame.index * interval,
+                "coordinate_frame": coordinate_format,
                 "reached": True,
-                "x_m": x,
-                "y_m": y,
-                "z_m": z,
+                "world_x_m": x,
+                "world_y_m": y,
+                "world_z_m": z,
                 "position_error_m": 0.0,
                 "orientation_error_deg": 0.0,
             }
         )
     summary: list[dict[str, Any]] = []
-    for method, sequence in steps.items():
-        estimate = accumulate(sequence)
+    for method, pair_steps in steps.items():
+        estimate = accumulate(pair_steps)
         positions, angles = continuous_errors(estimate, truth)
         complete = completed(estimate, len(truth))
         terminal_m, terminal_deg = terminal_errors(estimate, truth)
@@ -544,7 +556,7 @@ def summarize_frames(
                 "scheduled_frames": len(truth),
                 "reached_frames": reached,
                 "frame_completion_rate": rate(reached, len(truth)),
-                "successful_pnp_pairs": sum(int(step.ok) for step in sequence),
+                "successful_pnp_pairs": sum(int(step.ok) for step in pair_steps),
                 "first_failed_target_frame": None if complete else reached,
                 "position_rmse_m": position_rmse(positions) if complete else None,
                 "orientation_rms_deg": orientation_rms(angles) if complete else None,
@@ -555,22 +567,35 @@ def summarize_frames(
             }
         )
         for frame, reference in zip(estimate, truth, strict=True):
-            x, y, z = (None, None, None) if frame.center is None else frame.center
+            x, y, z = (
+                (None, None, None) if frame.center is None else transform.apply(frame.center)
+            )
             position, angle = frame_errors(frame, reference)
             frame_rows.append(
                 {
                     **prefix,
                     "method": method,
                     "frame": frame.index,
+                    "timestamp_ns": frame.index * interval,
+                    "coordinate_frame": coordinate_format,
                     "reached": frame.reached,
-                    "x_m": x,
-                    "y_m": y,
-                    "z_m": z,
+                    "world_x_m": x,
+                    "world_y_m": y,
+                    "world_z_m": z,
                     "position_error_m": position,
                     "orientation_error_deg": angle,
                 }
             )
     write_csv(output / "frames.csv", frame_rows)
+    truth_path = sequence / "truth/poses.csv"
+    write_json(output / "world_frame.json", {
+        "format": coordinate_format, "frame_kind": "simulation-world", "position_unit": "m",
+        "recording": prefix["recording"], "sequence_id": sequence.name,
+        "reference": {"frame": first.index, "timestamp_ns": 0},
+        "source_pose_table": str(truth_path.resolve()),
+        "source_pose_sha256": file_digest(truth_path),
+        "camera0_to_simulation_world": transform.metadata(),
+    })
     return summary
 
 

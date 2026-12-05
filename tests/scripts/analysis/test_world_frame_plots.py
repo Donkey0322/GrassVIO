@@ -17,6 +17,7 @@ from channels.camera_world import CameraToWorldConverter
 from channels.trajectory.io import read_trajectory, write_trajectory
 from channels.trajectory.types import TrajectoryPoint
 from scripts.analysis import world_frame
+from scripts.analysis.openvins import plot_compensated_axes, plot_two_record_comparison
 from scripts.plot import openvins, openvins_effect
 
 
@@ -55,8 +56,6 @@ class WorldFramePlotsTests(unittest.TestCase):
             shared = [
                 "--visual",
                 str(visual_path),
-                "--frame",
-                "grassvio-world",
                 "--dataset",
                 str(dataset),
                 "--grass-depth-m",
@@ -112,6 +111,28 @@ class WorldFramePlotsTests(unittest.TestCase):
             self.assertAlmostEqual(checks["baseline"]["rmse_after_m"], 0.04)
             self.assertAlmostEqual(checks["filtered"]["rmse_after_m"], 0.02)
             self.assertEqual(sidecar["validation"]["series"]["visual"]["gaps"], [[2, 4]])
+            redraw = root / "world-redraw"
+            self.assertEqual(
+                openvins.main(
+                    [
+                        "--visual",
+                        str(overlay_out / "visual_grassvio_world.csv"),
+                        "--aligned-openvins",
+                        str(overlay_out / "openvins_grassvio_world.csv"),
+                        "--comparison",
+                        str(baseline),
+                        "--dataset",
+                        str(dataset),
+                        "--out",
+                        str(redraw),
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                (redraw / "visual_grassvio_world.csv").read_bytes(),
+                (overlay_out / "visual_grassvio_world.csv").read_bytes(),
+            )
             self.assertEqual(
                 world_frame.main(
                     [
@@ -133,6 +154,81 @@ class WorldFramePlotsTests(unittest.TestCase):
             np.testing.assert_allclose(independent[1].position_m, [0, 0, 0.7])
             svg = root / "independent" / dataset.name / "world_trajectory.svg"
             self.assertIn("Top view (XY)", svg.read_text())
+
+    def test_openvins_world_component_plotters(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rotate = np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]])
+            kind = "grassvio-world-frame-v1"
+            for name in ("first", "second"):
+                dataset = root / name
+                dataset.mkdir()
+                fields = [
+                    "frame",
+                    "timestamp_ns",
+                    "coordinate_frame",
+                    *(
+                        f"{source}_{quantity}_{axis}_{unit}"
+                        for source in ("imu", "visual", "compensated")
+                        for quantity, unit in (("translation", "m"), ("rotation", "deg"))
+                        for axis in "xyz"
+                    ),
+                ]
+                with (dataset / "drift_axes.csv").open("w", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(fields)
+                    for frame in range(3):
+                        writer.writerow((frame, frame * 10**9, kind, *([0, frame, 0, 0, 0, 0] * 3)))
+                meta = {
+                    "format": kind,
+                    "recording": name,
+                    "display_start_camera_to_world": rotate.tolist(),
+                }
+                (dataset / "drift_axes_world_frame.json").write_text(json.dumps(meta))
+                runtime = root / "runtime" / name / "runtime/openvins_camera_trajectory.csv"
+                runtime.parent.mkdir(parents=True)
+                write_trajectory(
+                    runtime,
+                    [
+                        TrajectoryPoint(
+                            frame * 10**9, np.array([2.0 + frame, 3, 4]), np.eye(3), name, frame
+                        )
+                        for frame in range(3)
+                    ],
+                )
+            out = root / "figures"
+            self.assertEqual(
+                plot_compensated_axes.main(
+                    [
+                        "--dataset",
+                        str(root / "second"),
+                        "--openvins",
+                        str(root / "runtime/second/runtime/openvins_camera_trajectory.csv"),
+                        "--out",
+                        str(out / "single"),
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                plot_two_record_comparison.main(
+                    [
+                        "--dataset-root",
+                        str(root),
+                        "--recordings",
+                        "first",
+                        "second",
+                        "--openvins-root",
+                        str(root / "runtime"),
+                        "--out",
+                        str(out / "two.png"),
+                    ]
+                ),
+                0,
+            )
+            self.assertGreater((out / "two.png").stat().st_size, 1000)
+            summary = json.loads((out / "two.json").read_text())
+            self.assertEqual([r["alignment_position_rmse_m"] for r in summary["records"]], [0, 0])
 
 
 def _write_comparison(folder: Path, visual: list[TrajectoryPoint], error_m: float) -> None:

@@ -41,6 +41,7 @@ from channels.rgbd.trajectory.odometry import (
 )
 from extract.frames import Frame
 from extract.timestamps import depth_row_for_rgb, load_stamp_table
+from tests.world_frame_fixture import write_world_frame
 
 
 def _step(
@@ -99,6 +100,7 @@ def _write_frames(folder: Path, images: list[np.ndarray], depth_gap_ns: int = 0)
         )
     _write_table(folder / "rgb_timestamps.csv", color_rows)
     _write_table(folder / "depth_timestamps.csv", depth_rows)
+    write_world_frame(folder, 0, 0)
 
 
 def _write_table(path: Path, rows: list[dict[str, object]]) -> None:
@@ -245,7 +247,7 @@ class RecordedFrameTests(unittest.TestCase):
         self.assertAlmostEqual(summary.distance_m, expected, delta=0.01)
         self.assertEqual(trajectory[-1]["frame"], "2")
         self.assertEqual(trajectory[-1]["source_frame"], "0")
-        self.assertAlmostEqual(float(trajectory[-1]["x_m"]), -expected, delta=0.01)
+        self.assertAlmostEqual(float(trajectory[-1]["world_y_m"]), expected, delta=0.01)
         self.assertEqual(attempts[0]["success"], "failure")
         self.assertEqual(attempts[1]["source_frame"], "0")
         self.assertEqual(attempts[1]["success"], "success")

@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +21,57 @@ from scripts.plot.trajectory_frames import WORLD_COLUMNS, XYZ, RigidTransform, i
 
 
 def add_frame_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--frame", choices=("legacy", "grassvio-world"), default="legacy")
+    parser.add_argument("--frame", choices=("grassvio-world",), default="grassvio-world")
     parser.add_argument("--image-root", type=Path, help="Recording stream directory or its parent")
     parser.add_argument("--grass-depth-m", type=float, help="Explicit grass-top optical depth")
     parser.add_argument("--grass-height-m", type=float, default=DEFAULT_GRASS_HEIGHT_M)
     parser.add_argument(
         "--allow-fitted-gravity", action="store_true", help="Use verified RGB-D-fitted gravity"
     )
+
+
+def publish_comparison(source: Path, destination: Path, *, dual: bool) -> None:
+    """Use verified legacy inputs to publish canonical world positions."""
+    filename = "world_trajectory.csv" if dual else "trajectory.csv"
+    old_trajectory = source / filename
+    old_sidecar = source / "world_frame.json"
+    manifest = json.loads((source / "manifest.json").read_text())
+    gravity = manifest["gravity"] if dual else json.loads(old_sidecar.read_text())
+    with old_trajectory.open(newline="") as stream:
+        legacy = list(csv.DictReader(stream))
+    if legacy and legacy[0].get("coordinate_frame") == "grassvio-world-frame-v1":
+        return
+    destination.mkdir(parents=True, exist_ok=True)
+    internal = destination / "internal"
+    internal.mkdir(exist_ok=True)
+    legacy_table = internal / "trajectory_camera_origin.csv"
+    shutil.copy2(old_trajectory, legacy_table)
+    if old_sidecar.is_file():
+        shutil.copy2(old_sidecar, internal / "world_frame_camera_origin.json")
+    rows = convert_comparison(
+        legacy,
+        source,
+        destination,
+        manifest,
+        gravity,
+        dual=dual,
+        allow_fitted_gravity=True,
+        wind_segments=tuple(tuple(pair) for pair in manifest.get("wind_segments", [])),
+    )
+    metadata_path = destination / "world_frame.json"
+    metadata = json.loads(metadata_path.read_text())
+    if not dual:
+        metadata["gravity_provenance"]["source_file"] = "internal/world_frame_camera_origin.json"
+    metadata["source_trajectory"] = "internal/trajectory_camera_origin.csv"
+    metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+    columns = ("source", "frame", "timestamp_ns", *WORLD_COLUMNS, "coordinate_frame")
+    extra = ("position_meaning", "in_common_support", "in_wind_segment")
+    columns += tuple(name for name in extra if name in rows[0])
+    with (destination / filename).open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, list(columns), extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows({**row, "coordinate_frame": metadata["format"]} for row in rows)
+    (destination / "trajectory_grassvio_world.csv").unlink()
 
 
 def convert_comparison(

@@ -73,11 +73,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=REPO / "out" / "analysis" / "openvins" / "aggregate_all",
     )
     parser.add_argument("--match-gap-ms", type=float, default=5.0)
+    parser.add_argument(
+        "--openvins-root",
+        type=Path,
+        default=REPO / "out" / "analysis" / "openvins",
+        help="Root containing <recording>/runtime/openvins_camera_trajectory.csv",
+    )
     return parser.parse_args(argv)
 
 
-def load_errors(dataset: Path, max_gap_ns: int) -> ErrorSet:
-    record = load_record(dataset, max_gap_ns)
+def load_errors(dataset: Path, max_gap_ns: int, openvins_root: Path) -> ErrorSet:
+    record = load_record(dataset, max_gap_ns, openvins_root)
     openvins = record.translations["openvins translation"]
     common = np.flatnonzero(np.isfinite(openvins[:, 0]))
     if len(common) < 3:
@@ -380,16 +386,33 @@ def _select(errors: list[ErrorSet]) -> list[tuple[str, ErrorSet]]:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if not args.dataset_root.is_dir():
+        print(
+            f"error: dataset root does not exist: {args.dataset_root}",
+            file=sys.stderr,
+        )
+        return 2
     datasets = sorted(
         path
         for path in args.dataset_root.iterdir()
         if path.is_dir() and (path / "drift_axes.csv").is_file()
     )
+    if not datasets:
+        print(
+            f"error: no GrassVIO-world drift_axes.csv under {args.dataset_root}",
+            file=sys.stderr,
+        )
+        return 2
     output = args.out.resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
         errors = [
-            load_errors(dataset, round(args.match_gap_ms * 1_000_000)) for dataset in datasets
+            load_errors(
+                dataset,
+                round(args.match_gap_ms * 1_000_000),
+                args.openvins_root,
+            )
+            for dataset in datasets
         ]
         selected = _select(errors)
         selected_names = {item.record.recording for _, item in selected}

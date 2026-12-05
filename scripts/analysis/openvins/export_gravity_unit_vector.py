@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import sys
 from dataclasses import dataclass
@@ -31,6 +32,8 @@ from channels.imu.strapdown import RestPeriod, rest_at, rest_periods, trapezoid_
 from extract.frames import read_frames
 from extract.repo import repo_root
 from scripts.analysis.openvins.export_component_csvs import (
+    ANCHOR_FILE,
+    ANCHOR_FORMAT,
     DEFAULT_RECORDING_PREFIX,
     RAW_TRANSLATION_TEMPLATE,
 )
@@ -122,20 +125,59 @@ def read_alignment_gravity(path: Path) -> AlignmentGravity:
     )
 
 
-def read_component_anchor(dataset: Path) -> tuple[int, int]:
-    """Read and validate the common anchor from a generated component CSV."""
+def _anchor_from_component_csv(dataset: Path) -> tuple[int, int] | None:
     path = dataset / RAW_TRANSLATION_TEMPLATE.format(axis="x")
     if not path.is_file():
-        raise FileNotFoundError(f"component table does not exist: {path}")
+        return None
     with path.open(newline="", encoding="utf-8") as handle:
         row = next(csv.DictReader(handle), None)
     if row is None:
         raise ValueError(f"component table is empty: {path}")
     try:
-        frame = int(row["common_anchor_frame"])
-        timestamp_ns = int(row["common_anchor_timestamp_ns"])
+        return int(row["common_anchor_frame"]), int(row["common_anchor_timestamp_ns"])
     except (KeyError, ValueError) as error:
         raise ValueError(f"{path} has no valid common anchor columns") from error
+
+
+def read_component_anchor(dataset: Path) -> tuple[int, int]:
+    """Read the common anchor from independent metadata or a legacy component CSV.
+
+    The camera-frame gravity table keeps its own measurement definition. This
+    function only identifies the shared frame and timestamp. A metadata stamp
+    that disagrees with the component CSV or with ``rgb_timestamps.csv`` is rejected.
+    """
+    csv_anchor = _anchor_from_component_csv(dataset)
+    metadata_path = dataset / ANCHOR_FILE
+    if metadata_path.is_file():
+        payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if payload.get("format") != ANCHOR_FORMAT:
+            raise ValueError(f"{metadata_path} is not {ANCHOR_FORMAT}")
+        recording = payload.get("recording")
+        if recording not in (None, dataset.name):
+            raise ValueError(f"{metadata_path} belongs to {recording}, not {dataset.name}")
+        try:
+            frame = int(payload["frame"])
+            timestamp_ns = int(payload["timestamp_ns"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"{metadata_path} has no frame and timestamp") from error
+        if csv_anchor is not None and csv_anchor != (frame, timestamp_ns):
+            raise ValueError(f"{metadata_path} disagrees with the component CSV anchor")
+    elif csv_anchor is not None:
+        frame, timestamp_ns = csv_anchor
+    else:
+        raise FileNotFoundError(
+            f"component anchor does not exist: {metadata_path} or "
+            f"{dataset / RAW_TRANSLATION_TEMPLATE.format(axis='x')}"
+        )
+    stamps = dataset / "rgb_timestamps.csv"
+    if stamps.is_file():
+        match = next((item for item in read_frames(stamps) if item.index == frame), None)
+        if match is None or match.global_timestamp_ns != timestamp_ns:
+            found = None if match is None else match.global_timestamp_ns
+            raise ValueError(
+                f"{dataset.name}: anchor f{frame} timestamp {timestamp_ns} "
+                f"does not match rgb_timestamps.csv ({found})"
+            )
     return frame, timestamp_ns
 
 

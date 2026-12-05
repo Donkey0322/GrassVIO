@@ -34,6 +34,7 @@ from channels.imu.integration.trajectory import integrate_orientation
 from channels.imu.types import ImuReading
 from channels.rgbd.method.errors import FeatureError
 from channels.rgbd.pose.pnp import format_float64, rotation_angle_deg
+from channels.rgbd.trajectory.drawing import SpatialFrame
 from channels.rgbd.trajectory.odometry import (
     REASON_BRIDGE,
     PlotMark,
@@ -58,6 +59,7 @@ from scripts.analysis.support.segments import (
     reference_policy,
 )
 from scripts.analysis.visual_inertial.reference import carried_poses
+from scripts.plot.trajectory_frames import RigidTransform
 
 _REPO = repo_root()
 DEFAULT_OUT = _REPO / "out" / "analysis" / "rgbd" / "trajectory" / "loop"
@@ -109,6 +111,7 @@ SUMMARY_FIELDS = (
     "dx_m",
     "dy_m",
     "dz_m",
+    "coordinate_frame",
     "localized_frames",
     "expected_frames",
     "last_success_frame",
@@ -440,6 +443,11 @@ def read_labels(path: Path, spec: LoopSpec) -> Label:
 
 
 def read_trajectory(path: Path) -> list[Pose]:
+    from scripts.analysis.trajectory_world import REFERENCE_POSES
+
+    internal = path.parent / REFERENCE_POSES
+    if internal.is_file():
+        path = internal
     if not path.is_file():
         raise FeatureError(f"trajectory not found: {path}")
     with path.open(newline="") as handle:
@@ -543,6 +551,7 @@ def summary_row(
     initialization: str = "unavailable",
     init_frame: str = "",
     init_timestamp_ns: str = "",
+    coordinate_frame: str = "",
 ) -> dict[str, str]:
     note = spec.note
     if not result.available:
@@ -569,6 +578,7 @@ def summary_row(
         "dx_m": _number(shift[0]),
         "dy_m": _number(shift[1]),
         "dz_m": _number(shift[2]),
+        "coordinate_frame": coordinate_frame,
         "localized_frames": str(result.localized),
         "expected_frames": str(result.expected),
         "last_success_frame": str(result.last_success_index),
@@ -642,33 +652,48 @@ def _settings_record(dataset: Path) -> dict[str, object]:
 
 def _reuse_vo(dataset: Path, source: Path, destination: Path) -> None:
     """Copy an existing trajectory so an assumed run does not recompute VO."""
+    from scripts.analysis.trajectory_world import REFERENCE_POSES
+
     if source.resolve() == destination.resolve():
         return
     if _vo_current(dataset, destination) or not _vo_current(dataset, source):
         return
     destination.mkdir(parents=True, exist_ok=True)
     for name in (
-        "trajectory.csv",
-        "attempts.csv",
-        "summary.txt",
-        "vo_settings.json",
-        "trajectory.svg",
+        Path("trajectory.csv"),
+        Path("attempts.csv"),
+        Path("summary.txt"),
+        Path("vo_settings.json"),
+        Path("trajectory.svg"),
+        Path("world_frame.json"),
+        REFERENCE_POSES,
     ):
         src = source / name
         if src.is_file():
+            (destination / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, destination / name)
 
 
 def _vo_current(dataset: Path, folder: Path) -> bool:
+    from scripts.analysis.trajectory_world import REFERENCE_POSES, WORLD_FORMATS
+
     record = folder / "vo_settings.json"
-    if not record.is_file() or not (folder / "attempts.csv").is_file():
+    needed = (record, folder / "attempts.csv", folder / REFERENCE_POSES)
+    if not all(path.is_file() for path in needed):
         return False
     try:
         read_trajectory(folder / "trajectory.csv")
         loaded: object = json.loads(record.read_text())
-    except (FeatureError, ValueError, OSError):
+        sidecar = json.loads((folder / "world_frame.json").read_text())
+        with (folder / "trajectory.csv").open(newline="") as stream:
+            first = next(csv.DictReader(stream))
+        return (
+            loaded == _settings_record(dataset)
+            and sidecar["format"] in WORLD_FORMATS
+            and first["coordinate_frame"] == sidecar["format"]
+        )
+    except (FeatureError, ValueError, OSError, KeyError, StopIteration):
         return False
-    return loaded == _settings_record(dataset)
 
 
 def _vo_job(job: tuple[str, str]) -> str:
@@ -758,17 +783,9 @@ def _plot_marks(recording: Recording) -> list[PlotMark]:
 
 
 def write_marked_plot(recording: Recording) -> Path:
-    nodes = [
-        TrajectoryNode(
-            pose.index,
-            pose.timestamp_ns,
-            pose.source_index,
-            pose.rotation,
-            -pose.rotation @ pose.center,
-            pose.center,
-        )
-        for pose in recording.poses
-    ]
+    transform, kind = _plot_world_frame(recording)
+    visual = replace(recording, comparison_centers=None)
+    nodes = [_world_node(_comparison_node(pose, visual), transform) for pose in recording.poses]
     marks = _plot_marks(recording)
     path = recording.folder / "trajectory_marked.svg"
     if recording.position_overlay_available:
@@ -784,6 +801,7 @@ def write_marked_plot(recording: Recording) -> Path:
         bridge_flags(nodes, recording.frames),
         title,
         marks,
+        frame=kind,
     )
     return path
 
@@ -798,7 +816,12 @@ def write_position_overlay(recording: Recording) -> Path | None:
         path.unlink(missing_ok=True)
         _position_csv(recording.folder).unlink(missing_ok=True)
         return None
-    nodes = [_comparison_node(pose, recording) for pose in recording.poses]
+    transform, kind = _plot_world_frame(recording)
+    if recording.comparison_centers is not None:
+        raise ValueError(
+            f"{recording.folder}: comparison centers have no shared camera registration"
+        )
+    nodes = [_world_node(_comparison_node(pose, recording), transform) for pose in recording.poses]
     marks = _plot_marks(recording)
     imu_frames = recording.imu_frames or tuple(node.index for node in nodes)
     gaps = tuple(
@@ -810,16 +833,21 @@ def write_position_overlay(recording: Recording) -> Path | None:
         bridge_flags(nodes, recording.frames),
         f"{recording.spec.recording}: {recording.imu_legend} and RGB-D VO",
         marks,
-        [PlotSeries(recording.imu_legend, "#334155", recording.imu_positions, gaps)],
+        [
+            PlotSeries(
+                recording.imu_legend, "#334155", transform.apply(recording.imu_positions), gaps
+            )
+        ],
+        frame=kind,
     )
     _write_position_csv(recording)
     return path
 
 
 def _comparison_node(pose: Pose, recording: Recording) -> TrajectoryNode:
-    row = {item.index: position for position, item in enumerate(recording.poses)}
     center = pose.center
     if recording.comparison_centers is not None:
+        row = {item.index: position for position, item in enumerate(recording.poses)}
         center = recording.comparison_centers[row[pose.index]]
     return TrajectoryNode(
         pose.index,
@@ -831,8 +859,35 @@ def _comparison_node(pose: Pose, recording: Recording) -> TrajectoryNode:
     )
 
 
+def _world_node(node: TrajectoryNode, transform: RigidTransform) -> TrajectoryNode:
+    center = transform.apply(node.position)
+    rotation = node.rotation @ transform.rotation.T
+    return replace(node, position=center, rotation=rotation, translation=-rotation @ center)
+
+
 def _position_csv(folder: Path) -> Path:
     return folder / "imu_position.csv"
+
+
+def _plot_world_frame(recording: Recording) -> tuple[RigidTransform, SpatialFrame]:
+    from scripts.analysis.trajectory_world import spatial_frame
+
+    path = recording.folder / "world_frame.json"
+    meta = json.loads(path.read_text())
+    transform = meta["source_to_world"]
+    return (
+        RigidTransform(np.array(transform["rotation"]), np.array(transform["translation_m"])),
+        spatial_frame(meta["format"]),
+    )
+
+
+def _world_displacement(result: Measure, poses: tuple[Pose, ...], rotation: np.ndarray) -> Measure:
+    if result.displacement_m is None:
+        return result
+    starts = {pose.index: pose for pose in poses}
+    delta = starts[result.target_index].center - starts[result.start_index].center
+    x, y, z = rotation @ delta
+    return replace(result, displacement_m=(float(x), float(y), float(z)))
 
 
 def _write_position_csv(recording: Recording) -> None:
@@ -862,7 +917,10 @@ def _write_position_csv(recording: Recording) -> None:
         pose = by_pose[frame]
         gap = format_float64(_gap_m(visual_by_frame[frame], center))
         rows.append(_position_csv_row(recording, frame, pose.timestamp_ns, "imu", center, gap))
-    path = _position_csv(recording.folder)
+    from scripts.analysis.trajectory_world import export_table
+
+    path = recording.folder / "internal/imu_position_reference_camera.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -882,6 +940,12 @@ def _write_position_csv(recording: Recording) -> None:
             ]
         )
         writer.writerows(rows)
+    metadata = json.loads((recording.folder / "world_frame.json").read_text())
+    transform, _ = _plot_world_frame(recording)
+    metadata["imu_position_validation"] = export_table(
+        path, _position_csv(recording.folder), transform, metadata
+    )
+    (recording.folder / "world_frame.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
 
 def _gap_m(visual: np.ndarray, imu: np.ndarray) -> float:
@@ -1657,6 +1721,9 @@ def main(argv: list[str] | None = None, *, imu: bool = False) -> int:
             if imu
             else loaded
         )
+        frames_by_id = {
+            recording.spec.recording: _plot_world_frame(recording) for recording in recordings
+        }
         rows = [
             summary_row(
                 recording.spec,
@@ -1668,10 +1735,15 @@ def main(argv: list[str] | None = None, *, imu: bool = False) -> int:
                 if target is not None
                 else recording.label,
                 kind,
-                result,
+                _world_displacement(
+                    result, recording.poses, frames_by_id[recording.spec.recording][0].rotation
+                ),
                 recording.initialization,
                 "" if recording.init_frame is None else str(recording.init_frame),
                 "" if recording.init_timestamp_ns is None else str(recording.init_timestamp_ns),
+                "grassvio-world-frame-v1"
+                if frames_by_id[recording.spec.recording][1] is SpatialFrame.GRASSVIO_WORLD
+                else "grassvio-simulation-world-frame-v1",
             )
             for recording in recordings
             for kind, result, target in _targets(recording)
@@ -1686,7 +1758,7 @@ def main(argv: list[str] | None = None, *, imu: bool = False) -> int:
         module = prog.removeprefix("python -m ")
         command = shlex.join([".venv/bin/python", "-m", module, *arguments])
         write_report(out / "report.md", recordings, synthetic, args.synthetic, command, selection)
-    except FeatureError as exc:
+    except (OSError, FeatureError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print("wrote:")

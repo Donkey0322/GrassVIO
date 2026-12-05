@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "joint_config": "data/experiments/reliability_joint_search.json",
+  "historical_decision": "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full/decision.json",
+  "simulation_root": "out/simulation/rgbd/reliability_loop",
+  "priors_deg": [0.0, 1.0],
+  "retain": 0.9,
+  "random_seeds": [1, 2, 3, 4, 5],
+  "injection": {
+    "seed": 11,
+    "period_pairs": 32,
+    "margin_px": 6.0,
+    "coherent_roi": [0.04, 0.06, 0.48, 0.94],
+    "local_roi": [0.52, 0.06, 0.96, 0.94],
+    "coherent_fraction": 0.25,
+    "local_fraction": 0.15,
+    "scattered_fraction": 0.05,
+    "patch_max_px": 3.0,
+    "local_max_px": 6.0,
+    "scattered_min_px": 0.15,
+    "scattered_max_px": 3.0
+  },
+  "condition_overrides": {
+    "clean": {"coherent_fraction": 0, "local_fraction": 0, "scattered_fraction": 0},
+    "coherent": {
+      "coherent_fraction": 0.45, "local_fraction": 0, "scattered_fraction": 0,
+      "coherent_roi": [0.04, 0.06, 0.76, 0.94], "local_roi": [0.77, 0.06, 0.96, 0.94]
+    },
+    "local": {
+      "coherent_fraction": 0, "local_fraction": 0.45, "scattered_fraction": 0,
+      "coherent_roi": [0.04, 0.06, 0.23, 0.94], "local_roi": [0.24, 0.06, 0.96, 0.94]
+    },
+    "scattered": {"coherent_fraction": 0, "local_fraction": 0, "scattered_fraction": 0.45},
+    "mixed": {}
+  },
+  "development": [
+    {"recording": "20260926_102608b", "frame": 20, "sequence": "20260926_102608b_f000020_primary_none_s11_n121", "prior_use": "historical joint-search development"},
+    {"recording": "20260926_155419", "frame": 20, "sequence": "20260926_155419_f000020_primary_none_s11_n121", "prior_use": "historical joint-search development"},
+    {"recording": "20261007_075947", "frame": 30, "sequence": "20261007_075947_f000030_primary_none_s11_n121", "prior_use": "historical joint-search development"}
+  ],
+  "evaluation": [
+    {"recording": "20260926_155614", "frame": 20, "sequence": "20260926_155614_f000020_primary_none_s11_n121", "build": true, "cohort": "new_source", "seen_in_prior_reliability_experiments": false, "prior_use": "recording-level inventory review; no prior reliability source assignment or simulation found"},
+    {"recording": "20261026_173154", "frame": 20, "sequence": "20261026_173154_f000020_primary_none_s11_n121", "build": true, "cohort": "new_source", "seen_in_prior_reliability_experiments": false, "prior_use": "recording-level inventory review; no prior reliability source assignment or simulation found"},
+    {"recording": "20261030_174745", "frame": 20, "sequence": "20261030_174745_f000020_primary_none_s11_n121_58891f9a52ee", "cohort": "prior_diagnostic", "seen_in_prior_reliability_experiments": true, "prior_use": "ablation, mixed-wind, rank-only and matched-random diagnostics"},
+    {"recording": "20261106_085611", "frame": 20, "sequence": "20261106_085611_f000020_primary_none_s11_n121_79d688faa869", "cohort": "prior_diagnostic", "seen_in_prior_reliability_experiments": true, "prior_use": "ablation, mixed-wind, rank-only and matched-random diagnostics"}
+  ],
+  "profiles": {
+    "smoke": {"frames": 9, "sobol_count": 4, "finalists": 2, "short_windows": [[0, 4], [5, 3]]},
+    "full": {"frames": 121, "sobol_count": 128, "finalists": 8, "short_windows": [[4, 4], [44, 4], [84, 4], [92, 4]]}
+  }
+}

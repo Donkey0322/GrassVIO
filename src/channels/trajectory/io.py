@@ -15,6 +15,8 @@ import numpy as np
 from channels.trajectory.types import TrajectoryPoint
 
 MATRIX_FIELDS = tuple(f"r{row}{column}" for row in range(3) for column in range(3))
+WORLD_POSITION_FIELDS = ("world_x_m", "world_y_m", "world_z_m")
+WORLD_MATRIX_FIELDS = tuple(f"world_from_camera_{name}" for name in MATRIX_FIELDS)
 TRAJECTORY_FIELDS = (
     "frame",
     "timestamp_ns",
@@ -35,13 +37,21 @@ class TrajectoryDataError(ValueError):
     """A trajectory file cannot be interpreted without guessing."""
 
 
-def write_trajectory(path: Path, points: Sequence[TrajectoryPoint]) -> None:
+def write_trajectory(
+    path: Path,
+    points: Sequence[TrajectoryPoint],
+    *,
+    coordinate_frame: str | None = None,
+) -> None:
     """Write one deterministic body-to-world pose table."""
     _validate_points(points)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(TRAJECTORY_FIELDS)
+        fields = TRAJECTORY_FIELDS
+        if coordinate_frame is not None:
+            fields = (*fields[:2], *WORLD_POSITION_FIELDS, *fields[5:], "coordinate_frame")
+        writer.writerow(fields)
         for point in points:
             position = np.asarray(point.position_m, dtype=np.float64).reshape(3)
             rotation = np.asarray(point.rotation_world_from_body, dtype=np.float64)
@@ -57,8 +67,21 @@ def write_trajectory(path: Path, points: Sequence[TrajectoryPoint]) -> None:
                     *(format(float(value), ".17g") for value in rotation.reshape(9)),
                     source_frame,
                     point.source,
+                    *(() if coordinate_frame is None else (coordinate_frame,)),
                 )
             )
+
+
+def trajectory_coordinate_frame(path: Path) -> str | None:
+    """Return an explicit world contract declared by a typed trajectory CSV."""
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        if not all(column in (reader.fieldnames or ()) for column in WORLD_POSITION_FIELDS):
+            return None
+        frames = {row.get("coordinate_frame", "") for row in reader}
+    if len(frames) != 1 or "" in frames:
+        raise TrajectoryDataError(f"{path}: world positions require one coordinate_frame")
+    return frames.pop()
 
 
 def read_trajectory(path: Path) -> list[TrajectoryPoint]:
@@ -70,19 +93,25 @@ def read_trajectory(path: Path) -> list[TrajectoryPoint]:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise TrajectoryDataError(f"trajectory table has no header: {path}")
-        missing = [field for field in TRAJECTORY_FIELDS if field not in reader.fieldnames]
+        in_world = all(field in reader.fieldnames for field in WORLD_POSITION_FIELDS)
+        xyz = WORLD_POSITION_FIELDS if in_world else ("x_m", "y_m", "z_m")
+        matrix = (
+            WORLD_MATRIX_FIELDS if WORLD_MATRIX_FIELDS[0] in reader.fieldnames else MATRIX_FIELDS
+        )
+        needed = ("frame", "timestamp_ns", "source_frame", "source", *xyz, *matrix)
+        missing = [field for field in needed if field not in reader.fieldnames]
         if missing:
             raise TrajectoryDataError(f"{path} is missing fields: {', '.join(missing)}")
         for line_number, row in enumerate(reader, start=2):
             try:
                 timestamp = int(row["timestamp_ns"])
                 position = np.array(
-                    [float(row["x_m"]), float(row["y_m"]), float(row["z_m"])],
+                    [float(row[key]) for key in xyz],
                     dtype=np.float64,
                 )
                 rotation = np.array(
                     [
-                        [float(row[MATRIX_FIELDS[row_index * 3 + column]]) for column in range(3)]
+                        [float(row[matrix[row_index * 3 + column]]) for column in range(3)]
                         for row_index in range(3)
                     ],
                     dtype=np.float64,

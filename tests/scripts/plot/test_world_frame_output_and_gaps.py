@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import csv
 import io
+import json
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -181,3 +183,38 @@ class TrajectoryGapTests(unittest.TestCase):
         self.assertEqual(
             [np.asarray(line.get_xdata()).tolist() for line in axes[0].lines], expected * 3
         )
+
+
+class WorldRowLabelTests(unittest.TestCase):
+    def test_canonical_world_rows_are_not_labeled_as_a_camera(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "20261119_073137"
+            source.mkdir()
+            rows: list[dict[str, str | int | float]] = []
+            for source_name, end in (("rgbd", 1.0), ("imu", 1.2)):
+                for frame, timestamp, position in ((2, 100, 0.0), (3, 200, end)):
+                    rows.append(
+                        {
+                            "source": source_name,
+                            "frame": frame,
+                            "timestamp_ns": timestamp,
+                            "world_x_m": position,
+                            "world_y_m": 0.0,
+                            "world_z_m": 0.1,
+                            "coordinate_frame": "grassvio-world-frame-v1",
+                        }
+                    )
+            with (source / "aligned_centers.csv").open("w", newline="") as handle:
+                writer = csv.DictWriter(handle, list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+            (source / "world_frame.json").write_text(
+                json.dumps({"format": "grassvio-world-frame-v1", "recording": source.name})
+            )
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                written = trajectory.aligned_overview(source, Path(folder) / "out")
+            text = stdout.getvalue()
+            self.assertTrue(written[0].is_file())
+        self.assertIn("coordinate frame: GrassVIO world", text)
+        self.assertNotIn("camera of frame", text)

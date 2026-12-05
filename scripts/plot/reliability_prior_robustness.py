@@ -39,8 +39,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--condition", default=None)
     parser.add_argument("--prior-deg", type=float, default=None)
     sim.add_options(parser)
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    require_world_output(parser, args)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied)
+    require_world_output(parser, args, supplied)
     try:
         destination = args.out or _default_out(args.stage)
         plot_stage(
@@ -64,7 +65,7 @@ def plot_stage(
     recording: str | None = None,
     condition: str | None = None,
     prior_deg: float | None = None,
-    simulation_root: Path | None = None,
+    simulation_root: Path | None = sim.DEFAULT_LOOP_ROOT,
 ) -> Path:
     decision = json.loads((stage / "decision.json").read_text(encoding="utf-8"))
     frames = list(csv.DictReader((stage / "frames.csv").open(newline="", encoding="utf-8")))
@@ -333,12 +334,11 @@ def _path(
     for row in rows:
         values.append(
             [
-                _float(row["x_m"]),
-                _float(row["y_m"]),
-                _float(row["z_m"]),
-                _float(row["truth_x_m"]),
-                _float(row["truth_y_m"]),
-                _float(row["truth_z_m"]),
+                *(
+                    _float(row.get(f"{prefix}world_{column}", row.get(f"{prefix}{column}", "")))
+                    for prefix in ("", "truth_")
+                    for column in sim.COLUMNS
+                ),
                 1.0 if row["reached"] == "yes" else 0.0,
                 float(row["frame"]),
             ]

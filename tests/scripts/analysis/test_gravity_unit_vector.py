@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,7 @@ from scripts.analysis.openvins.export_gravity_unit_vector import (
     gravity_in_color_anchor,
     main,
     read_alignment_gravity,
+    read_component_anchor,
 )
 
 
@@ -164,6 +166,57 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(rows[0]["frame"], "2")
         self.assertEqual(rows[0]["coordinate_frame"], "rgb_camera_at_common_anchor")
         self.assertGreater(int(rows[0]["rest_samples"]), 1)
+
+
+class AnchorEvidenceTest(unittest.TestCase):
+    def test_metadata_anchor_matches_rgb_without_a_component_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "20261119_test"
+            _write_recording(dataset)
+            (dataset / "imu_raw_translation_x.csv").unlink()
+            (dataset / "component_anchor.json").write_text(
+                json.dumps(
+                    {
+                        "format": "grassvio-component-anchor-v1",
+                        "recording": dataset.name,
+                        "frame": 2,
+                        "timestamp_ns": 1_990_000_000,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(read_component_anchor(dataset), (2, 1_990_000_000))
+
+    def test_metadata_rejects_a_different_recording_or_timestamp(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "20261119_test"
+            _write_recording(dataset)
+            (dataset / "component_anchor.json").write_text(
+                json.dumps(
+                    {
+                        "format": "grassvio-component-anchor-v1",
+                        "recording": "other",
+                        "frame": 2,
+                        "timestamp_ns": 1_990_000_000,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                read_component_anchor(dataset)
+            (dataset / "component_anchor.json").write_text(
+                json.dumps(
+                    {
+                        "format": "grassvio-component-anchor-v1",
+                        "recording": dataset.name,
+                        "frame": 2,
+                        "timestamp_ns": 1_000_000_000,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                read_component_anchor(dataset)
 
 
 if __name__ == "__main__":

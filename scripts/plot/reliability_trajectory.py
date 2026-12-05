@@ -51,9 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--all-cases", action="store_true", help="Draw every case in the tables.")
     parser.add_argument("--retain-fraction", type=float, help="Keep cases at this retention.")
     sim.add_options(parser, "trajectory")
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    if not args.list:
-        require_world_output(parser, args)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied)
+    require_world_output(parser, args, supplied)
     try:
         cases = read_table(args.input / "cases.csv")
         chosen = select_case_ids(cases, args)

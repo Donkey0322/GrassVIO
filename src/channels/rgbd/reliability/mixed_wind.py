@@ -28,6 +28,7 @@ class MixedWind:
     patch_max_px: float
     scattered_min_px: float
     scattered_max_px: float
+    local_max_px: float | None = None
 
     def __post_init__(self) -> None:
         for left, top, right, bottom in (self.coherent_roi, self.local_roi):
@@ -39,6 +40,8 @@ class MixedWind:
             raise ValueError("the seed and period must support a temporal sequence")
         if not 0 < self.patch_max_px <= self.margin_px:
             raise ValueError("the margin must contain the largest patch offset")
+        if self.local_max_px is not None and not 0 < self.local_max_px <= self.margin_px:
+            raise ValueError("the margin must contain the local displacement scale")
         if not 0 < self.scattered_min_px <= self.scattered_max_px <= self.margin_px:
             raise ValueError("the margin must contain the largest scattered offset")
         for fraction in (self.coherent_fraction, self.local_fraction, self.scattered_fraction):
@@ -105,7 +108,8 @@ def inject(
     u, v = uv.T
     shear = np.column_stack((v * math.cos(phase), u * math.sin(phase)))
     envelope = np.exp(-(u**2 + v**2))
-    delta[local] = settings.patch_max_px * envelope[:, None] * shear
+    local_scale = settings.patch_max_px if settings.local_max_px is None else settings.local_max_px
+    delta[local] = local_scale * envelope[:, None] * shear
 
     category[coherent] = 1
     category[local] = 2

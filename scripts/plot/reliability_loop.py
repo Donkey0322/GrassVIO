@@ -42,9 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--case", help="Draw one case id.")
     parser.add_argument("--all-cases", action="store_true")
     sim.add_options(parser, "loop")
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    if not args.list:
-        require_world_output(parser, args)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied)
+    require_world_output(parser, args, supplied)
     try:
         cases = _read(args.input / "cases.csv")
         chosen = select_case_ids(cases, args, _selection(args.input))

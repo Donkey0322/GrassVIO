@@ -29,6 +29,7 @@ from scripts.analysis.rgbd.trajectory.loop import (
     write_marked_plot,
     write_position_overlay,
 )
+from tests.world_frame_fixture import write_world_frame
 
 _HEADER = (
     "recording,loop_status,revisit_type,first_frame,second_frame,evidence_source,review_state\n"
@@ -158,6 +159,7 @@ class OverlayTests(unittest.TestCase):
             )
             stale = root / "trajectory_comparison.svg"
             stale.write_text("<svg>IMU position estimate</svg>", encoding="utf-8")
+            write_world_frame(root, 0, frames[0].global_timestamp_ns)
             marked = write_marked_plot(recording)
             overlay = write_position_overlay(recording)
             marked_text = marked.read_text(encoding="utf-8")
@@ -172,13 +174,9 @@ class OverlayTests(unittest.TestCase):
 
 
 class DiscoveryTests(unittest.TestCase):
-    def test_current_labels_match_the_three_loops(self) -> None:
+    def test_current_labels_preserve_the_reviewed_loop_targets(self) -> None:
         path = repo_root() / "data" / "recording_labels" / "revisits.csv"
         specs = discover_loops(path)
-        self.assertEqual(
-            [spec.recording for spec in specs],
-            ["20261026_172644", "20261030_174702", "20261030_174818"],
-        )
         by_id = {spec.recording: spec for spec in specs}
         self.assertEqual(by_id["20261026_172644"].revisit_frame, 654)
         self.assertEqual(by_id["20261030_174818"].revisit_frame, 552)

@@ -23,18 +23,16 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from channels.trajectory.io import TrajectoryDataError, read_trajectory
+from channels.trajectory.io import TrajectoryDataError
 from extract.repo import repo_root
-from scripts.analysis.imu.drift_axes import remove_image_streams
 from scripts.analysis.openvins.plot_compensated_axes import (
     AXIS_NAMES,
     OPENVINS_COLOR,
     RAW_COLOR,
     VISUAL_COLOR,
-    _align_openvins,
-    _read_drift_rows,
     _rotation_change,
     build_series,
+    load_world_series,
 )
 
 GRASSVIO_COLOR = "#0f766e"
@@ -51,6 +49,8 @@ class RecordSeries:
     last_frame: int
     openvins_points: int
     alignment_rmse_m: float
+    world_frame: dict[str, Any]
+    timestamps: list[int]
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -58,14 +58,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--dataset-root",
         type=Path,
-        default=repo_root() / "dataset",
+        default=repo_root() / "out/extract",
     )
     parser.add_argument(
         "--out",
         type=Path,
-        default=repo_root() / "dataset" / "1119_openvins_translation_comparison.png",
+        default=repo_root() / "out/plots/openvins/two_record_comparison.png",
     )
     parser.add_argument("--match-gap-ms", type=float, default=5.0)
+    parser.add_argument("--openvins-root", type=Path, default=repo_root() / "out/analysis/openvins")
     parser.add_argument(
         "--recordings",
         nargs=2,
@@ -95,20 +96,12 @@ def _compensated_rotations(
     )
 
 
-def load_record(dataset: Path, max_gap_ns: int) -> RecordSeries:
+def load_record(dataset: Path, max_gap_ns: int, openvins_root: Path) -> RecordSeries:
     drift_path = dataset / "drift_axes.csv"
-    rows = _read_drift_rows(drift_path)
-    openvins_path = (
-        repo_root()
-        / "out"
-        / "analysis"
-        / "openvins"
-        / dataset.name
-        / "runtime"
-        / "openvins_camera_trajectory.csv"
+    openvins_path = openvins_root / dataset.name / "runtime" / "openvins_camera_trajectory.csv"
+    rows, openvins, metadata, alignment_rmse_m = load_world_series(
+        dataset, drift_path, openvins_path, max_gap_ns
     )
-    openvins = read_trajectory(openvins_path)
-    openvins, alignment_rmse_m, _ = _align_openvins(rows, openvins, max_gap_ns)
     times, translations, rotations, frames = build_series(rows, openvins, max_gap_ns)
     openvins_indices = np.flatnonzero(np.isfinite(translations["openvins translation"][:, 0]))
     if openvins_indices.size == 0:
@@ -125,6 +118,8 @@ def load_record(dataset: Path, max_gap_ns: int) -> RecordSeries:
         last_frame=frames[-1],
         openvins_points=int(openvins_indices.size),
         alignment_rmse_m=alignment_rmse_m,
+        world_frame=metadata,
+        timestamps=[int(row["timestamp_ns"]) for row in rows],
     )
 
 
@@ -166,7 +161,7 @@ def write_figure(path: Path, records: list[RecordSeries]) -> None:
                 ),
                 component,
                 f"{record.recording} | Translation {name.upper()}",
-                f"Reference-camera Δ{name.upper()} (m)",
+                f"World Δ{name.upper()} (m)",
             )
             _plot_series(
                 axes[rotation_row, component],
@@ -183,7 +178,7 @@ def write_figure(path: Path, records: list[RecordSeries]) -> None:
                 ),
                 component,
                 f"{record.recording} | Rotation {name.upper()}",
-                f"Reference-camera rotation vector {name.upper()} (deg)",
+                f"World rotation vector {name.upper()} (deg)",
             )
             axes[translation_row, component].set_xlabel("time from visual start (s)")
             axes[rotation_row, component].set_xlabel("time from visual start (s)")
@@ -214,7 +209,7 @@ def write_record_figure(path: Path, record: RecordSeries) -> None:
             ),
             component,
             f"Translation {name.upper()}",
-            f"Reference-camera Δ{name.upper()} (m)",
+            f"World Δ{name.upper()} (m)",
         )
         _plot_series(
             axes[1, component],
@@ -231,7 +226,7 @@ def write_record_figure(path: Path, record: RecordSeries) -> None:
             ),
             component,
             f"Rotation {name.upper()}",
-            f"Reference-camera rotation vector {name.upper()} (deg)",
+            f"World rotation vector {name.upper()} (deg)",
         )
         axes[1, component].set_xlabel("time from visual start (s)")
     figure.suptitle(
@@ -246,6 +241,8 @@ def write_record_figure(path: Path, record: RecordSeries) -> None:
 def write_record_csv(path: Path, record: RecordSeries) -> None:
     fields = [
         "frame",
+        "timestamp_ns",
+        "coordinate_frame",
         "t_s",
         *(f"raw_translation_{axis}_m" for axis in AXIS_NAMES),
         *(f"openvins_translation_{axis}_m" for axis in AXIS_NAMES),
@@ -261,6 +258,8 @@ def write_record_csv(path: Path, record: RecordSeries) -> None:
             writer.writerow(
                 [
                     frame,
+                    record.timestamps[index],
+                    record.world_frame["format"],
                     f"{record.times[index]:.9f}",
                     *(
                         f"{float(value):.12g}"
@@ -292,16 +291,20 @@ def main(argv: list[str] | None = None) -> int:
     datasets = [args.dataset_root / name for name in args.recordings]
     try:
         records = [
-            load_record(dataset, round(args.match_gap_ms * 1_000_000)) for dataset in datasets
+            load_record(dataset, round(args.match_gap_ms * 1_000_000), args.openvins_root)
+            for dataset in datasets
         ]
         args.out.parent.mkdir(parents=True, exist_ok=True)
         write_figure(args.out, records)
         for dataset, record in zip(datasets, records, strict=True):
-            image_path = dataset / "drift_axes.png"
-            alternate_path = dataset / "drift_axes_openvins.png"
+            folder = args.out.parent / dataset.name
+            folder.mkdir(parents=True, exist_ok=True)
+            image_path = folder / "drift_axes_openvins.png"
             write_record_figure(image_path, record)
-            alternate_path.write_bytes(image_path.read_bytes())
-            write_record_csv(dataset / "drift_axes_openvins.csv", record)
+            write_record_csv(folder / "drift_axes_openvins.csv", record)
+            (folder / "drift_axes_openvins_world_frame.json").write_text(
+                json.dumps(record.world_frame, indent=2) + "\n"
+            )
             record_summary = {
                 "recording": record.recording,
                 "translation_compensation": "OpenVINS",
@@ -312,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
                 "openvins_points": record.openvins_points,
                 "alignment_position_rmse_m": record.alignment_rmse_m,
             }
-            (dataset / "drift_axes_openvins.json").write_text(
+            (folder / "drift_axes_openvins.json").write_text(
                 json.dumps(record_summary, indent=2) + "\n",
                 encoding="utf-8",
             )
@@ -332,11 +335,6 @@ def main(argv: list[str] | None = None) -> int:
                 for record in records
             ],
         }
-        removed_images: dict[str, int] = {}
-        for dataset in datasets:
-            removed, _ = remove_image_streams(dataset)
-            removed_images[dataset.name] = removed
-        summary["removed_image_files"] = removed_images
         summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     except (FileNotFoundError, OSError, TrajectoryDataError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)

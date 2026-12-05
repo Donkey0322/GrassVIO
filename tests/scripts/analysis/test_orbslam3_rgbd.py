@@ -215,4 +215,5 @@ class ReportTests(unittest.TestCase):
             wind = result["segments"][1]
             self.assertEqual((wind["not_submitted"], wind["recently_lost"]), (2, 1))
             self.assertTrue((out / "tracking_timeline.png").is_file())
-            self.assertTrue((out / "trajectory.png").is_file())
+            self.assertTrue((out / "internal/online_native_map_trajectory.png").is_file())
+            self.assertIn("world_trajectory_blocker", result)

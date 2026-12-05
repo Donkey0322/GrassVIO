@@ -131,6 +131,8 @@ class CacheIdentityTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            self.assertFalse(_reusable(root, take, 11, policy))
+            (root / "world_frame.json").write_text("{}")
             self.assertTrue(_reusable(root, take, 11, policy))
             changed = ReferencePolicy(True, 0, 0, True, "gyro", "translation")
             self.assertFalse(_reusable(root, take, 11, changed))

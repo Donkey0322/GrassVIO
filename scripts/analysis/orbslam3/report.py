@@ -381,7 +381,9 @@ def _figures(
             axis.set_aspect("equal", adjustable="datalim")
             axis.grid(alpha=0.2)
     figure.suptitle(f"{name} · Native ORB-SLAM3 camera centers (online)")
-    figure.savefig(run / "trajectory.png", dpi=160)
+    internal = run / "internal"
+    internal.mkdir(exist_ok=True)
+    figure.savefig(internal / "online_native_map_trajectory.png", dpi=160)
     plt.close(figure)
 
 
@@ -500,6 +502,19 @@ def report(export: Path, run: Path) -> dict[str, Any]:
     _csv(run / "map_events.csv", maps)
     if stamps:
         _figures(run, name, samples, segments, revisits, losses)
+    from scripts.analysis.orbslam3.compare_sift import RECORDINGS, compare
+
+    if name in RECORDINGS and status == "complete":
+        try:
+            compare(repo_root(), name, run / "world", run_dir=run, export_dir=export)
+        except (OSError, ValueError, KeyError) as error:
+            result["world_trajectory_blocker"] = str(error)
+        else:
+            result["world_trajectory"] = "world/orbslam3_world.csv"
+    else:
+        result["world_trajectory_blocker"] = (
+            f"{name}: requires a completed run and a verified GrassVIO SIFT world anchor"
+        )
     (run / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 

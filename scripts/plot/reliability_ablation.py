@@ -46,8 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path)
     sim.add_options(parser)
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    require_world_output(parser, args)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied)
+    require_world_output(parser, args, supplied)
     try:
         destination = args.out or (
             args.input.parent.parent.parent / "plots" / "reliability_ablation" / args.input.name

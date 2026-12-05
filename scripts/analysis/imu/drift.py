@@ -89,6 +89,7 @@ from channels.rgbd.method.errors import FeatureError
 from channels.rgbd.trajectory.odometry import read_frames
 from extract.frames import Frame
 from extract.recording import REPO, ensure_extract, extract_ids
+from scripts.analysis.trajectory_world import source_frame
 from scripts.analysis.visual_inertial.align import (
     AlignmentTable,
     ChainedPose,
@@ -1072,7 +1073,7 @@ def _plot_detection(
         ax.plot(t, _column(rows, f"rgbd_{axis}_m"), "-", lw=1.5, color=color, label=f"RGB-D {axis}")
         ax.plot(t, _column(rows, f"imu_{axis}_m"), "--", lw=1.2, color=color, label=f"IMU {axis}")
     mark_onset(ax)
-    ax.set_ylabel("Position in start-camera frame (m)")
+    ax.set_ylabel("GrassVIO world position (m)")
     ax.set_title(f"{recording}: IMU vs RGB-D pose and detected drift")
     ax.grid(True, alpha=0.25)
     ax.legend(fontsize=8, ncol=3, loc="upper left")
@@ -1091,7 +1092,7 @@ def _plot_detection(
             t, _column(rows, f"imu_rot_{axis}_deg"), "--", lw=1.2, color=color, label=f"IMU {axis}"
         )
     mark_onset(ax)
-    ax.set_ylabel("Start-camera rotation vector (deg)")
+    ax.set_ylabel("World rotation vector (deg)")
     ax.grid(True, alpha=0.25)
     ax.legend(fontsize=8, ncol=3, loc="upper left")
 
@@ -1199,26 +1200,36 @@ def analyze(dataset: Path, args: DriftArgs) -> dict[str, object]:
     )
 
     drift_map = _chain_direct_map(dataset)
+    transform, frame_meta = source_frame(
+        dataset,
+        {pose.frame: (pose.timestamp_ns, pose.center_m, pose.rotation.T) for pose in visual_chain},
+    )
+    imu_world, visual_world = map(transform.apply, (imu_centers, visual_centers))
+    world_errors = error_vectors @ transform.rotation.T
+    frame_meta["display_start_camera_to_world"] = (
+        transform.rotation @ visual_chain[0].rotation.T
+    ).tolist()
+    frame_meta["rotation_components"] = "world rotation vector in degrees relative to common start"
     rows: list[dict[str, object]] = []
     for index, (imu_pose, visual_pose) in enumerate(zip(imu_chain, visual_chain, strict=True)):
         mapped = drift_map.get(visual_pose.frame)
         relative = visual_pose.rotation.T @ imu_pose.rotation
-        rotation_vector = np.degrees(log_so3(relative))
+        rotation_vector = transform.rotation @ np.degrees(log_so3(relative))
         # Orientation of each source: camera axes at this frame in the start
         # camera, as a rotation vector (P_cam = R P_start, so R.T maps back).
-        imu_orientation = np.degrees(log_so3(imu_pose.rotation.T))
-        rgbd_orientation = np.degrees(log_so3(visual_pose.rotation.T))
+        imu_orientation = transform.rotation @ np.degrees(log_so3(imu_pose.rotation.T))
+        rgbd_orientation = transform.rotation @ np.degrees(log_so3(visual_pose.rotation.T))
         rows.append(
             {
                 "timestamp_ns": visual_pose.timestamp_ns,
                 "t_s": float(t[index]),
                 "frame": visual_pose.frame,
-                "imu_x_m": float(imu_centers[index, 0]),
-                "imu_y_m": float(imu_centers[index, 1]),
-                "imu_z_m": float(imu_centers[index, 2]),
-                "rgbd_x_m": float(visual_centers[index, 0]),
-                "rgbd_y_m": float(visual_centers[index, 1]),
-                "rgbd_z_m": float(visual_centers[index, 2]),
+                "imu_x_m": float(imu_world[index, 0]),
+                "imu_y_m": float(imu_world[index, 1]),
+                "imu_z_m": float(imu_world[index, 2]),
+                "rgbd_x_m": float(visual_world[index, 0]),
+                "rgbd_y_m": float(visual_world[index, 1]),
+                "rgbd_z_m": float(visual_world[index, 2]),
                 "position_error_m": float(errors[index]),
                 "sigma_m": float(sigma[index]),
                 "threshold_m": float(thresholds[index]),
@@ -1227,9 +1238,9 @@ def analyze(dataset: Path, args: DriftArgs) -> dict[str, object]:
                 "drift_status": (
                     "drifting" if onset is not None and index >= onset else "within_noise"
                 ),
-                "error_x_m": float(error_vectors[index, 0]),
-                "error_y_m": float(error_vectors[index, 1]),
-                "error_z_m": float(error_vectors[index, 2]),
+                "error_x_m": float(world_errors[index, 0]),
+                "error_y_m": float(world_errors[index, 1]),
+                "error_z_m": float(world_errors[index, 2]),
                 "rotation_error_deg": rotation_angle_deg(relative),
                 "rotation_error_x_deg": float(rotation_vector[0]),
                 "rotation_error_y_deg": float(rotation_vector[1]),
@@ -1250,10 +1261,23 @@ def analyze(dataset: Path, args: DriftArgs) -> dict[str, object]:
 
     args.out.mkdir(parents=True, exist_ok=True)
     csv_path = args.out / "drift_detection.csv"
+    world_names = {
+        f"{source}_{axis}_m": f"{source}_world_{axis}_m"
+        for source in ("imu", "rgbd")
+        for axis in "xyz"
+    }
+    fields = [world_names.get(key, key) for key in CSV_FIELDS]
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(handle, fieldnames=[*fields, "coordinate_frame"])
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(
+            {
+                **{world_names.get(key, key): value for key, value in row.items()},
+                "coordinate_frame": frame_meta["format"],
+            }
+            for row in rows
+        )
+    (args.out / "world_frame.json").write_text(json.dumps(frame_meta, indent=2) + "\n")
 
     onset_row = rows[onset] if onset is not None else None
     horizon_row = rows[horizon] if horizon is not None else None
@@ -1285,7 +1309,7 @@ def analyze(dataset: Path, args: DriftArgs) -> dict[str, object]:
         "recording": dataset.name,
         "method": "imu-strapdown-vs-sift-rgbd-noise-envelope",
         "legend": LEGEND,
-        "coordinate_frame": f"color camera of frame {visual_chain[0].frame}",
+        "coordinate_frame": frame_meta["format"],
         "start_frame": visual_chain[0].frame,
         "common_frames": count,
         "duration_s": float(t[-1]),
@@ -1349,7 +1373,7 @@ def analyze(dataset: Path, args: DriftArgs) -> dict[str, object]:
         "growth": {
             "loglog_exponent": exponent,
             "interpretation": interpret_exponent(exponent),
-            **growth_fit(t, error_vectors),
+            **growth_fit(t, world_errors),
         },
         "attitude_ablation": {
             "final_error_gyro_attitude_m": final_gyro,
@@ -1775,7 +1799,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--input", type=Path, default=None)
     parser.add_argument("dataset", nargs="?", type=Path)
-    parser.add_argument("--source", type=Path, default=REPO / "dataset")
+    parser.add_argument("--source", type=Path, default=REPO / "out/extract")
     parser.add_argument("--out", type=Path, default=REPO / "out" / "analysis" / "imu" / "drift")
     parser.add_argument(
         "--mode",
@@ -1871,7 +1895,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         datasets = _datasets(args.dataset or args.input, args.bag, args.all, args.source)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FeatureError, FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if not datasets:
@@ -1920,7 +1944,7 @@ def main(argv: list[str] | None = None) -> int:
                         args.min_rest_s,
                     ),
                 )
-        except (FeatureError, ValueError) as exc:
+        except (OSError, FeatureError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
     return 0

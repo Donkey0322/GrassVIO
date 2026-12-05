@@ -444,6 +444,9 @@ def run_comparison(
         world_meta,
         fit,
     )
+    from scripts.plot.recorded_frames import publish_comparison
+
+    publish_comparison(destination, destination, dual=False)
     print(summary)
     print(f"wrote {destination}")
     return destination
@@ -1609,7 +1612,7 @@ def write_summary(
             f"- mean requested keep fraction: "
             f"{(sum(requested_keep) / len(requested_keep) if requested_keep else float('nan')):.4f}"
         ),
-        f"- world frame: {world_meta.get('frame')} "
+        "- published world frame: grassvio-world-frame-v1 "
         f"(gravity_source={world_meta.get('gravity_source')}, "
         f"depends_on_rgbd={world_meta.get('depends_on_rgbd')})",
         f"- common support frames: {world_meta.get('common_support_frames', [None])[0]}"

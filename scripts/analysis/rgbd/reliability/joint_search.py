@@ -300,6 +300,14 @@ def _run_profile(
         )
     _merge_tables(stage)
     _write_report(stage, decision, schedule, name)
+    from scripts.analysis.simulation_tables import publish_in_place
+
+    publish_in_place(
+        stage / "frames.csv",
+        "joint_search",
+        stage,
+        sources={recording: Path(path) for recording, path in sequences.items()},
+    )
     if name == "full":
         from scripts.plot.reliability_joint_search import plot_stage
 

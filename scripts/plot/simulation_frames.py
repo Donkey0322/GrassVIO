@@ -20,15 +20,17 @@ from channels.rgbd.simulation.sequence import load_views, read_color, texture_ha
 from channels.rgbd.trajectory.evaluation import truth_trajectory
 from extract.repo import repo_root
 from scripts.analysis.rgbd.reliability.loop import assigned_loop_sources, route_views
+from scripts.analysis.trajectory_world import SIMULATION_FORMAT, WORLD_ROTATION_COLUMNS
 from scripts.plot.trajectory_frames import XYZ, RigidTransform, invariants
 
+DEFAULT_LOOP_ROOT = repo_root() / "out/simulation/rgbd/reliability_loop"
 CAMERA = "Camera-0"
 WORLD = "Simulation world frame"
 COLUMNS = tuple(f"{axis}_m" for axis in XYZ)
 
 
 def add_options(parser: argparse.ArgumentParser, family: str = "loop") -> None:
-    parser.add_argument("--frame", choices=("legacy", "simulation-world"), default="legacy")
+    parser.add_argument("--frame", choices=("simulation-world",), default="simulation-world")
     parser.add_argument(
         "--simulation-root",
         type=Path,
@@ -38,6 +40,12 @@ def add_options(parser: argparse.ArgumentParser, family: str = "loop") -> None:
 
 
 def projection(vertical: int, label: str) -> str:
+    """Axis title for one saved frame label.
+
+    The simulation CLIs only offer ``simulation-world`` and pass ``WORLD``.
+    ``Camera-0`` is the label for a caller that still holds the simulator's
+    native camera basis, not the default command.
+    """
     if label == WORLD:
         return "Top view (XY)" if vertical == 1 else "Side view (XZ)"
     return "Camera-0 XY" if vertical == 1 else "Camera-0 XZ"
@@ -47,7 +55,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _sequence(root: Path, sequence_id: str, *, exact: bool) -> Path:
+def resolve_sequence(root: Path, sequence_id: str, *, exact: bool) -> Path:
     if not sequence_id or Path(sequence_id).name != sequence_id:
         raise ValueError(f"invalid sequence ID {sequence_id!r}")
     patterns = [sequence_id] if exact else [sequence_id, f"{sequence_id}_*"]
@@ -64,7 +72,7 @@ def _sequence(root: Path, sequence_id: str, *, exact: bool) -> Path:
     return paths[0]
 
 
-def _check_identity(sequence: Path, expected: Mapping[str, object]) -> dict[str, Any]:
+def check_sequence_identity(sequence: Path, expected: Mapping[str, object]) -> dict[str, Any]:
     metadata = _read_json(sequence / "input.json")
     identity = dict(metadata)
     if "wind" in expected and "wind" not in identity:
@@ -93,8 +101,8 @@ def case_rows(
     expected["frames"] = case["frame_count"]
     if route == "motion":
         expected["simulation_seed"] = case["simulation_seed"]
-    sequence = _sequence(root, sequence_id, exact=True)
-    metadata = _check_identity(sequence, expected)
+    sequence = resolve_sequence(root, sequence_id, exact=True)
+    metadata = check_sequence_identity(sequence, expected)
     evidence = {"case": case_id, "source_identity": expected}
     return convert_rows(rows, sequence, metadata, source, output, evidence)
 
@@ -103,6 +111,25 @@ def stage_sequence(
     stage: Path, root: Path, recording: str, experiment: str
 ) -> tuple[Path, dict[str, Any], dict[str, object]]:
     """Resolve a historical default stage via its command, source assignment and saved route."""
+    filename = (
+        "trajectories.world_frame.json" if experiment == "corruption" else "frames.world_frame.json"
+    )
+    sidecar = stage / filename
+    if sidecar.is_file():
+        saved = _read_json(sidecar)
+        matches = [
+            entry for entry in saved["sequences"].values() if entry.get("recording") == recording
+        ]
+        if saved["format"] == SIMULATION_FORMAT and len(matches) == 1:
+            match = matches[0]
+            pose_path = Path(match["source_pose_table"])
+            if hashlib.sha256(pose_path.read_bytes()).hexdigest() != match["source_pose_sha256"]:
+                raise ValueError(f"{pose_path}: simulator pose hash differs from {sidecar}")
+            return (
+                pose_path.parent.parent,
+                match["sequence_input"],
+                {"checked_world_export": str(sidecar.resolve())},
+            )
     repo = repo_root()
     commands = stage / "commands.txt"
     lines = commands.read_text(encoding="utf-8").splitlines() if experiment != "corruption" else []
@@ -139,8 +166,8 @@ def stage_sequence(
     wind = str(config["wind"])
     seed = int(config["field_seed"])
     sequence_id = f"{recording}_f{source_frame:06d}_{route}_{wind}_s{seed}_n{len(views)}"
-    sequence = _sequence(root, sequence_id, exact=False)
-    metadata = _check_identity(
+    sequence = resolve_sequence(root, sequence_id, exact=False)
+    metadata = check_sequence_identity(
         sequence,
         {
             "recording": recording,
@@ -226,6 +253,24 @@ def convert_rows(
     embedded_truth: bool = False,
 ) -> list[dict[str, str]]:
     """Transform existing rows and verify their truth against the saved pose sequence."""
+    drawn, exported, payload = checked_world_rows(
+        rows, sequence, metadata, source, evidence, embedded_truth=embedded_truth
+    )
+    output.mkdir(parents=True, exist_ok=True)
+    write_rows(output / "trajectory_simulation_world.csv", exported)
+    (output / "world_frame.json").write_text(json.dumps(payload, indent=2) + "\n")
+    return drawn
+
+
+def checked_world_rows(
+    rows: list[dict[str, str]],
+    sequence: Path,
+    metadata: dict[str, Any],
+    source: Path,
+    evidence: Mapping[str, object],
+    *,
+    embedded_truth: bool = False,
+) -> tuple[list[dict[str, str]], list[dict[str, str]], dict[str, Any]]:
     if not rows:
         raise ValueError(f"{source}: no simulation rows to transform")
     poses = sequence / "truth" / "poses.csv"
@@ -238,13 +283,19 @@ def convert_rows(
         raise ValueError(f"{poses}: invalid or incomplete simulator frame support")
     first = views[0]
     transform = RigidTransform(first.r_wc, np.asarray(first.center, dtype=np.float64))
+    inverse = transform.inverse()
     truth = {point.index: point.center for point in truth_trajectory(views)}
+    native_truth = {point.index: point.center for point in views}
     before: dict[str, dict[tuple[int, int], np.ndarray]] = {}
     after: dict[str, dict[tuple[int, int], np.ndarray]] = {}
     truth_frames: set[int] = set()
     drawn: list[dict[str, str]] = []
     exported: list[dict[str, str]] = []
     interval = int(metadata["interval_ns"])
+    declared = {row.get("coordinate_frame", "") for row in rows}
+    if declared not in ({""}, {SIMULATION_FORMAT}):
+        raise ValueError(f"{source}: inconsistent simulator position schemas {declared}")
+    canonical = declared == {SIMULATION_FORMAT}
     for row in rows:
         frame = int(row["frame"])
         target = truth.get(frame)
@@ -258,45 +309,67 @@ def convert_rows(
                 "magnitude_px",
                 "injection_seed",
                 "pnp_seed",
+                "pattern",
+                "fraction",
+                "prediction_bias_deg",
+                "weight_id",
+                "selection_seed",
+                "view_count",
                 "method",
             )
         ).lstrip("/")
         timestamp = int(row.get("timestamp_ns", frame * interval))
+        if timestamp != frame * interval:
+            raise ValueError(f"{source}: simulator timestamp mismatch at frame {frame}")
         key = (frame, timestamp)
         rendered = row.copy()
         exported_row = row.copy()
+        exported_row["timestamp_ns"] = str(timestamp)
+        exported_row["coordinate_frame"] = SIMULATION_FORMAT
         for prefix in ("", "truth_") if embedded_truth else ("",):
+            columns = [prefix + col for col in COLUMNS]
+            world_columns = [f"{prefix}world_{col}" for col in COLUMNS]
+            for column in columns:
+                exported_row.pop(column, None)
+            exported_row.update(dict.fromkeys(world_columns, ""))
             if not prefix and row["reached"] != "yes":
                 continue
-            columns = [prefix + col for col in COLUMNS]
-            point = np.array([float(row[c]) for c in columns])
-            if prefix or row["method"] in {"ground_truth", "ground-truth"}:
-                if not np.allclose(point, target, atol=1e-8, rtol=0):
+            point = np.array([float(row[c]) for c in (world_columns if canonical else columns)])
+            is_truth = bool(prefix) or row["method"] in {"ground_truth", "ground-truth", "truth"}
+            if is_truth:
+                expected = native_truth[frame] if canonical else target
+                if not np.allclose(point, expected, atol=1e-8, rtol=0):
                     raise ValueError(f"{source}: ground truth at f{frame} differs from {poses}")
                 truth_frames.add(frame)
             label = name if not prefix else f"{name}/ground truth"
             if key in before.setdefault(label, {}):
                 raise ValueError(f"{source}: duplicate {label} frame {frame}")
-            world = transform.apply(point)
-            before[label][key] = point
+            world = (
+                point
+                if canonical
+                else (native_truth[frame] if is_truth else transform.apply(point))
+            )
+            before[label][key] = inverse.apply(point) if canonical else point
             after.setdefault(label, {})[key] = world
             rendered.update(zip(columns, map(str, world.tolist()), strict=True))
-            destination_columns = (f"{prefix}sim_world_{col}" for col in COLUMNS)
-            exported_row.update(zip(destination_columns, map(str, world.tolist()), strict=True))
+            exported_row.update(zip(world_columns, map(str, world.tolist()), strict=True))
+        rotation_columns = [f"r{r}{c}" for r in range(3) for c in range(3)]
+        if all(key in row for key in rotation_columns):
+            old = [exported_row.pop(key) for key in rotation_columns]
+            for key in ("tx_m", "ty_m", "tz_m"):
+                exported_row.pop(key, None)
+            attitude = (
+                (transform.rotation @ np.array([float(v) for v in old]).reshape(3, 3).T).flat
+                if all(old)
+                else old
+            )
+            exported_row.update(zip(WORLD_ROTATION_COLUMNS, attitude, strict=True))
         drawn.append(rendered)
         exported.append(exported_row)
     frame_support = {int(row["frame"]) for row in rows}
     if truth_frames != set(range(max(frame_support) + 1)) or truth_frames != frame_support:
         raise ValueError(f"{source}: saved ground truth does not cover the plotted frames")
     validation = invariants(before, after)
-    output.mkdir(parents=True, exist_ok=True)
-    columns = list(dict.fromkeys(column for row in exported for column in row))
-    with (output / "trajectory_simulation_world.csv").open(
-        "w", newline="", encoding="utf-8"
-    ) as handle:
-        writer = csv.DictWriter(handle, columns)
-        writer.writeheader()
-        writer.writerows(exported)
     payload = {
         "format": "grassvio-simulation-world-frame-v1",
         "frame_kind": "simulation-world",
@@ -313,5 +386,12 @@ def convert_rows(
         "evidence": evidence,
         "validation": validation,
     }
-    (output / "world_frame.json").write_text(json.dumps(payload, indent=2) + "\n")
-    return drawn
+    return drawn, exported, payload
+
+
+def write_rows(path: Path, rows: list[dict[str, str]]) -> None:
+    columns = list(dict.fromkeys(column for row in rows for column in row))
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, columns)
+        writer.writeheader()
+        writer.writerows(rows)

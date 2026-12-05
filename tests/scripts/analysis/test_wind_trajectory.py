@@ -30,6 +30,7 @@ from scripts.analysis.visual_inertial.wind_trajectory import (
     run,
     write_condition_plots,
 )
+from tests.world_frame_fixture import write_world_frame
 
 
 def _scene() -> np.ndarray:
@@ -57,6 +58,7 @@ def _write_recording(folder: Path, stamps: list[int], images: list[np.ndarray]) 
         depth_rows.append({"index": index, "filename": name, "global_timestamp_ns": stamp})
     _table(folder / "rgb_timestamps.csv", color_rows)
     _table(folder / "depth_timestamps.csv", depth_rows)
+    write_world_frame(folder, 0, stamps[0])
     (folder / "metadata.json").write_text(
         json.dumps({"streams": {"depth": {"depth_units": "0.001"}}}),
         encoding="utf-8",
@@ -156,9 +158,9 @@ class MovingStartTests(unittest.TestCase):
             self.assertNotEqual(row["imu_rotation_difference_deg"], "")
             self.assertNotEqual(row["imu_rotation_difference_deg"], "unavailable")
         imu_rows = [row for row in trajectory if row["mode"] == "imu"]
-        self.assertTrue(all(row["x_m"] == "unavailable" for row in imu_rows))
+        self.assertTrue(all(row["world_x_m"] == "unavailable" for row in imu_rows))
         visual = [row for row in trajectory if row["mode"] == "off"]
-        self.assertTrue(all(row["x_m"] != "unavailable" for row in visual))
+        self.assertTrue(all(row["world_x_m"] != "unavailable" for row in visual))
         self.assertIn("Uncalibrated", notes)
         self.assertIn("unavailable", notes)
         self.assertIn("basic", notes)
@@ -169,6 +171,7 @@ class MovingStartTests(unittest.TestCase):
             scene = _scene()
             _write_recording(root, [0, 1_000_000_000, 1_033_000_000], [scene, scene, scene])
             _imu(root, _samples(-20_000_000, 1_050_000_000, 10_000_000))
+            write_world_frame(root, 1, 1_000_000_000)
             run(root, root / "out", 1, 2, 0, 0, seed=11)
             with (root / "out" / "summary.csv").open(newline="") as handle:
                 summary = list(csv.DictReader(handle))
@@ -305,7 +308,7 @@ class PositionOverlayTests(unittest.TestCase):
             [imu[0], imu[1], imu[2], imu[3]],
             [centers[0], centers[1], centers[2], centers[3]],
             0,
-            2,
+            1,
         )
         self.assertEqual(imu_lines, expected)
 
@@ -427,8 +430,14 @@ def _trajectory_csv(
             "imu_rotation_difference_deg": "0",
         }
         rows.append(imu_row)
+    write_world_frame(path.parent, 0, 0)
+    for row in rows:
+        row["coordinate_frame"] = "grassvio-world-frame-v1"
+        for axis in "xyz":
+            row[f"world_{axis}_m"] = row.pop(f"{axis}_m")
+    fields = [f"world_{key}" if key in ("x_m", "y_m", "z_m") else key for key in fields]
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer = csv.DictWriter(handle, fieldnames=[*fields, "coordinate_frame"])
         writer.writeheader()
         writer.writerows(rows)
 

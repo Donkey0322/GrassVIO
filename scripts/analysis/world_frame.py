@@ -36,7 +36,12 @@ from channels.rgbd.pose.backprojection import bilinear_depth
 from channels.rgbd.pose.depth_alignment import align_depth_to_color
 from channels.rgbd.trajectory.drawing import SpatialFrame, write_series_plot
 from channels.rgbd.trajectory.model import PlotSeries
-from channels.trajectory.io import read_trajectory, write_trajectory, write_tum
+from channels.trajectory.io import (
+    read_trajectory,
+    trajectory_coordinate_frame,
+    write_trajectory,
+    write_tum,
+)
 from channels.trajectory.types import TrajectoryPoint
 from extract.frames import Frame, read_frames
 from extract.repo import repo_root
@@ -313,7 +318,7 @@ def _write_world_trajectories(
     metadata_path = destination / WORLD_METADATA_FILENAME
 
     csv_partial = csv_path.with_suffix(".csv.partial")
-    write_trajectory(csv_partial, points)
+    write_trajectory(csv_partial, points, coordinate_frame="grassvio-world-frame-v1")
     csv_partial.replace(csv_path)
 
     tum_partial = tum_path.with_suffix(".tum.partial")
@@ -434,7 +439,6 @@ def convert_recording(
     source_path: Path | None = None,
 ) -> tuple[Path, Path, Path, dict[str, object]]:
     """Convert one recording and write its world trajectory products."""
-    anchor = read_gravity_anchor(dataset)
     source_path = source_path or (
         repo_root()
         / "out"
@@ -449,6 +453,19 @@ def convert_recording(
     source = read_trajectory(source_path)
     if not source:
         raise ValueError(f"OpenVINS trajectory is empty: {source_path}")
+    kind = trajectory_coordinate_frame(source_path)
+    if kind is not None:
+        sidecar = source_path.parent / "world_frame.json"
+        metadata = json.loads(sidecar.read_text())
+        if (
+            kind != "grassvio-world-frame-v1"
+            or metadata["format"] != kind
+            or metadata["recording"] != dataset.name
+        ):
+            raise ValueError(f"{sidecar}: expected GrassVIO world metadata for {dataset.name}")
+        paths = _write_world_trajectories(destination, source, metadata)
+        return *paths, metadata
+    anchor = read_gravity_anchor(dataset)
     anchor_point = _nearest_anchor_point(source, anchor)
 
     converter, metadata = build_ground_frame(

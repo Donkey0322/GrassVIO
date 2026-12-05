@@ -1035,7 +1035,7 @@ ORB's median rotation error varies most across recordings.
 \begin{figure*}[!t]
 \centering
 \includegraphics[width=0.92\textwidth]{fig/motion_simulated_pairs.png}
-\caption{Per-pair pose under the shared simulated motion on recording 155419, with the commanded motion as the dashed line. Rotation is the rotation vector in degrees and translation is in meters, each split into its three components in the camera frame. Every point is one source frame, so the spread is the frame-to-frame variability that a median over 30 pairs hides. SIFT tracks the commanded motion, BFM scatters around it, ORB departs by more than a degree and by centimeters, and HOG returns no pose on this motion.}
+\caption{Per-pair pose under the shared simulated motion on recording 155419, with the commanded motion as the dashed line. Rotation is the rotation vector in degrees and translation is in meters, each split into its three components in the source camera frame of that pair. These two figures are the historical camera-local \((R,t)\) diagnostic; they were not recomputed in the simulation world frame. Every point is one source frame, so the spread is the frame-to-frame variability that a median over 30 pairs hides. SIFT tracks the commanded motion, BFM scatters around it, ORB departs by more than a degree and by centimeters, and HOG returns no pose on this motion.}
 \label{fig:motion_simulated_pairs}
 \end{figure*}
 

@@ -10,9 +10,8 @@ The raw IMU is not fitted to the visual sequence. Compensation then estimates
 gravity, accelerometer bias, gyroscope bias, and initial velocity against the
 SIFT RGB-D relative poses and re-integrates the strapdown.
 
-After the figures, tables, and report are written, the extracted RGB and depth
-image files are removed by default. Their timestamp tables and all IMU data are
-kept, and ``--keep-images`` preserves the images when they are needed again.
+The world-frame export uses the saved RGB-D position basis and a common
+physical camera anchor for all three tracks.
 
 Compensation uses the existing whole-sequence visual-inertial fit. Gravity,
 accelerometer bias, gyroscope bias, and initial velocity are estimated against
@@ -44,6 +43,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from scripts.analysis.imu.drift import DriftChains, prepare_chains
+from scripts.analysis.trajectory_world import RECORDED_FORMAT, source_frame
 from scripts.analysis.visual_inertial.align import (
     AlignmentTable,
     ChainedPose,
@@ -89,17 +89,23 @@ def _euler_deg(relative_rotation: np.ndarray) -> np.ndarray:
     return np.asarray(values, dtype=np.float64).reshape(3)
 
 
-def _track(poses: Sequence[ChainedPose], frames: Sequence[int], origin_ns: int) -> MotionTrack:
+def _track(
+    poses: Sequence[ChainedPose],
+    frames: Sequence[int],
+    origin_ns: int,
+    world_from_anchor: np.ndarray,
+) -> MotionTrack:
     """Build a motion track for the requested common frames."""
     by_frame = {pose.frame: pose for pose in poses}
     ordered = [by_frame[frame] for frame in frames]
     first = ordered[0]
+    rotation = world_from_anchor @ first.rotation
     translations = np.asarray(
-        [pose.center_m - first.center_m for pose in ordered], dtype=np.float64
+        [rotation @ (pose.center_m - first.center_m) for pose in ordered], dtype=np.float64
     ).reshape(-1, 3)
-    rotations = np.asarray([pose.rotation for pose in ordered], dtype=np.float64).reshape(-1, 3, 3)
+    rotations = np.asarray([rotation @ pose.rotation.T for pose in ordered], dtype=np.float64)
     euler = np.asarray(
-        [_euler_deg(first.rotation.T @ rotation) for rotation in rotations], dtype=np.float64
+        [_euler_deg(attitude @ rotations[0].T) for attitude in rotations], dtype=np.float64
     ).reshape(-1, 3)
     # Euler values can wrap at +/-180 degrees even though the orientation is continuous.
     euler = np.rad2deg(np.unwrap(np.deg2rad(euler), axis=0))
@@ -116,7 +122,7 @@ def _track(poses: Sequence[ChainedPose], frames: Sequence[int], origin_ns: int) 
 
 def load_tracks(
     dataset: Path,
-) -> tuple[MotionTracks, DriftChains, AlignmentTable, int]:
+) -> tuple[MotionTracks, DriftChains, AlignmentTable, int, dict[str, Any]]:
     """Load unfitted and compensated IMU chains plus the visual reference."""
     unfitted_chains = prepare_chains(dataset)
     alignment = ensure_alignment(dataset)
@@ -136,20 +142,32 @@ def load_tracks(
             aligned_poses,
         )
     ]
-    origin_ns = min(first_stamps)
+    if len(set(first_stamps)) != 1:
+        raise ValueError(f"{dataset}: physical reference frame timestamp differs across tracks")
+    origin_ns = first_stamps[0]
+    reference = {
+        pose.frame: (pose.timestamp_ns, pose.center_m, pose.rotation.T)
+        for pose in unfitted_chains.visual_chain
+    }
+    transform, metadata = source_frame(dataset, reference)
+    world_from_anchor = transform.rotation @ reference[common[0]][2]
+    metadata["display_start_camera_to_world"] = world_from_anchor.tolist()
+    metadata["display_start"] = {"frame": common[0], "timestamp_ns": origin_ns}
+    metadata["rotation_components"] = "Euler xyz in world axes, relative to display start"
+    metadata["position_components"] = "world-axis displacement from each track's display start"
     tracks = MotionTracks(
-        _track(unfitted_chains.imu_chain, common, origin_ns),
-        _track(unfitted_chains.visual_chain, common, origin_ns),
-        _track(aligned_poses, common, origin_ns),
+        _track(unfitted_chains.imu_chain, common, origin_ns, world_from_anchor),
+        _track(unfitted_chains.visual_chain, common, origin_ns, world_from_anchor),
+        _track(aligned_poses, common, origin_ns, world_from_anchor),
     )
-    return tracks, unfitted_chains, alignment, aligned_start
+    return tracks, unfitted_chains, alignment, aligned_start, metadata
 
 
 def _rotation_error_deg(reference: MotionTrack, estimate: MotionTrack) -> np.ndarray:
     """Relative rotation x/y/z angles and magnitude for every common frame."""
     relative = np.asarray(
         [
-            reference.rotation_matrix[index].T @ estimate.rotation_matrix[index]
+            estimate.rotation_matrix[index] @ reference.rotation_matrix[index].T
             for index in range(len(reference.frames))
         ],
         dtype=np.float64,
@@ -268,6 +286,7 @@ def _write_csv(path: Path, tracks: MotionTracks) -> None:
         "frame",
         "timestamp_ns",
         "t_s",
+        "coordinate_frame",
         *(
             f"{source}_{kind}_{axis}{unit}"
             for source in ("imu", "visual", "compensated")
@@ -300,6 +319,7 @@ def _write_csv(path: Path, tracks: MotionTracks) -> None:
                     int(frame),
                     int(tracks.visual.timestamps_ns[index]),
                     f"{tracks.visual.times_s[index]:.9f}",
+                    RECORDED_FORMAT,
                     *(f"{float(value):.12g}" for values in sources for value in values),
                     *(f"{float(value):.12g}" for value in raw_position[index]),
                     *(f"{float(value):.12g}" for value in corrected_position[index]),
@@ -362,7 +382,7 @@ def _plot_axes_figure(path: Path, dataset: str, tracks: MotionTracks) -> None:
             tracks.visual.translation_m,
             axis_index,
             f"Translation {name.upper()}",
-            f"Start-camera Δ{name.upper()} (m)",
+            f"World Δ{name.upper()} (m)",
         )
         _plot_axis_comparison(
             axes[1, axis_index],
@@ -372,7 +392,7 @@ def _plot_axes_figure(path: Path, dataset: str, tracks: MotionTracks) -> None:
             tracks.visual.rotation_deg,
             axis_index,
             f"Rotation {name.upper()}",
-            f"Start-camera Euler {name.upper()} (deg)",
+            f"World Euler {name.upper()} (deg)",
         )
     for axis in axes[-1]:
         axis.set_xlabel("time from common start (s)")
@@ -417,9 +437,9 @@ def _plot_compensation_figure(path: Path, dataset: str, tracks: MotionTracks) ->
         label="IMU compensated",
     )
     path_axis.set_aspect("equal", adjustable="datalim")
-    path_axis.set_xlabel("x camera center (m)")
-    path_axis.set_ylabel("z camera center (m)")
-    path_axis.set_title("Reference-camera XZ")
+    path_axis.set_xlabel("World ΔX (m)")
+    path_axis.set_ylabel("World ΔZ (m)")
+    path_axis.set_title("GrassVIO world displacement · XZ")
     path_axis.grid(True, alpha=0.25)
     path_axis.legend(fontsize=8)
 
@@ -555,10 +575,10 @@ def _report_text(
 def plot_axes(
     dataset: Path,
     output: Path | None = None,
-    cleanup_images: bool = True,
+    cleanup_images: bool = False,
 ) -> None:
     """Write the six-panel comparison, compensated drift figure, table, and report."""
-    tracks, chains, alignment, aligned_start = load_tracks(dataset)
+    tracks, chains, alignment, aligned_start, metadata = load_tracks(dataset)
     parameters = _alignment_parameters(alignment)
     summary = _summary(tracks, parameters)
     summary["start_frame"] = int(tracks.visual.frames[0])
@@ -580,6 +600,7 @@ def plot_axes(
     _plot_axes_figure(axes_path, dataset.name, tracks)
     _plot_compensation_figure(compensation_path, dataset.name, tracks)
     _write_csv(destination / "drift_axes.csv", tracks)
+    (destination / "drift_axes_world_frame.json").write_text(json.dumps(metadata, indent=2) + "\n")
     (destination / "drift_axes.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
@@ -628,7 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: no RGB timestamps in {args.dataset}", file=sys.stderr)
         return 2
     try:
-        plot_axes(args.dataset, args.out, cleanup_images=not args.keep_images)
+        plot_axes(args.dataset, args.out)
     except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

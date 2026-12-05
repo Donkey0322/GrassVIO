@@ -72,7 +72,7 @@ def plot_directory(
     destination: Path,
     *,
     prefix: str | None = None,
-    ground_world: bool = False,
+    ground_world: bool = True,
     image_root: Path | None = None,
     grass_depth_m: float | None = None,
     grass_height_m: float = DEFAULT_GRASS_HEIGHT_M,
@@ -86,7 +86,12 @@ def plot_directory(
     stem_name = prefix or recording
     world_path = source / "world_trajectory.csv"
     rows = _read_csv(world_path) if world_path.is_file() or ground_world else []
-    if ground_world:
+    canonical = bool(rows and rows[0].get("coordinate_frame") == "grassvio-world-frame-v1")
+    if canonical:
+        from scripts.analysis.trajectory_world import published_kind
+
+        published_kind(source, rows)
+    elif ground_world:
         if source.resolve() == destination.resolve():
             raise ValueError("world plots require a destination outside the source directory")
         rows = convert_comparison(

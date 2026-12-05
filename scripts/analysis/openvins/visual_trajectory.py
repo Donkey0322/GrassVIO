@@ -12,6 +12,7 @@ from channels.rgbd.trajectory.odometry import run
 from channels.trajectory.io import TrajectoryDataError, write_trajectory, write_tum
 from channels.trajectory.visual import load_visual_trajectory
 from extract.repo import repo_root
+from scripts.analysis.trajectory_world import REFERENCE_POSES
 
 REPO = repo_root()
 
@@ -53,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     output = (
         args.out or REPO / "out" / "analysis" / "openvins" / dataset.name / "visual"
     ).resolve()
-    raw_output = output / "rgbd_raw"
+    raw_output = output / "internal/rgbd_raw"
     command = (
         "python -m scripts.analysis.openvins.visual_trajectory "
         f"--dataset {dataset} --out {output} --method {args.method} "
@@ -70,8 +71,9 @@ def main(argv: list[str] | None = None) -> int:
             method=args.method,
             reliability=args.reliability,
             reliability_seed=args.seed,
+            export_world=False,
         )
-        points = load_visual_trajectory(raw_output / "trajectory.csv")
+        points = load_visual_trajectory(raw_output / REFERENCE_POSES)
         output.mkdir(parents=True, exist_ok=True)
         camera_path = output / "visual_camera_trajectory.csv"
         tum_path = output / "visual_camera_trajectory.tum"
@@ -88,7 +90,13 @@ def main(argv: list[str] | None = None) -> int:
             "frame_limit": args.frames,
             "points": len(points),
             "status": summary.status,
-            "raw_trajectory": str(raw_output / "trajectory.csv"),
+            "raw_trajectory": str(raw_output / REFERENCE_POSES),
+            "role": "reference-camera intermediate for the OpenVINS rigid fit",
+            "coordinate_frame": "reference RGB camera; intermediate for backend registration",
+            "public_world": (
+                "scripts.analysis.openvins.compare registers this fit into "
+                "grassvio-world-frame-v1 when the recording anchor is available"
+            ),
             "camera_trajectory": str(camera_path),
             "camera_tum": str(tum_path),
         }

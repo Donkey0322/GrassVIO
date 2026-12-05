@@ -422,6 +422,9 @@ def _solve_stage(
             results = list(pool.map(run_sequence_task, tasks))
     merge_checkpoints(destination, tasks)
     write_outcome_tables(destination)
+    from scripts.analysis.simulation_tables import publish_in_place
+
+    publish_in_place(destination / "trajectories.csv", "ablation", _simulation_root(args))
     _atomic_json(
         destination / "stage.json",
         {"schedule": schedule, "status": "complete", "sequences": results},

@@ -218,6 +218,15 @@ def _run(args: argparse.Namespace) -> int:
     _write_stage_report(stage, profile_name, results)
     if profile_name == "trajectory":
         _write_decision(run, config)
+    if bool(profile["whole_loop"]):
+        from scripts.analysis.simulation_tables import publish_in_place
+
+        publish_in_place(
+            stage / "trajectories.csv",
+            "corruption",
+            stage,
+            sources={str(task["recording"]): Path(str(task["sequence_dir"])) for task in tasks},
+        )
     print(f"stage {profile_name} complete: {stage}", flush=True)
     return 0
 

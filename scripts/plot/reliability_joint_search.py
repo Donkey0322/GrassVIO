@@ -44,8 +44,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional subset of recordings for the summary grids.",
     )
     sim.add_options(parser)
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    require_world_output(parser, args)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied)
+    require_world_output(parser, args, supplied)
     try:
         stage = args.stage if args.stage.is_absolute() else Path.cwd() / args.stage
         destination = args.out or _default_output(stage)
@@ -73,7 +74,7 @@ def plot_stage(
     condition: str | None = None,
     prior_deg: float | None = None,
     recordings: list[str] | None = None,
-    simulation_root: Path | None = None,
+    simulation_root: Path | None = sim.DEFAULT_LOOP_ROOT,
 ) -> list[Path]:
     """Read ``stage`` and write figures plus an H.264 demo."""
     decision = json.loads((stage / "decision.json").read_text(encoding="utf-8"))
@@ -423,13 +424,14 @@ def _series(
         for row in rows:
             if row["method"] != method or row["reached"] != "yes":
                 continue
-            if not row["x_m"] or not row["y_m"] or not row["z_m"]:
+            xyz = [row.get(f"world_{column}", row.get(column, "")) for column in sim.COLUMNS]
+            if not all(xyz):
                 continue
             points.append(
                 (
-                    float(row["x_m"]),
-                    float(row["y_m"]),
-                    float(row["z_m"]),
+                    float(xyz[0]),
+                    float(xyz[1]),
+                    float(xyz[2]),
                     int(row["frame"]),
                     _float(row["position_error_m"]),
                     _float(row["orientation_error_deg"]),

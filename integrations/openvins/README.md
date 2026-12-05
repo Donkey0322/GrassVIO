@@ -121,9 +121,20 @@ poe openvins-compare \
   --out out/analysis/openvins/20260926_102706d/comparison
 ```
 
-The comparison writes an aligned OpenVINS trajectory, TUM file, timestamp pair table, and
-rigid-alignment summary. Whole-sequence alignment is suitable for the next visualization stage
-but is not an independent accuracy score.
+The comparison keeps the rigid SE(3) fit, its pairs, and its RMSE. A reference-camera visual
+trajectory is an intermediate: the public files are `visual_grassvio_world.csv`,
+`openvins_grassvio_world.csv`, `openvins_time_matches_grassvio_world.csv`, and
+`world_frame.json` in the comparison directory. The fit itself stays under `internal/` with
+the historical root filenames as a read adapter. Those adapter tables are the visual
+reference-camera basis and do not declare GrassVIO world. If both inputs are already
+`grassvio-world-frame-v1` and their sidecars name the same anchor, the command reuses that
+frame instead of registering again. Pass `--dataset` when the visual directory has no
+`trajectory_metadata.json`.
+
+`scripts.analysis.openvins.export_component_csvs` writes the twelve component tables in that
+same world, plus `component_anchor.json` and `component_world_frame.json`. The gravity
+exporter reads the anchor file or, if it is absent, the legacy component CSV. Its
+`gravity_unit_vector.csv` stays in the RGB camera at that anchor.
 
 Generate the trajectory and diagnostic images:
 
@@ -163,14 +174,16 @@ For the full-set ranking and aggregate view:
 
 ```bash
 poe plot-openvins-aggregate \
-  --dataset-root dataset \
+  --dataset-root out/extract \
+  --openvins-root out/analysis/openvins \
   --out out/analysis/openvins/aggregate_all
 ```
 
-This currently selects every recording with a completed `drift_axes.csv` (n=7), ranks
-them by OpenVINS-to-visual alignment RMSE, writes five evenly spaced individual
-best-to-worst figures, and aggregates median/IQR error curves over all selected
-recordings.
+The aggregate reads each recording's GrassVIO-world `drift_axes.csv` and the matching
+`out/analysis/openvins/<recording>/runtime/openvins_camera_trajectory.csv`. It ranks
+recordings by OpenVINS-to-visual alignment RMSE, writes five evenly spaced individual
+best-to-worst figures, and aggregates median/IQR error curves. A recording without the
+world drift table or the runtime camera CSV is not a substitute for another recording.
 
 ## First comparison
 

@@ -1,120 +1,108 @@
-# Trajectory plot coordinate frames
+# Trajectory coordinate frames
+
+Real recordings export absolute trajectories in GrassVIO world. Synthetic runs export absolute trajectories in the simulator's native world. The default applies to spatial CSVs, XY/XZ figures, SVGs, and the joint-search and prior-robustness demo videos.
 
 ## GrassVIO world frame
 
-The reference RGB camera is called camera 0 in the transform. Its frame number in the original recording can be different. A saved frame number and nanosecond timestamp identify the same camera in the trajectory, gravity estimate, and RGB frame table.
+The reference camera has a recorded RGB frame number and global timestamp. World +Z points up against gravity, +X follows the horizontal projection of the reference camera's optical axis, and +Y completes a right-handed basis. The origin is on the estimated ground under that camera. World XY is the top view and XZ is a side view.
 
-The camera uses the OpenCV axes (right, down, optical forward). World (+Z) points up, (+X) follows the reference optical axis projected onto the horizontal plane, and (+Y) points left. The resulting basis is right-handed. The origin is on the estimated ground under the reference camera. World XY is the top view and XZ is a side view.
+The reference RGB camera uses OpenCV axes. A camera center in the reference basis maps by `C_world = R_world_from_reference @ C_reference + t_world_from_reference`. The reference center is `[0, 0, h]`. The anchor depth inliers estimate the grass-top plane and `h` includes the documented grass-height assumption, 0.10 m by default. A separately initialized series uses its saved position and rotation at the same physical camera to register it before plotting. Displacements and rotations use the world axes. A displacement plot may set the first sample to zero and labels the result as displacement.
 
-A camera center in the anchor frame maps to (C_w = R_{wc} C_a + t_{wc}). The anchor maps to ([0, 0, h]), with (h = Z_c g_{a,z} + d_w). Here (Z_c) is the optical depth to the grass-top plane, (g_{a,z}) is the forward component of unit down, and (d_w) is the assumed grass height (0.1 m by default). At that depth the optical ray meets the grass-top plane at world (Z = d_w). Each recording has its own local origin and heading.
+The sidecar records the anchor, ground estimate, and gravity provenance. For `073137` gravity comes from a stationary interval. For `085224`, `074125`, and the f1 comparison on `172644`, the gravity used for publication depends on a same-recording RGB-D/IMU fit. The plotted RGB-D and IMU agreement is a method comparison. The two GrassVIO recordings in the ORB-SLAM3 comparison have no independent ground truth.
 
-The depth estimator projects valid SIFT depths at the anchor onto gravity, takes the median height of plane inliers, and converts that height to optical depth. The reports record the matched depth frame, inlier count, and height assumption. `--grass-depth-m` supplies an explicit optical depth in meters. A missing anchor, an undefined horizontal heading, or an optical axis that does not intersect the grass in front prevents a verified ground transform.
+## Simulation world frame
 
-The gravity in the saved dual-IMU manifest is from a rest window containing the anchor. The real-wind run uses fitted gravity transported to the anchor and requires `--allow-fitted-gravity`. Its gravity estimate depends on RGB-D. The OpenVINS gravity export uses resting accelerometer measurements and transports the direction with gyro rates corrected by the bias from the GrassVIO alignment. New gravity exports record the alignment file that supplied the bias.
+The simulator camera pose at the estimated path's reference frame supplies the rotation and translation from Camera-0 to native world. The sequence's own `truth/poses.csv` supplies the metric scale, absolute positions, and ground-truth orientation. The public case tables verify the sequence identity, source pose hash and frame support. When the stage already exports world coordinates, the redraw verifies existing truth and uses the coordinates directly.
 
-The legacy gravity-aligned frame has an origin at the camera and uses the projected camera right axis to set yaw. Its `world_*` columns have a different meaning. The redraw tools prefer stored anchor-camera XYZ and can invert a verified legacy rotation when those columns are absent. A v1 sidecar states the transform, source files, gravity provenance, frame support, and position checks.
+## CSV and metadata
 
-## Simulator world frame
+- Public position fields are `world_x_m`, `world_y_m`, and `world_z_m`. A shared table identifies each series with `source` or the table's method identifier. Frames and nanosecond timestamps use the original recording clock or the sequence-relative simulation clock.
+- `coordinate_frame` identifies `grassvio-world-frame-v1` or `grassvio-simulation-world-frame-v1`. The accompanying `world_frame.json` or `*.world_frame.json` records the reference, units, provenance and transform. When present, `world_from_camera_r00` through `world_from_camera_r22` map vectors from a sample's camera to world.
+- The solver reads reference-camera poses from `internal/reference_camera_poses.csv`. Alignment tables, relative PnP steps, raw OpenVINS and ORB-SLAM3 exports, and simulator checkpoints retain their original measurement conventions. Independent ORB-SLAM3 tracker poses are diagnostic because map resets can change the coordinate system.
+- Scalar distances, position RMSE, rotation magnitudes, residuals, retention and frozen weight decisions can be reused across a shared rigid frame change. An unverified physical reference raises an error at the world export boundary.
 
-The saved first camera pose in the sequence's `truth/poses.csv` maps all Camera-0 centers back to native simulator world coordinates using (C_s = R_{s0} C_0 + C_{s0}). The simulator pose supplies heading and origin. The source recording frame identifies the texture used by the sequence.
+## Reproduce the recorded outputs
 
-The reliability plots validate sequence identity and check saved truth against the pose table. Default historical joint and prior stages are resolved using the saved command, experiment route, hashed texture assignment, and saved clean cue frame support. For the corruption stage, the cached RGB and depth digest must also agree with the saved checkpoint. The simulation sidecars record the first pose, source table, pose hash, support, and rigid invariants. The derived CSV adds explicit `sim_world_*` columns and retains its Camera-0 inputs. The joint and prior demos use those same transformed positions for their static figures and video.
-
-## Checked-in plot entry points
-
-| Entry point | World mode and local inputs | Legacy labels and missing evidence |
-| --- | --- | --- |
-| `scripts.plot.dual_imu` | `--frame grassvio-world` uses the saved manifest and trajectory for `20261119_073137`. The eight-panel motion plot uses `pairs_dual.csv` as before. | `legacy` uses the gravity-aligned camera-origin frame. |
-| `scripts.plot.real_wind_comparison` | `--frame grassvio-world --allow-fitted-gravity` uses the saved `20261106_085224` result. The full plot is absolute. The wind plot shows displacement from each curve's position at the first common wind frame using the same world axes. | `legacy` labels the camera fallback or legacy gravity transform from its metadata. |
-| `scripts.plot.trajectory` | `--frame grassvio-world --world-frame PATH` accepts a v1 sidecar. Plain loop/odometry and the visual-only loop overview require a saved RGB-D pose at the anchor. Wind requires saved settings and a verifiable shared start-camera origin. Aligned overview requires its declared coordinate camera to match the verified anchor. | Unverified paths use Reference-camera XZ/XY. Loop overviews and loop SVGs with an IMU overlay require evidence that the saved positions use the same source pose before they can be converted. |
-| `scripts.analysis.rgbd.trajectory.{loop,odometry}`, `scripts.analysis.visual_inertial.{wind_trajectory,tables}` | Save their established coordinates. Redraw compatible spatial tables with `scripts.plot.trajectory`. The shared SVG writer accepts a frame specification for already converted points. | Reference-camera XZ/XY, with existing start, end, revisit and bridge marks. |
-| `scripts.plot.{openvins,openvins_effect}` | `--frame grassvio-world --dataset PATH --out PATH` uses one saved visual anchor pose for all curves. The original alignment, time pairing and scalar errors are used. | Visual-aligned XY/XZ. This checkout lacks the real comparison/runtime tables and anchor gravity export. The fixture test exercises both plot commands with a non-origin anchor. |
-| `scripts.analysis.world_frame` | Converts an independent OpenVINS runtime trajectory using its own anchor pose. It retains the PR #18 defaults and accepts `--source-trajectory PATH` for one recording. `--plot` adds a separate SVG. | Needs the runtime CSV and `gravity_unit_vector.csv`. A visual-aligned comparison is handled by the plotting commands above. |
-| `scripts.analysis.openvins.{plot_compensated_axes,plot_two_record_comparison}`, `scripts.analysis.imu.{drift,drift_axes}` | Component and relative rotation diagnostics use their original definitions. OpenVINS translation and GrassVIO rotation still come from their original sources. | Reference or start-camera axes, including the reference-camera XZ panel. |
-| `scripts.plot.reliability_{joint_search,prior_robustness,trajectory,loop,ablation,corruption}` | `--frame simulation-world` uses saved sequence poses. Pass `--simulation-root` for a relocated pose store. | `legacy` uses Camera-0 XY/XZ. An explicit world request fails when sequence identity, pose or frame support cannot be verified. |
-| Relative motion, pixel residuals, reliability scores, OpenVINS aggregate metrics, viewer, and `report/fig` | Use their original measurements and figures. | Frame labels apply only to spatial positions. |
-
-In this checkout, the `073137` standalone odometry table has a matching f2 pose and was redrawn in world coordinates as an SVG with a side-view PNG overview. This standalone table ends at f734. Its f900 revisit remains unlocalized. The `073711` and `074125` odometry redraws lack verified ground metadata and use Reference-camera XZ/XY. The `172644` aligned overview uses its declared f1 reference camera and has no verified ground transform. No saved legacy wind `comparison_settings.json` with positioned trajectories was found in the analysis tree.
-
-## Reproduce the figures
-
-Run from the repository root with the existing Python environment. These commands read saved results and write to a separate presentation directory. FFmpeg is required for the two demo videos.
+Run from the repository root. Set `PYTHONPATH=src` and use the existing `.venv`. The examples write reruns under a separate output root.
 
 ```sh
 export PYTHONPATH=src
-fig=out/presentation/world_frame
+dst=out/verification/world-frame-rerun
+rgbd=out/analysis/rgbd/trajectory
 vi=out/analysis/visual_inertial
 rel=out/analysis/rgbd/reliability
 
+.venv/bin/python -m scripts.analysis.rgbd.trajectory.odometry \
+  --dataset out/extract/20261119_073137 --frames 5 --out "$dst/odometry"
+
+.venv/bin/python -m scripts.plot.trajectory --loop-overview \
+  --input "$rgbd/odometry/20261119_073137" --out "$dst/odometry-overview"
+
+.venv/bin/python -m scripts.analysis.rgbd.trajectory.loop \
+  --bag 20261026_172644 --out "$dst/loop"
+
+.venv/bin/python -m scripts.plot.trajectory --aligned-overview \
+  --input "$vi/compare_trajectories/selected/20261026_172644" --out "$dst/aligned"
+
+.venv/bin/python -m scripts.analysis.visual_inertial.wind_trajectory \
+  --bag 20261106_085224 --out "$dst/wind"
+
 .venv/bin/python -m scripts.plot.dual_imu \
-  --input "$vi/dual_imu/20261119_073137" --out "$fig/20261119_073137" \
-  --frame grassvio-world
+  --input "$vi/dual_imu/20261119_073137" --out "$dst/dual-imu"
 
 .venv/bin/python -m scripts.plot.real_wind_comparison \
   --input "$vi/real_wind_comparison/20261106_085224/sobol-0074-guard-106137a8275a" \
-  --out "$fig/20261106_085224" --frame grassvio-world --allow-fitted-gravity
+  --out "$dst/real-wind-policy"
 
-.venv/bin/python -m scripts.plot.trajectory \
-  --input out/analysis/rgbd/trajectory/odometry/20261119_073137 --out "$fig/odometry" \
-  --frame grassvio-world --world-frame "$fig/20261119_073137/world_frame.json"
+.venv/bin/python -m scripts.analysis.imu.trajectory --bag 20261026_172644 \
+  --out "$dst/imu"
 
-.venv/bin/python -m scripts.plot.trajectory --loop-overview \
-  --input out/analysis/rgbd/trajectory/odometry/20261119_073137 --out "$fig/odometry" \
-  --frame grassvio-world --world-frame "$fig/20261119_073137/world_frame.json"
+.venv/bin/python -m scripts.analysis.imu.drift --input out/extract/20261026_172644 \
+  --out "$dst/drift"
+
+.venv/bin/python -m scripts.analysis.imu.drift_axes --input out/extract/20261026_172644 \
+  --out "$dst/drift-axes"
+
+.venv/bin/python -m scripts.analysis.orbslam3.compare_sift --out "$dst/sift-vs-orb"
+```
+
+For saved odometry poses, `scripts.analysis.world_frame_migration odometry --input RUN --dataset RECORDING --out STAGE` stages the canonical CSV and SVG without running the pose estimator. The same command with `aligned` stages a saved f1-aligned comparison.
+
+The standalone `073137` odometry run stops at f734. The published SIFT vs. ORB-SLAM3 overlay uses the f2–900 SIFT series from the dual-IMU run and the final ORB-SLAM3 camera trajectory. The `085224` overlay uses the f2–523 unfiltered SIFT series from the recorded wind comparison and the final ORB-SLAM3 camera trajectory. It marks the reviewed wind interval f95–209. Both overlays register at f2 with a rigid metric transform. The CSV and sidecar for each are under `out/presentation/orbslam3_sift_overlap/<recording>/`.
+
+`scripts.analysis.openvins.compare` publishes `visual_grassvio_world.csv`, `openvins_grassvio_world.csv`, `openvins_time_matches_grassvio_world.csv`, and `world_frame.json`. The rigid fit remains the reference-camera intermediate under `internal/` unless both inputs already carry matching GrassVIO world sidecars. `export_component_csvs` writes world displacement and world rotation-vector components, with `component_anchor.json` and `component_world_frame.json`. `gravity_unit_vector.csv` remains the RGB-camera measurement at that anchor. The plotters `scripts.plot.openvins` and `scripts.plot.openvins_effect` read the published world tables when those files are present and still accept the older unlabeled match table. Recorded verification requires the runtime camera CSV, the visual trajectory or per-frame GrassVIO components, and the recording anchor. This checkout verifies the geometry with fixtures when those recordings are absent.
+
+## Reproduce the simulated outputs
+
+FFmpeg is required for the demo videos.
+
+```sh
+.venv/bin/python -m scripts.analysis.rgbd.trajectory.synthetic_loop --out "$dst/synthetic"
 
 .venv/bin/python -m scripts.plot.reliability_joint_search \
-  --stage "$rel/joint_search/joint-8b97b9a71985/full" --out "$fig/joint" \
-  --frame simulation-world
+  --stage "$rel/joint_search/joint-8b97b9a71985/full" --recording 20260926_102608b \
+  --out "$dst/joint"
 
 .venv/bin/python -m scripts.plot.reliability_prior_robustness \
   --stage "$rel/prior_robustness/prior-62a45e7f009b/repair" --recording 20260926_102608b \
-  --out "$fig/prior" --frame simulation-world
+  --out "$dst/prior"
 
 .venv/bin/python -m scripts.plot.reliability_loop \
-  --input "$rel/loop/calibration-26067fa64193" --out "$fig/reliability_loop" \
-  --case 20260926_102608b_f000020_primary_none_s11_n121_b0.00_p11_oracle-static-correct \
-  --frame simulation-world
+  --input "$rel/loop/calibration-26067fa64193" --out "$dst/reliability-loop" \
+  --case 20260926_102608b_f000020_primary_none_s11_n121_b0.00_p11_oracle-static-correct
 
 .venv/bin/python -m scripts.plot.reliability_trajectory \
-  --input "$rel/trajectory/main-7472b7199eb3" --out "$fig/reliability_trajectory" \
-  --case 20260926_102608b_f000020_gentle_arc_none_s11_n33_b0.00_p11_r0.90 \
-  --frame simulation-world
+  --input "$rel/trajectory/main-7472b7199eb3" --out "$dst/reliability-trajectory" \
+  --case 20260926_102608b_f000020_gentle_arc_none_s11_n33_b0.00_p11_r0.90
 
 .venv/bin/python -m scripts.plot.reliability_ablation \
-  --input "$rel/ablation/ablation-02c3a99f478a" --out "$fig/reliability_ablation" \
-  --frame simulation-world
+  --input "$rel/ablation/ablation-02c3a99f478a" --out "$dst/ablation"
 
 .venv/bin/python -m scripts.plot.reliability_corruption \
-  --input "$rel/corruption/corruption-356a8e0bf746" --out "$fig/reliability_corruption" \
-  --frame simulation-world
+  --input "$rel/corruption/corruption-356a8e0bf746" --out "$dst/corruption"
 
-.venv/bin/python -m scripts.plot.trajectory \
-  --input out/analysis/rgbd/trajectory/odometry --out "$fig/reference_camera/odometry"
-
-.venv/bin/python -m scripts.plot.trajectory --aligned-overview \
-  --input "$vi/compare_trajectories/selected/20261026_172644" \
-  --out "$fig/reference_camera/aligned"
-
-.venv/bin/python -m scripts.plot.trajectory --loop-overview \
-  --input out/analysis/rgbd/trajectory/odometry/20261119_073137 \
-  --out "$fig/reference_camera/loop_overview"
+.venv/bin/python -m scripts.plot.reliability_tuning \
+  --input "$rel/tuning/full-034c60438dee" --out "$dst/tuning"
 ```
 
-If saved OpenVINS inputs are available, point the commands at the component recording, comparison directories, and pose CSVs. `--image-root` can locate the RGB and depth stream if it is separate from the recording folder.
-
-```sh
-.venv/bin/python -m scripts.plot.openvins \
-  --comparison "$baseline_comparison" --visual "$visual_csv" \
-  --dataset "$recording_dir" --out "$fig/openvins" --frame grassvio-world
-
-.venv/bin/python -m scripts.plot.openvins_effect \
-  --baseline-comparison "$baseline_comparison" --filtered-comparison "$filtered_comparison" \
-  --visual "$visual_csv" --dataset "$recording_dir" \
-  --out "$fig/openvins_effect" --frame grassvio-world
-
-.venv/bin/python -m scripts.analysis.world_frame "$recording_dir" \
-  --source-trajectory "$openvins_runtime_csv" --out-root "$fig/openvins_independent" --plot
-
-.venv/bin/python -m unittest tests.channels.test_camera_world \
-  tests.channels.trajectory.test_gravity_frame tests.scripts.analysis.test_world_frame_plots
-```
+The mixed-wind run writes world coordinates for both estimated and true centers in each `frames.csv`. The balanced-wind result tables contain scalar trajectory scores and keep the frozen candidates, weighting, policies and run settings.

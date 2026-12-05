@@ -80,13 +80,28 @@ def estimate_pose(
     p1 = np.array([(m["x_b"], m["y_b"]) for m in matches], dtype=np.float64)
     z0 = bilinear_depth(depth0_mm.astype(np.float64) * DEPTH_UNIT_M, p0)
     valid = np.flatnonzero(np.isfinite(z0) & (z0 > MIN_DEPTH_M))
-    if len(valid) < MIN_POINTS:
-        return PoseEstimate(len(matches), len(valid), 0, None, None, None, None)
-
     object_points = backproject(p0[valid], z0[valid], camera_matrix)
+    return solve_correspondences(
+        len(matches), valid, object_points, p1[valid], camera_matrix, depth1_mm, ransac_px
+    )
+
+
+def solve_correspondences(
+    match_count: int,
+    valid: np.ndarray,
+    object_points: np.ndarray,
+    image_points: np.ndarray,
+    camera_matrix: np.ndarray,
+    depth1_mm: np.ndarray | None = None,
+    ransac_px: float = RANSAC_PX,
+) -> PoseEstimate:
+    """Solve from backprojected matches in their original order."""
+    if len(valid) < MIN_POINTS:
+        return PoseEstimate(match_count, len(valid), 0, None, None, None, None)
+
     found, rvec, tvec, inliers = cv2.solvePnPRansac(
         object_points,
-        p1[valid],
+        image_points,
         camera_matrix,
         None,
         flags=cv2.SOLVEPNP_EPNP,
@@ -95,11 +110,11 @@ def estimate_pose(
         iterationsCount=RANSAC_ITERATIONS,
     )
     if not found or inliers is None or len(inliers) < MIN_POINTS:
-        return PoseEstimate(len(matches), len(valid), 0, None, None, None, None)
+        return PoseEstimate(match_count, len(valid), 0, None, None, None, None)
     keep = np.asarray(inliers, dtype=np.intp).ravel()
     _, rvec, tvec = cv2.solvePnP(
         object_points[keep],
-        p1[valid[keep]],
+        image_points[keep],
         camera_matrix,
         None,
         rvec,
@@ -110,21 +125,21 @@ def estimate_pose(
     rotation, _ = cv2.Rodrigues(rvec)
     translation = np.asarray(tvec, dtype=np.float64).ravel()
     projected, _ = cv2.projectPoints(object_points[keep], rvec, tvec, camera_matrix, None)
-    reprojection = np.linalg.norm(projected.reshape(-1, 2) - p1[valid[keep]], axis=1)
+    reprojection = np.linalg.norm(projected.reshape(-1, 2) - image_points[keep], axis=1)
 
     depth_check: float | None = None
     depth_count: int | None = None
     if depth1_mm is not None:
-        z1 = bilinear_depth(depth1_mm.astype(np.float64) * DEPTH_UNIT_M, p1[valid[keep]])
+        z1 = bilinear_depth(depth1_mm.astype(np.float64) * DEPTH_UNIT_M, image_points[keep])
         both = np.flatnonzero(np.isfinite(z1) & (z1 > MIN_DEPTH_M))
         depth_count = int(len(both))
         if len(both):
-            observed = backproject(p1[valid[keep[both]]], z1[both], camera_matrix)
+            observed = backproject(image_points[keep[both]], z1[both], camera_matrix)
             predicted = (rotation @ object_points[keep[both]].T).T + translation
             depth_check = float(np.median(np.linalg.norm(predicted - observed, axis=1)))
 
     return PoseEstimate(
-        len(matches),
+        match_count,
         len(valid),
         len(keep),
         np.asarray(rotation, dtype=np.float64),

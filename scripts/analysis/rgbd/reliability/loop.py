@@ -476,6 +476,9 @@ def _run_profile(args: argparse.Namespace, profile: str, selection: Path | None)
             return 2
     _write_report(out, config, profile, run_id, weight_hash)
     _write_previews(out, simulation_root)
+    from scripts.analysis.simulation_tables import publish_in_place
+
+    publish_in_place(out / "trajectories.csv", "loop", simulation_root)
     print(f"analysis: {out}", flush=True)
     print(
         "plot: python -m scripts.plot.reliability_loop "
@@ -1179,8 +1182,10 @@ def _truth_endpoint_m(out: Path, case_id: str) -> float | None:
     ]
     if not points:
         return None
+    first = min(points, key=lambda row: int(row["frame"]))
     last = max(points, key=lambda row: int(row["frame"]))
-    return math.hypot(float(last["x_m"]), float(last["y_m"]), float(last["z_m"]))
+    keys = ("world_x_m", "world_y_m", "world_z_m") if "world_x_m" in last else ("x_m", "y_m", "z_m")
+    return math.hypot(*(float(last[key]) - float(first[key]) for key in keys))
 
 
 def _write_calibration(out: Path, config: dict[str, object]) -> bool:

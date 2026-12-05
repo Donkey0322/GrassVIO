@@ -32,7 +32,7 @@ import shlex
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -74,7 +74,7 @@ from channels.rgbd.trajectory.drawing import (
     write_series_plot as write_series_plot,
 )
 from channels.rgbd.trajectory.drawing import (
-    write_trajectory_plot,
+    write_trajectory_plot as write_trajectory_plot,
 )
 from channels.rgbd.trajectory.model import (
     PlotMark as PlotMark,
@@ -200,6 +200,7 @@ class LoopSummary:
     unscorable_matches: int = 0
     random_seed: int | None = None
     weight_note: str = ""
+    coordinate_frame: str = "reference-camera"
 
     def text(self) -> str:
         distance = "" if self.distance_m is None else f"{self.distance_m:.6f}"
@@ -219,6 +220,7 @@ class LoopSummary:
             f"last_localized_frame: {self.last_index}",
             f"last_localized_timestamp_ns: {self.last_timestamp_ns}",
             f"last_localized_time_from_start_s: {self.last_offset_s:.6f}",
+            f"coordinate_frame: {self.coordinate_frame}",
             (
                 "last_localized_position_m: "
                 f"{self.last_position[0]:.6f}, "
@@ -657,6 +659,8 @@ def run(
     reliability_seed: int = 11,
     weights: ReliabilityWeights | None = None,
     weight_note: str = "",
+    world_frame: Path | None = None,
+    export_world: bool = True,
 ) -> LoopSummary:
     """Estimate one trajectory and write the plot, CSVs, and summary."""
     started = time.perf_counter()
@@ -730,15 +734,22 @@ def run(
         reliability_seed if reliability == "random" else None,
         weight_note,
     )
-    output.mkdir(parents=True, exist_ok=True)
-    write_trajectory_csv(output / "trajectory.csv", chain.nodes)
+    from scripts.analysis.trajectory_world import REFERENCE_POSES, export_odometry
+
+    reference_path = output / REFERENCE_POSES
+    reference_path.parent.mkdir(parents=True, exist_ok=True)
+    write_trajectory_csv(reference_path, chain.nodes)
     write_attempts_csv(output / "attempts.csv", chain.attempts, depth_of)
-    write_trajectory_plot(
-        output / "trajectory.svg",
-        chain.nodes,
-        bridge_flags(chain.nodes, sampled),
-        _plot_title(dataset.name, method, reliability, reliability_seed, summary.status),
-    )
+    if export_world:
+        last_position, coordinate_frame = export_odometry(
+            dataset,
+            output,
+            chain.nodes,
+            bridge_flags(chain.nodes, sampled),
+            _plot_title(dataset.name, method, reliability, reliability_seed, summary.status),
+            metadata_path=world_frame,
+        )
+        summary = replace(summary, last_position=last_position, coordinate_frame=coordinate_frame)
     (output / "summary.txt").write_text(summary.text())
     print(summary.text(), end="")
     return summary
@@ -753,6 +764,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, default=None, help="One extracted recording.")
     parser.add_argument("--source", type=Path, default=None, help="Folder of extracts.")
     parser.add_argument("--out", type=Path, default=None, help="Output directory")
+    parser.add_argument("--world-frame", type=Path, help="Verified GrassVIO world-frame metadata")
     parser.add_argument("--stride", type=int, default=1, help="Keep every Nth RGB frame")
     parser.add_argument("--frames", type=int, default=0, help="First N RGB frames; 0 means all")
     parser.add_argument(
@@ -839,6 +851,8 @@ def main(argv: list[str] | None = None) -> int:
             ]
             if args.weights is not None:
                 forwarded.extend(["--weights", str(args.weights)])
+            if args.world_frame is not None:
+                forwarded.extend(["--world-frame", str(args.world_frame)])
             if args.out is not None:
                 destination = args.out / dataset.name if len(datasets) > 1 else args.out
                 forwarded.extend(["--out", str(destination)])
@@ -877,6 +891,8 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.reliability == "random":
         command_argv.extend(["--seed", str(args.seed)])
+    if args.world_frame is not None:
+        command_argv.extend(["--world-frame", str(args.world_frame)])
     loaded_weights = None
     weight_note = ""
     try:
@@ -905,8 +921,9 @@ def main(argv: list[str] | None = None) -> int:
             reliability_seed=int(args.seed),
             weights=loaded_weights,
             weight_note=weight_note,
+            world_frame=args.world_frame,
         )
-    except (FeatureError, ValueError) as error:
+    except (OSError, FeatureError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from channels.camera_world import DEFAULT_GRASS_HEIGHT_M
-from channels.trajectory.io import write_trajectory
+from channels.trajectory.io import trajectory_coordinate_frame, write_trajectory
 from channels.trajectory.types import TrajectoryPoint
 from scripts.analysis.world_frame import build_ground_frame, read_gravity_anchor
 from scripts.plot.trajectory_frames import XYZ, RigidTransform, invariants
@@ -26,7 +26,7 @@ WORLD_LABEL = "GrassVIO world frame"
 
 
 def add_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--frame", choices=("legacy", "grassvio-world"), default="legacy")
+    parser.add_argument("--frame", choices=("grassvio-world",), default="grassvio-world")
     parser.add_argument("--dataset", type=Path, help="Recording containing gravity_unit_vector.csv")
     parser.add_argument("--image-root", type=Path, help="Recording stream directory or its parent")
     parser.add_argument("--grass-depth-m", type=float, help="Explicit grass-top optical depth")
@@ -43,31 +43,83 @@ def convert_aligned(
     *,
     aligned_paths: dict[str, Path] | None = None,
 ) -> dict[str, list[TrajectoryPoint]]:
+    from extract.repo import repo_root
+    from scripts.analysis.trajectory_world import source_frame
+
     dataset: Path | None = args.dataset
-    if dataset is None or args.out is None:
-        raise ValueError("--frame grassvio-world requires --dataset and a separate --out")
+    if dataset is None:
+        visual_meta = visual_path.parent / "trajectory_metadata.json"
+        if visual_meta.is_file():
+            dataset = Path(json.loads(visual_meta.read_text())["source_extract"])
+        else:
+            comparison = next(iter(comparisons.values()))
+            recording = comparison.parent.name
+            dataset = repo_root() / "out/extract" / recording
     if output.resolve() in {folder.resolve() for folder in comparisons.values()}:
         raise ValueError("--out must be separate from the source comparison directories")
-    anchor = read_gravity_anchor(dataset)
-    matches = [
-        point
-        for point in visual
-        if point.frame == anchor.frame and point.timestamp_ns == anchor.timestamp_ns
-    ]
-    if len(matches) != 1:
+    pose_paths = {
+        "visual": visual_path,
+        **{
+            name: (aligned_paths or {}).get(name, folder / "openvins_camera_aligned.csv")
+            for name, folder in comparisons.items()
+        },
+    }
+    kinds = {trajectory_coordinate_frame(path) for path in pose_paths.values()}
+    already_world = kinds == {"grassvio-world-frame-v1"}
+    if already_world:
+        frames = [
+            json.loads((path.parent / "world_frame.json").read_text())
+            for path in pose_paths.values()
+        ]
+        metadata = frames[0]
+        for item in frames:
+            if (
+                any(
+                    metadata[key] != item[key]
+                    for key in (
+                        "format",
+                        "recording",
+                        "reference",
+                        "rotation_world_from_camera",
+                        "translation_world_from_camera_m",
+                    )
+                )
+                or item["recording"] != dataset.name
+            ):
+                raise ValueError("aligned world trajectories must share a physical reference")
+        transform = RigidTransform(np.eye(3), np.zeros(3))
+        r = transform.rotation
+    elif kinds != {None}:
         raise ValueError(
-            f"{visual_path}: no unique visual pose for {dataset.name} anchor f{anchor.frame}"
+            "the visual and aligned OpenVINS trajectories must share a coordinate schema"
         )
-    pose = matches[0]
-    converter, metadata = build_ground_frame(
-        dataset,
-        anchor,
-        grass_height_m=args.grass_height_m,
-        grass_depth_override_m=args.grass_depth_m,
-        image_root=args.image_root,
-    )
-    r = converter.rotation_world_from_camera @ pose.rotation_world_from_body.T
-    transform = RigidTransform(r, converter.camera_center_world_m - r @ pose.position_m)
+    elif (dataset / "gravity_unit_vector.csv").is_file():
+        anchor = read_gravity_anchor(dataset)
+        matches = [
+            point
+            for point in visual
+            if point.frame == anchor.frame and point.timestamp_ns == anchor.timestamp_ns
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"{visual_path}: no unique visual pose for anchor f{anchor.frame}")
+        pose = matches[0]
+        converter, metadata = build_ground_frame(
+            dataset,
+            anchor,
+            grass_height_m=args.grass_height_m,
+            grass_depth_override_m=args.grass_depth_m,
+            image_root=args.image_root,
+        )
+        r = converter.rotation_world_from_camera @ pose.rotation_world_from_body.T
+        transform = RigidTransform(r, converter.camera_center_world_m - r @ pose.position_m)
+    else:
+        refs = {
+            p.frame: (p.timestamp_ns, p.position_m, p.rotation_world_from_body)
+            for p in visual
+            if p.frame is not None
+        }
+        transform, metadata = source_frame(dataset, refs)
+        r = transform.rotation
     original = {"visual": visual, **aligned}
     transformed = {
         name: [
@@ -83,14 +135,24 @@ def convert_aligned(
     validation = invariants(_indexed(original), _indexed(transformed))
     match_checks: dict[str, object] = {}
     match_rows: dict[str, list[dict[str, str]]] = {}
+    source_matches: dict[str, str] = {}
     for name, folder in comparisons.items():
-        pairs = folder / "time_matches.csv"
+        pairs = (
+            pose_paths[name].parent / f"{name}_time_matches_grassvio_world.csv"
+            if already_world
+            else folder / "time_matches.csv"
+        )
+        source_matches[name] = str(pairs.resolve())
         match_rows[name], match_checks[name] = _convert_matches(
-            pairs, visual, aligned[name], transform
+            pairs, visual, aligned[name], transform, already_world=already_world
         )
     output.mkdir(parents=True, exist_ok=True)
     for name, points in transformed.items():
-        write_trajectory(output / f"{name}_grassvio_world.csv", points)
+        write_trajectory(
+            output / f"{name}_grassvio_world.csv",
+            points,
+            coordinate_frame="grassvio-world-frame-v1",
+        )
     for name, rows in match_rows.items():
         with (output / f"{name}_time_matches_grassvio_world.csv").open(
             "w", newline="", encoding="utf-8"
@@ -110,10 +172,7 @@ def convert_aligned(
                 for name, folder in comparisons.items()
             },
         },
-        source_time_matches={
-            name: str((folder / "time_matches.csv").resolve())
-            for name, folder in comparisons.items()
-        },
+        source_time_matches=source_matches,
         alignment="existing visual alignment, registered by one saved visual camera anchor pose",
         source_to_world=transform.metadata(),
         validation=validation,
@@ -143,6 +202,8 @@ def _convert_matches(
     visual: list[TrajectoryPoint],
     aligned: list[TrajectoryPoint],
     transform: RigidTransform,
+    *,
+    already_world: bool = False,
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
     visual_by_time = {point.timestamp_ns: point.position_m for point in visual}
     aligned_by_time = {point.timestamp_ns: point.position_m for point in aligned}
@@ -156,7 +217,7 @@ def _convert_matches(
                 ("visual", "visual_timestamp_ns", visual_by_time),
                 ("aligned_openvins", "openvins_timestamp_ns", aligned_by_time),
             ):
-                columns = [f"{prefix}_{axis}_m" for axis in XYZ]
+                columns = [f"{prefix}{'_world' if already_world else ''}_{axis}_m" for axis in XYZ]
                 value = np.array([float(row[col]) for col in columns])
                 reference = table.get(int(row[stamp_col]))
                 if reference is None or not np.allclose(reference, value, atol=1e-8, rtol=0):
@@ -165,7 +226,10 @@ def _convert_matches(
                     )
                 new = transform.apply(value)
                 points.append(new)
-                row.update(zip(columns, map(str, new.tolist()), strict=True))
+                for col, axis, coordinate in zip(columns, XYZ, new, strict=True):
+                    row.pop(col)
+                    row[f"{prefix}_world_{axis}_m"] = str(coordinate)
+            row["coordinate_frame"] = "grassvio-world-frame-v1"
             errors.append(float(row["position_error_m"]))
             new_errors.append(float(np.linalg.norm(points[0] - points[1])))
             rows.append(row)

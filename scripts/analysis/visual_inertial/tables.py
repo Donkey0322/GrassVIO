@@ -32,6 +32,12 @@ from channels.rgbd.trajectory.odometry import (
     write_orientation_plot,
     write_series_plot,
 )
+from scripts.analysis.trajectory_world import (
+    WORLD_ROTATION_COLUMNS,
+    published_kind,
+    spatial_frame,
+)
+from scripts.plot.trajectory_frames import WORLD_COLUMNS
 
 MODE_COLORS = {
     "off": "#1d4ed8",
@@ -248,10 +254,13 @@ def write_mode_summary(pair_poses: Path, destination: Path) -> None:
 def write_selection_figures(folder: Path, title: str) -> None:
     """Draw four VO paths and the rotation gap from ``pair_poses.csv`` and ``trajectory.csv``."""
     trajectory = _read(folder / "trajectory.csv")
+    kind = published_kind(folder, trajectory)
+    if kind is None:
+        raise ValueError(f"{folder}: selection figures require a world trajectory")
     pairs = _read(folder / "pair_poses.csv")
-    _plot_paths(folder / "trajectory_modes.svg", trajectory, title)
+    _plot_paths(folder / "trajectory_modes.svg", trajectory, title, kind)
     _plot_rotation_gap(folder / "rotation_gap.svg", pairs, title)
-    _plot_components(folder / "components.png", pairs, title)
+    _plot_components(folder / "components.png", pairs, trajectory, title)
 
 
 def _estimate_row(
@@ -340,12 +349,16 @@ def _relative(
 def _nodes(path: Path) -> dict[tuple[str, int], tuple[np.ndarray, np.ndarray]]:
     found: dict[tuple[str, int], tuple[np.ndarray, np.ndarray]] = {}
     for row in _read(path):
-        if row["mode"] == "imu" or not row.get("r00"):
+        columns = (
+            WORLD_ROTATION_COLUMNS
+            if WORLD_ROTATION_COLUMNS[0] in row
+            else tuple(f"r{r}{c}" for r in range(3) for c in range(3))
+        )
+        if row["mode"] == "imu" or not row.get(columns[0]):
             continue
-        rotation = np.array(
-            [float(row[f"r{r}{c}"]) for r in range(3) for c in range(3)],
-            dtype=np.float64,
-        ).reshape(3, 3)
+        rotation = np.array([float(row[key]) for key in columns]).reshape(3, 3)
+        if columns == WORLD_ROTATION_COLUMNS:
+            rotation = rotation.T
         translation = _translation_from_center(rotation, row)
         found[(row["mode"], int(row["frame"]))] = (rotation, translation)
     return found
@@ -353,22 +366,25 @@ def _nodes(path: Path) -> dict[tuple[str, int], tuple[np.ndarray, np.ndarray]]:
 
 def _translation_from_center(rotation: np.ndarray, row: dict[str, str]) -> np.ndarray:
     """Invert ``center = -R.T @ t`` when the chain stored the camera center."""
-    center = np.array([float(row["x_m"]), float(row["y_m"]), float(row["z_m"])], dtype=np.float64)
+    columns = WORLD_COLUMNS if WORLD_COLUMNS[0] in row else ("x_m", "y_m", "z_m")
+    center = np.array([float(row[key]) for key in columns], dtype=np.float64)
     return -rotation @ center
 
 
-def _plot_paths(path: Path, rows: Sequence[dict[str, str]], title: str) -> None:
+def _plot_paths(path: Path, rows: Sequence[dict[str, str]], title: str, kind: str) -> None:
     series: list[PlotSeries] = []
     origin = None
     end = None
     for mode in RELIABILITY_MODES:
         chosen = [
-            row for row in rows if row["mode"] == mode and row["x_m"] not in ("", UNAVAILABLE)
+            row
+            for row in rows
+            if row["mode"] == mode and row[WORLD_COLUMNS[0]] not in ("", UNAVAILABLE)
         ]
         if len(chosen) < 2:
             continue
         positions = np.array(
-            [[float(row["x_m"]), float(row["y_m"]), float(row["z_m"])] for row in chosen],
+            [[float(row[key]) for key in WORLD_COLUMNS] for row in chosen],
             dtype=np.float64,
         )
         frames = [int(row["frame"]) for row in chosen]
@@ -379,7 +395,15 @@ def _plot_paths(path: Path, rows: Sequence[dict[str, str]], title: str) -> None:
             end = positions[-1]
     if not series or origin is None or end is None:
         return
-    write_series_plot(path, series, title, origin=origin, end=end, end_label="last shared draw")
+    write_series_plot(
+        path,
+        series,
+        title,
+        origin=origin,
+        end=end,
+        end_label="last shared draw",
+        frame=spatial_frame(kind),
+    )
 
 
 def _plot_rotation_gap(path: Path, rows: Sequence[dict[str, str]], title: str) -> None:
@@ -424,8 +448,21 @@ def _plot_rotation_gap(path: Path, rows: Sequence[dict[str, str]], title: str) -
         write_orientation_plot(path, series, f"{title}: rotation gap vs gyro")
 
 
-def _plot_components(path: Path, rows: Sequence[dict[str, str]], title: str) -> None:
-    names = ("rx deg", "ry deg", "rz deg", "tx m", "ty m", "tz m")
+def _plot_components(
+    path: Path,
+    rows: Sequence[dict[str, str]],
+    trajectory: Sequence[dict[str, str]],
+    title: str,
+) -> None:
+    names = (
+        *(f"World rotation vector {ax} (deg)" for ax in "XYZ"),
+        *(f"World displacement Δ{ax} (m)" for ax in "XYZ"),
+    )
+    nodes = {
+        (row["mode"], int(row["frame"])): row
+        for row in trajectory
+        if row["mode"] != "imu" and row[WORLD_COLUMNS[0]] not in ("", UNAVAILABLE)
+    }
     fig, axes = plt.subplots(2, 3, figsize=(12, 6.2), sharex=True)
     origin_ns = None
     for row in rows:
@@ -443,8 +480,15 @@ def _plot_components(path: Path, rows: Sequence[dict[str, str]], title: str) -> 
         ]
         if not chosen:
             continue
-        times = [(int(row["target_timestamp_ns"]) - origin_ns) / 1e9 for row in chosen]
-        components = [_components(row) for row in chosen]
+        components, times = [], []
+        for row in chosen:
+            a, b = (nodes.get((mode, int(row[f"{key}_frame"]))) for key in ("source", "target"))
+            if a is None or b is None:
+                continue
+            components.append(_components(a, b))
+            times.append((int(row["target_timestamp_ns"]) - origin_ns) / 1e9)
+        if not components:
+            continue
         stacked = np.vstack(components)
         for axis, name in enumerate(names):
             axes[axis // 3, axis % 3].plot(
@@ -463,14 +507,14 @@ def _plot_components(path: Path, rows: Sequence[dict[str, str]], title: str) -> 
     plt.close(fig)
 
 
-def _components(row: dict[str, str]) -> np.ndarray:
-    rotation = np.array(
-        [float(row[f"r{r}{c}"]) for r in range(3) for c in range(3)],
-        dtype=np.float64,
-    ).reshape(3, 3)
-    rvec, _ = cv2.Rodrigues(rotation)
+def _components(a: dict[str, str], b: dict[str, str]) -> np.ndarray:
+    qa, qb = (
+        np.array([float(row[key]) for key in WORLD_ROTATION_COLUMNS]).reshape(3, 3)
+        for row in (a, b)
+    )
+    rvec, _ = cv2.Rodrigues(qb @ qa.T)
     degrees = np.degrees(np.asarray(rvec, dtype=np.float64).reshape(3))
-    translation = np.array([float(row["tx_m"]), float(row["ty_m"]), float(row["tz_m"])])
+    translation = np.array([float(b[key]) - float(a[key]) for key in WORLD_COLUMNS])
     return np.concatenate([degrees, translation])
 
 

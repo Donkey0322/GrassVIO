@@ -23,8 +23,12 @@ class SpatialFrame(Enum):
         ("Reference-camera XY", 1),
     )
     GRASSVIO_WORLD = (
-        ("Top view (XY)", 1),
-        ("Side view (XZ)", 2),
+        ("GrassVIO world · Top view (XY)", 1),
+        ("GrassVIO world · Side view (XZ)", 2),
+    )
+    SIMULATION_WORLD = (
+        ("Simulation world · Top view (XY)", 1),
+        ("Simulation world · Side view (XZ)", 2),
     )
 
 

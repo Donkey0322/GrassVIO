@@ -39,8 +39,15 @@ from channels.rgbd.trajectory.model import (  # noqa: E402
     TimeSeries,
     TrajectoryNode,
 )
+from scripts.analysis.trajectory_world import (
+    RECORDED_FORMAT,
+    SIMULATION_FORMAT,
+    WORLD_ROTATION_COLUMNS,
+    published_kind,
+    spatial_frame,
+)
 from scripts.plot.legacy_frames import convert_reference_camera  # noqa: E402
-from scripts.plot.trajectory_frames import require_world_output
+from scripts.plot.trajectory_frames import WORLD_COLUMNS, require_world_output
 
 _REPO = repo_root()
 _WIND = "#c2410c"
@@ -88,26 +95,26 @@ def main(argv: list[str] | None = None) -> int:
             "Marks the start and the last frame. Does not rerun VO or the IMU."
         ),
     )
-    parser.add_argument("--frame", choices=("legacy", "grassvio-world"), default="legacy")
+    parser.add_argument("--frame", choices=("grassvio-world", "simulation-world"))
     parser.add_argument(
         "--world-frame", type=Path, help="Verified GrassVIO v1 metadata for this recording"
     )
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    require_world_output(parser, args)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied)
+    require_world_output(parser, args, supplied)
     world_frame: Path | None = args.world_frame
-    if args.frame == "grassvio-world" and world_frame is None:
-        print("error: grassvio-world requires --world-frame", file=sys.stderr)
-        return 1
-    if args.frame == "legacy" and world_frame is not None:
-        print("error: use --frame grassvio-world with --world-frame", file=sys.stderr)
-        return 1
     if args.aligned_overview:
         if args.loop_overview:
             print("error: --aligned-overview is separate from --loop-overview.", file=sys.stderr)
             return 1
         destination = args.out or args.input
         try:
-            written = aligned_overview(args.input, destination, world_frame=world_frame)
+            written = aligned_overview(
+                args.input,
+                destination,
+                world_frame=world_frame,
+                require_world=True,
+            )
         except (OSError, ValueError, KeyError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
@@ -122,9 +129,21 @@ def main(argv: list[str] | None = None) -> int:
         destination = folder if args.out is None else args.out / folder.name
         try:
             if args.loop_overview:
-                written = loop_overview(folder, destination, args.labels, world_frame=world_frame)
+                written = loop_overview(
+                    folder,
+                    destination,
+                    args.labels,
+                    world_frame=world_frame,
+                    require_world=True,
+                )
             else:
-                written = redraw(folder, destination, args.labels, world_frame=world_frame)
+                written = redraw(
+                    folder,
+                    destination,
+                    args.labels,
+                    world_frame=world_frame,
+                    require_world=True,
+                )
         except (OSError, ValueError, KeyError) as exc:
             print(f"error: {folder}: {exc}", file=sys.stderr)
             return 1
@@ -139,14 +158,18 @@ def redraw(
     labels: Path | None,
     *,
     world_frame: Path | None = None,
+    require_world: bool = True,
 ) -> list[Path]:
     table = folder / "trajectory.csv"
     with table.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     if not rows:
         raise ValueError(f"{table} is empty")
+    kind = published_kind(folder, rows)
+    if require_world and kind is None and world_frame is None:
+        raise ValueError(f"{table}: legacy poses need a verified --world-frame or migration")
     destination.mkdir(parents=True, exist_ok=True)
-    if world_frame is not None and folder.resolve() == destination.resolve():
+    if kind is None and world_frame is not None and folder.resolve() == destination.resolve():
         raise ValueError("world plots require a destination outside the source directory")
     if "mode" in rows[0]:
         return _wind(folder, rows, destination, labels, world_frame=world_frame)
@@ -182,10 +205,11 @@ def _loop(
     imu_rows = _imu_rows(folder)
     extra: list[PlotSeries] = []
     title = f"{recording}: RGB-D VO, labeled revisit, and last frame"
+    kind = published_kind(folder, rows)
     if imu_rows:
-        positions = np.vstack(
-            [[float(row["x_m"]), float(row["y_m"]), float(row["z_m"])] for row in imu_rows]
-        )
+        if published_kind(folder, imu_rows) != kind:
+            raise ValueError(f"{folder}: RGB-D and IMU positions use different coordinate frames")
+        positions = np.vstack([_center(row) for row in imu_rows])
         extra.append(
             PlotSeries(
                 "IMU position",
@@ -204,9 +228,9 @@ def _loop(
         nodes[index + 1].index - nodes[index].index > 1 for index in range(len(nodes) - 1)
     )
     spatial = destination / "trajectory_marked.svg"
-    frame = SpatialFrame.REFERENCE_CAMERA
+    frame = spatial_frame(kind) if kind else SpatialFrame.REFERENCE_CAMERA
     plotted_nodes = nodes
-    if world_frame is not None:
+    if kind is None and world_frame is not None:
         if imu_rows:
             raise ValueError(f"{folder}: IMU overlay lacks a verified shared source pose")
         plotted = convert_reference_camera(
@@ -248,8 +272,9 @@ def _wind(
     imu = [row for row in rows if row.get("mode") == "imu" and _has_position(row)]
     imu_rotation = [row for row in rows if row.get("mode") == "imu" and _has_rotation(row)]
     plotted_visual, plotted_imu = visual, imu
-    frame = SpatialFrame.REFERENCE_CAMERA
-    if world_frame is not None:
+    kind = published_kind(folder, rows)
+    frame = spatial_frame(kind) if kind else SpatialFrame.REFERENCE_CAMERA
+    if kind is None and world_frame is not None:
         first = visual[0]
         series = {"RGB-D VO": _positions_with_stamps(visual)}
         if imu:
@@ -313,7 +338,7 @@ def _wind(
 
 def _node(row: dict[str, str]) -> TrajectoryNode:
     rotation = _rotation(row)
-    position = np.array([float(row["x_m"]), float(row["y_m"]), float(row["z_m"])], dtype=np.float64)
+    position = _center(row)
     translation = -rotation @ position
     source = row.get("source_frame") or ""
     return TrajectoryNode(
@@ -327,32 +352,30 @@ def _node(row: dict[str, str]) -> TrajectoryNode:
 
 
 def _rotation(row: dict[str, str]) -> np.ndarray:
+    if WORLD_ROTATION_COLUMNS[0] in row:
+        return np.array([float(row[k]) for k in WORLD_ROTATION_COLUMNS]).reshape(3, 3).T
     values = [float(row[f"r{r}{c}"]) for r in range(3) for c in range(3)]
     return np.array(values, dtype=np.float64).reshape(3, 3)
 
 
 def _has_rotation(row: dict[str, str]) -> bool:
     try:
-        for r in range(3):
-            for c in range(3):
-                float(row.get(f"r{r}{c}") or "")
-    except ValueError:
+        _rotation(row)
+    except (KeyError, ValueError):
         return False
     return True
 
 
 def _has_position(row: dict[str, str]) -> bool:
     try:
-        float(row.get("x_m") or "")
-        float(row.get("y_m") or "")
-        float(row.get("z_m") or "")
-    except ValueError:
+        return bool(np.all(np.isfinite(_center(row))))
+    except (KeyError, ValueError):
         return False
-    return True
 
 
 def _center(row: dict[str, str]) -> np.ndarray:
-    return np.array([float(row["x_m"]), float(row["y_m"]), float(row["z_m"])], dtype=np.float64)
+    cols = WORLD_COLUMNS if WORLD_COLUMNS[0] in row else ("x_m", "y_m", "z_m")
+    return np.array([float(row[name]) for name in cols], dtype=np.float64)
 
 
 def _imu_rows(folder: Path) -> list[dict[str, str]]:
@@ -516,7 +539,11 @@ def _time_series(name: str, color: str, rows: list[dict[str, str]]) -> TimeSerie
 
 
 def aligned_overview(
-    folder: Path, destination: Path, *, world_frame: Path | None = None
+    folder: Path,
+    destination: Path,
+    *,
+    world_frame: Path | None = None,
+    require_world: bool = True,
 ) -> list[Path]:
     """Equal-scale RGB-D and IMU paths, plus a zoomed RGB-D panel.
 
@@ -524,7 +551,11 @@ def aligned_overview(
     common frame are marked.
     """
     path = _aligned_csv(folder)
-    rows = list(csv.DictReader(path.open(newline="", encoding="utf-8")))
+    with path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    kind = published_kind(path.parent, rows)
+    if require_world and kind is None and world_frame is None:
+        raise ValueError(f"{path}: reference-camera comparison needs a verified migration")
     visual = _aligned_series(rows, "rgbd")
     inertial = _aligned_series(rows, "imu")
     if len(visual) < 2 or len(inertial) < 2:
@@ -534,7 +565,7 @@ def aligned_overview(
     last = max(common_frames)
     visual = [item for item in visual if start <= item[0] <= last]
     inertial = [item for item in inertial if start <= item[0] <= last]
-    coordinate = rows[0]["coordinate_frame"]
+    coordinate = rows[0].get("coordinate_frame", "")
     recording = path.parent.name
     visual_last = _aligned_xyz(visual, last)
     imu_last = _aligned_xyz(inertial, last)
@@ -548,8 +579,16 @@ def aligned_overview(
     destination.mkdir(parents=True, exist_ok=True)
     output = destination / "trajectory_aligned.png"
     fig, axes = plt.subplots(1, 2, figsize=(11, 5.2))
-    frame_label = f"Reference-camera XZ · f{coordinate}"
-    if world_frame is not None:
+    if kind == RECORDED_FORMAT:
+        frame_label = "GrassVIO world frame · XZ"
+        frame_sentence = "coordinate frame: GrassVIO world"
+    elif kind == SIMULATION_FORMAT:
+        frame_label = "Simulation world frame · XZ"
+        frame_sentence = "coordinate frame: simulation world"
+    else:
+        frame_label = f"Reference-camera XZ · f{coordinate}"
+        frame_sentence = f"coordinate frame: camera of frame {coordinate}"
+    if kind is None and world_frame is not None:
         if path.parent.resolve() == destination.resolve():
             raise ValueError("world plots require a destination outside the source directory")
         if len({row["coordinate_frame"] for row in rows}) != 1:
@@ -564,6 +603,7 @@ def aligned_overview(
         )
         visual, inertial = converted["RGB-D"], converted["IMU"]
         frame_label = "GrassVIO world frame · XZ"
+        frame_sentence = "coordinate frame: GrassVIO world"
     _draw_aligned(axes[0], visual, inertial, start, last, zoom=False)
     _draw_aligned(axes[1], visual, inertial, start, last, zoom=True)
     fig.suptitle(
@@ -574,7 +614,7 @@ def aligned_overview(
     fig.savefig(output, dpi=160)
     plt.close(fig)
     print(f"recording: {recording}")
-    print(f"coordinate frame: camera of frame {coordinate}")
+    print(frame_sentence)
     print(f"start frame {start} timestamp_ns {visual[0][1]}")
     print(f"last frame {last} timestamp_ns {_aligned_stamp(visual, last)}")
     print("units: metres")
@@ -597,7 +637,7 @@ def _aligned_series(rows: list[dict[str, str]], source: str) -> list[tuple[int, 
         (
             int(row["frame"]),
             int(row["timestamp_ns"]),
-            np.array([float(row["x_m"]), float(row["y_m"]), float(row["z_m"])]),
+            _center(row),
         )
         for row in rows
         if row["source"] == source
@@ -670,6 +710,7 @@ def loop_overview(
     labels: Path | None,
     *,
     world_frame: Path | None = None,
+    require_world: bool = True,
 ) -> list[Path]:
     """Two-panel x–z overview from a saved loop result.
 
@@ -679,6 +720,13 @@ def loop_overview(
     destination.mkdir(parents=True, exist_ok=True)
     revisit_path = labels or (_REPO / "data" / "recording_labels" / "revisits.csv")
     saved = _saved_positions(folder)
+    with (folder / "trajectory.csv").open(newline="") as stream:
+        trajectory = list(csv.DictReader(stream))
+    kind = published_kind(folder, trajectory)
+    if saved and published_kind(folder, saved) != kind:
+        raise ValueError(f"{folder}: RGB-D and IMU overview coordinates differ")
+    if require_world and kind is None and world_frame is None:
+        raise ValueError(f"{folder}: reference-camera overview needs a verified migration")
     visual, imu, initialization = _split_saved(saved)
     recording = _overview_recording(folder, saved)
     revisits = _revisit_frames(revisit_path, recording)
@@ -696,7 +744,9 @@ def loop_overview(
     footer = _revisit_gap(revisits, visual, imu)
     subtitle = _overview_subtitle(common, initialization, imu)
     frame_label = "Reference-camera XZ"
-    if world_frame is not None:
+    if kind:
+        frame_label = f"{spatial_frame(kind).value[1][0]}"
+    elif world_frame is not None:
         if folder.resolve() == destination.resolve():
             raise ValueError("world plots require a destination outside the source directory")
         if imu:

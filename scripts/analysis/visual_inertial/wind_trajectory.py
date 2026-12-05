@@ -94,14 +94,24 @@ from scripts.analysis.support.segments import (
     read_segments,
     reference_policy,
 )
+from scripts.analysis.trajectory_world import (
+    WORLD_ROTATION_COLUMNS,
+    export_table,
+    published_kind,
+    references,
+    source_frame,
+    spatial_frame,
+)
 from scripts.analysis.visual_inertial.reference import carried_poses
 from scripts.analysis.visual_inertial.tables import (
     write_estimated_pairs,
     write_mode_summary,
     write_selection_figures,
 )
+from scripts.plot.trajectory_frames import WORLD_COLUMNS
 
 _REPO = repo_root()
+REFERENCE_TRAJECTORY = Path("internal/trajectory_reference_camera.csv")
 DEFAULT_SEED = 11
 SPATIAL_TERMS = (
     "Two-frame spatial: rank by neighborhood innovation (spatial) and neighborhood "
@@ -293,6 +303,39 @@ def run(
         last_shared,
         seed,
     )
+    transform, metadata = source_frame(dataset, references(chains["off"].nodes))
+    metadata["source_trajectory"] = REFERENCE_TRAJECTORY.as_posix()
+    rotation_basis: dict[str, np.ndarray | None] = {}
+    if not reference.translation_available:
+        common = next(
+            (node for node in chains["off"].nodes if node.timestamp_ns in reference.rotation),
+            None,
+        )
+        rotation_basis["imu"] = (
+            transform.rotation @ common.rotation.T @ reference.rotation[common.timestamp_ns]
+            if common is not None
+            else None
+        )
+        metadata["imu_orientation_reference"] = (
+            {
+                "frame": common.index,
+                "timestamp_ns": common.timestamp_ns,
+                "method": "unfiltered RGB-D orientation at the first shared frame",
+            }
+            if common is not None
+            else {"status": "no shared camera orientation"}
+        )
+    metadata["validation"] = export_table(
+        output / REFERENCE_TRAJECTORY,
+        output / "trajectory.csv",
+        transform,
+        metadata,
+        series_column="mode",
+        rotations=True,
+        rotation_basis=rotation_basis,
+    )
+    (output / "world_frame.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    write_selection_figures(output, f"{dataset.name} four selections")
     if legacy:
         assert stationary_start_frame is not None and stationary_end_frame is not None
         assert reference.gyro_bias is not None and reference.specific_force is not None
@@ -572,8 +615,9 @@ def _write_tables(
                 seed,
             ]
         )
+    (output / REFERENCE_TRAJECTORY).parent.mkdir(parents=True, exist_ok=True)
     _write(
-        output / "trajectory.csv",
+        output / REFERENCE_TRAJECTORY,
         (
             "mode",
             "frame",
@@ -650,7 +694,6 @@ def _write_tables(
         gaps=gaps,
     )
     write_mode_summary(output / "pair_poses.csv", output)
-    write_selection_figures(output, f"{recording} four selections")
 
 
 def _difference(visual: ImuPose, reference: ImuPose) -> tuple[float, float]:
@@ -1326,6 +1369,8 @@ def run_comparisons(
 
 _CHAIN_FILES = (
     "trajectory.csv",
+    "world_frame.json",
+    REFERENCE_TRAJECTORY.as_posix(),
     "steps.csv",
     "summary.csv",
     "notes.txt",
@@ -1346,6 +1391,7 @@ def _copy_chain(source: Path, destination: Path) -> None:
     for name in _CHAIN_FILES:
         src = source / name
         if src.is_file():
+            (destination / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, destination / name)
 
 
@@ -1412,7 +1458,13 @@ def _reusable(
     A folder that only matches the frame range is a historical chain. It is not
     reused, including when ``--out`` points somewhere else.
     """
-    needed = ("trajectory.csv", "steps.csv", "summary.csv", "comparison_settings.json")
+    needed = (
+        "trajectory.csv",
+        "steps.csv",
+        "summary.csv",
+        "world_frame.json",
+        "comparison_settings.json",
+    )
     if not all((destination / name).is_file() for name in needed):
         return False
     parsed: object = json.loads(
@@ -1461,6 +1513,9 @@ def _check_shared_counts(path: Path) -> None:
 def write_condition_plots(folder: Path, take: TakeSpec, *, overlay_available: bool = False) -> bool:
     """VO portions, and a position overlay only when an IMU position was estimated."""
     trajectory = _read_csv(folder / "trajectory.csv")
+    kind = published_kind(folder, trajectory)
+    if kind is None:
+        raise ValueError(f"{folder}: wind trajectory requires a world-frame export")
     by_mode: dict[str, list[dict[str, str]]] = {}
     for row in trajectory:
         by_mode.setdefault(row["mode"], []).append(row)
@@ -1478,6 +1533,7 @@ def write_condition_plots(folder: Path, take: TakeSpec, *, overlay_available: bo
         origin=origin,
         end=end,
         end_label=f"frame {visual[-1]['frame']}",
+        frame=spatial_frame(kind),
     )
     comparison = folder / "trajectory_comparison.svg"
     if position is None:
@@ -1493,6 +1549,7 @@ def write_condition_plots(folder: Path, take: TakeSpec, *, overlay_available: bo
             origin=origin,
             end=end,
             end_label=f"frame {visual[-1]['frame']}",
+            frame=spatial_frame(kind),
         )
     origin_visual, origin_imu = _shared_orientation_origin(visual, imu)
     covered_imu = [row for row in imu if _has_rotation(row)]
@@ -1527,7 +1584,9 @@ def write_condition_plots(folder: Path, take: TakeSpec, *, overlay_available: bo
 
 def imu_position_series(rows: Sequence[dict[str, str]]) -> PlotSeries | None:
     """Return the IMU polyline, or None when translation was not estimated."""
-    if not rows or any(row["x_m"] == UNAVAILABLE for row in rows):
+    if not rows or any(
+        row.get(WORLD_COLUMNS[0], row.get("x_m")) in ("", UNAVAILABLE) for row in rows
+    ):
         return None
     return _position_series("IMU position estimate", _IMU_COLOR, rows)
 
@@ -1554,7 +1613,7 @@ def labeled_series(
 
 
 def _has_rotation(row: dict[str, str]) -> bool:
-    return row.get("r00", "") not in ("",)
+    return bool(row.get(WORLD_ROTATION_COLUMNS[0], row.get("r00", "")))
 
 
 def _shared_orientation_origin(
@@ -2044,13 +2103,16 @@ def _read_csv(path: Path) -> list[dict[str, str]]:
 
 
 def _matrix(row: Mapping[str, str]) -> np.ndarray:
+    if WORLD_ROTATION_COLUMNS[0] in row:
+        return np.array([float(row[col]) for col in WORLD_ROTATION_COLUMNS]).reshape(3, 3).T
     return np.array(
         [float(row[f"r{r}{c}"]) for r in range(3) for c in range(3)], dtype=np.float64
     ).reshape(3, 3)
 
 
 def _center(row: Mapping[str, str]) -> np.ndarray:
-    return np.array([float(row["x_m"]), float(row["y_m"]), float(row["z_m"])], dtype=np.float64)
+    columns = WORLD_COLUMNS if WORLD_COLUMNS[0] in row else ("x_m", "y_m", "z_m")
+    return np.array([float(row[col]) for col in columns], dtype=np.float64)
 
 
 def _wind_label(wind: str) -> str:

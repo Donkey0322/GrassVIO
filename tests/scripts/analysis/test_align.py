@@ -34,6 +34,7 @@ from scripts.analysis.visual_inertial.align import (
     imu_pose_in_color,
     load_alignment,
 )
+from tests.world_frame_fixture import write_world_frame
 
 _SECOND_NS = 1_000_000_000
 _NAME = "same_recording"
@@ -370,6 +371,7 @@ class TrajectoryCacheTests(unittest.TestCase):
             root = Path(raw)
             dataset = root / "extract" / _NAME
             _rgb(dataset, _STAMPS)
+            write_world_frame(dataset, 1, _STAMPS[1][1])
             cache = _alignment_csv(root / "alignment" / _NAME, _STAMPS)
             original = cache.read_bytes()
             output = root / "trajectory"
@@ -388,7 +390,7 @@ class TrajectoryCacheTests(unittest.TestCase):
             self.assertEqual(rows[0]["timestamp_ns"], "100")
             self.assertEqual(rows[0]["position"], "unavailable")
             self.assertEqual(rows[2]["timestamp_ns"], "300")
-            self.assertAlmostEqual(float(rows[2]["x_m"]), _CACHED_X_M)
+            self.assertAlmostEqual(float(rows[2]["world_y_m"]), -_CACHED_X_M)
 
     def test_imu_trajectory_does_not_put_cached_positions_on_new_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

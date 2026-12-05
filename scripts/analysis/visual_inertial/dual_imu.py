@@ -189,8 +189,10 @@ def run(
     }
     manifest_path = destination / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    summary_path = destination / "summary.md"
-    summary_path.write_text(_summary_text(manifest), encoding="utf-8")
+    from scripts.plot.recorded_frames import publish_comparison
+
+    publish_comparison(destination, destination, dual=True)
+    summary_path = write_world_summary(destination, manifest)
     return [pairs_path, world_path, manifest_path, summary_path]
 
 
@@ -528,9 +530,8 @@ def _summary_text(manifest: dict[str, Any]) -> str:
     lines = [
         f"# {manifest['recording']} dual IMU",
         "",
-        "Gravity-aligned local world frame; Z up. This is not a geographic frame,",
-        "and none of the three trajectories is ground truth or OpenVINS.",
-        "Differences below are path descriptions, not errors against a true trajectory.",
+        "GrassVIO world frame with Z up and an estimated ground origin.",
+        "The table describes the SIFT RGB-D and two IMU paths.",
         "",
         f"Anchor frame: `{manifest['anchor_frame']}` at `{manifest['anchor_timestamp_ns']}`.",
         f"Yaw source: `{manifest['yaw_source']}`.",
@@ -554,6 +555,23 @@ def _summary_text(manifest: dict[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def write_world_summary(destination: Path, manifest: dict[str, Any]) -> Path:
+    rows = _read_csv(destination / "world_trajectory.csv")
+    for name, summary in manifest["paths"].items():
+        heights = [float(row["world_z_m"]) for row in rows if row["source"] == name]
+        summary.update(height_min_m=min(heights), height_max_m=max(heights))
+    manifest.setdefault("camera_origin_yaw_source", manifest["yaw_source"])
+    manifest.update(
+        world_frame="grassvio-world-frame-v1",
+        world_frame_metadata="world_frame.json",
+        yaw_source="horizontal projection of the reference camera optical axis",
+    )
+    (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    path = destination / "summary.md"
+    path.write_text(_summary_text(manifest), encoding="utf-8")
+    return path
 
 
 def _expected_pairs(

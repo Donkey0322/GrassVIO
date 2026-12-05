@@ -760,6 +760,9 @@ def execute(
     _write_tables(analysis, experiment, sources, trials, choice)
     _write_trajectories(analysis, simulation, experiment, trials, choice)
     artifact_path = _write_artifact(analysis, experiment, sources, contexts, choice)
+    from scripts.analysis.simulation_tables import publish_in_place
+
+    publish_in_place(analysis / "trajectories.csv", "tuning", simulation)
     report = _report(experiment, sources, trials, choice)
     (analysis / "report.md").write_text(report, encoding="utf-8")
     print(report, flush=True)

@@ -324,7 +324,7 @@ Frames come from `data/recording_labels/revisits.csv`. A missing bag is extracte
 ```bash
 python -m scripts.analysis.rgbd.trajectory.loop --list
 python -m scripts.analysis.rgbd.trajectory.loop --bag 20261026_172644
-python -m scripts.analysis.rgbd.trajectory.synthetic_loop --out out/analysis/rgbd/trajectory/synthetic_loop
+python -m scripts.analysis.rgbd.trajectory.synthetic_loop
 ```
 
 ## What is committed
@@ -334,22 +334,26 @@ commit `data/*.db3` or anything under `out/`.
 
 ## Figure notes
 
-Use the saved-table plotting commands to redraw absolute trajectories in the GrassVIO
-ground frame or in the simulator's native world frame. The frame definitions, input
-requirements, support matrix, and reproduction commands are in
-[World and camera frames](docs/world_camera_frames.md).
+Trajectory CSVs and spatial figures use GrassVIO world for recordings and simulation
+world for synthetic runs. The frame definitions, data contracts, and reproduction
+commands are in [World and camera frames](docs/world_camera_frames.md).
+
+In the local output tree, the SIFT and ORB-SLAM3 comparison figures and paired CSVs are
+under `out/presentation/orbslam3_sift_overlap/`. For the full f2–900 SIFT curve in the
+073137 comparison, use `20261119_073137/sift_world.csv` and its sibling
+`world_frame.json`. The standalone odometry run for that recording ends at f734.
 
 
 Figures keep the title, axis labels, units, legend, and short objective markers such as
 frame numbers, `n=`, `Unavailable`, and `Threshold = x.xx px`. The notes below are not drawn.
 
 `IMU (RGB-D fitted)` is an offline fit to SIFT RGB-D poses. It is not ground truth.
-`IMU (v0 = 0 m/s)` starts at zero velocity. In the gravity-aligned local world frame, Z is up,
-the origin is the anchor frame, and yaw follows the camera heading. The detail view draws
+`IMU (v0 = 0 m/s)` starts at zero velocity. In GrassVIO world, Z is up,
+the origin is on the estimated ground under the anchor camera, and X follows its horizontal heading. The detail view draws
 RGB-D VO and the fitted IMU; the main world figure includes the zero-velocity IMU.
 
 On a real-wind trajectory, thick line segments are the reviewed wind frames. The wind-segment
-plot uses the same world rotation and zeros each series at its first sample in that span.
+plot uses the same world axes and shows displacement from each curve’s first common wind frame.
 Agreement between the fitted IMU and RGB-D is not an independent accuracy check. The same
 limit applies to the full-sequence compensation fit described under IMU drift.
 

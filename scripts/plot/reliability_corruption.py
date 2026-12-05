@@ -36,8 +36,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path)
     sim.add_options(parser)
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    require_world_output(parser, args)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied)
+    require_world_output(parser, args, supplied)
     try:
         source = args.input
         run = source if (source / "trajectory").is_dir() else source.parent
@@ -170,7 +171,11 @@ def _draw_trajectories(path: Path, destination: Path, root: Path, world: bool) -
         if source is not None:
             sequence, metadata, evidence = source
             frames = {int(row["frame"]) for row in selected}
-            for point in truth_trajectory(load_views(sequence / "truth" / "poses.csv")):
+            views = load_views(sequence / "truth" / "poses.csv")
+            canonical = selected[0].get("coordinate_frame") == sim.SIMULATION_FORMAT
+            points = views if canonical else truth_trajectory(views)
+            columns = tuple(f"world_{col}" for col in sim.COLUMNS) if canonical else sim.COLUMNS
+            for point in points:
                 if point.center is not None and point.index in frames:
                     truth.append(
                         {
@@ -179,7 +184,8 @@ def _draw_trajectories(path: Path, destination: Path, root: Path, world: bool) -
                             "frame": str(point.index),
                             "reached": "yes",
                             "position_error_m": "",
-                            **dict(zip(sim.COLUMNS, map(str, point.center.tolist()), strict=True)),
+                            "timestamp_ns": str(point.index * int(metadata["interval_ns"])),
+                            **dict(zip(columns, map(str, point.center.tolist()), strict=True)),
                         }
                     )
             if world:

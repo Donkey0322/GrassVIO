@@ -356,6 +356,14 @@ def _run_profile(
         _run_followups(args, config, loop, frozen, schedule, stage, run, sequences, view_count)
     _merge_tables(stage, view_count)
     _write_report(stage, config, name, schedule)
+    from scripts.analysis.simulation_tables import publish_in_place
+
+    publish_in_place(
+        stage / "frames.csv",
+        "prior_robustness",
+        stage,
+        sources={recording: Path(path) for recording, path in sequences.items()},
+    )
     if name == "full":
         from scripts.plot.reliability_prior_robustness import plot_stage
 
@@ -3369,7 +3377,15 @@ def _run_repair(
         },
     )
     _write_repair_report(stage, schedule, gates, history)
+    from scripts.analysis.simulation_tables import publish_in_place
     from scripts.plot.reliability_prior_robustness import plot_stage
+
+    publish_in_place(
+        stage / "frames.csv",
+        "prior_robustness",
+        stage,
+        sources={recording: Path(path) for recording, path in sequences.items()},
+    )
 
     destination = repo_root() / "out/plots/reliability_prior_robustness" / run.name
     if "prior-91adebc541e5" in str(destination):

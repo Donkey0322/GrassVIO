@@ -24,11 +24,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from channels.trajectory.alignment import apply_alignment, match_by_time, rigid_alignment
-from channels.trajectory.io import TrajectoryDataError, read_trajectory
+from channels.trajectory.io import TrajectoryDataError, read_trajectory, trajectory_coordinate_frame
 from channels.trajectory.types import TrajectoryPoint
 from extract.repo import repo_root
-from scripts.analysis.imu.drift_axes import remove_image_streams
+from scripts.analysis.trajectory_world import RECORDED_FORMAT
+from scripts.plot.trajectory_frames import RigidTransform
 
 AXIS_NAMES = ("x", "y", "z")
 RAW_COLOR = "#64748b"
@@ -67,7 +67,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--keep-images",
         action="store_true",
-        help="Keep extracted RGB/depth images after the figure is written.",
+        help=argparse.SUPPRESS,
     )
     return parser.parse_args(argv)
 
@@ -78,6 +78,12 @@ def _read_drift_rows(path: Path) -> list[dict[str, str]]:
     with path.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     columns = set(rows[0] if rows else {})
+    if {"imu_world_x_m", "rgbd_world_x_m"} <= columns:
+        for row in rows:
+            for source in ("imu", "rgbd"):
+                for axis in AXIS_NAMES:
+                    row[f"{source}_{axis}_m"] = row[f"{source}_world_{axis}_m"]
+        columns = set(rows[0])
     if {"imu_x_m", "rgbd_x_m"} <= columns:
         required = {
             "timestamp_ns",
@@ -93,6 +99,7 @@ def _read_drift_rows(path: Path) -> list[dict[str, str]]:
             {
                 "timestamp_ns": row["timestamp_ns"],
                 "frame": row["frame"],
+                "coordinate_frame": row.get("coordinate_frame", ""),
                 **{f"imu_{axis}_m": row[f"imu_translation_{axis}_m"] for axis in AXIS_NAMES},
                 **{f"rgbd_{axis}_m": row[f"visual_translation_{axis}_m"] for axis in AXIS_NAMES},
                 **{f"imu_rot_{axis}_deg": row[f"imu_rotation_{axis}_deg"] for axis in AXIS_NAMES},
@@ -111,6 +118,14 @@ def _read_drift_rows(path: Path) -> list[dict[str, str]]:
             }
             for row in rows
         ]
+        if rows[0].get("coordinate_frame") == RECORDED_FORMAT:
+            for row in normalized:
+                for prefix in ("imu", "rgbd", "compensated"):
+                    names = [f"{prefix}_rot_{axis}_deg" for axis in AXIS_NAMES]
+                    vector = Rotation.from_euler(
+                        "xyz", [float(row[name]) for name in names], degrees=True
+                    ).as_rotvec(degrees=True)
+                    row.update(zip(names, map(str, vector), strict=True))
         required = {
             "timestamp_ns",
             "frame",
@@ -169,28 +184,92 @@ def _rotation_change(
     return np.asarray(values, dtype=np.float64).reshape(3)
 
 
-def _visual_trajectory(rows: list[dict[str, str]]) -> list[TrajectoryPoint]:
-    return [
-        TrajectoryPoint(
-            timestamp_ns=int(row["timestamp_ns"]),
-            position_m=_translation(row, "rgbd"),
-            rotation_world_from_body=_orientation_from_vector(row, "rgbd"),
-            source="visual_rgbd",
-            frame=int(row["frame"]),
-        )
-        for row in rows
-    ]
-
-
-def _align_openvins(
-    rows: list[dict[str, str]],
-    openvins: Sequence[TrajectoryPoint],
+def load_world_series(
+    dataset: Path,
+    raw: Path,
+    camera_path: Path,
     max_gap_ns: int,
-) -> tuple[list[TrajectoryPoint], float, int]:
-    visual = _visual_trajectory(rows)
-    pairs = match_by_time(visual, openvins, max_gap_ns=max_gap_ns)
-    transform = rigid_alignment(pairs)
-    return apply_alignment(openvins, transform), transform.position_rmse_m, len(pairs)
+) -> tuple[list[dict[str, str]], list[TrajectoryPoint], dict[str, Any], float]:
+    rows = _read_drift_rows(raw)
+    frame_path = (
+        raw.with_name("drift_axes_world_frame.json")
+        if "axes" in raw.stem
+        else (raw.with_name("world_frame.json"))
+    )
+    metadata = json.loads(frame_path.read_text())
+    if (
+        {row.get("coordinate_frame") for row in rows} != {RECORDED_FORMAT}
+        or metadata["format"] != RECORDED_FORMAT
+        or metadata["recording"] != dataset.name
+    ):
+        raise ValueError(f"{raw}: generate its GrassVIO world drift table before comparison")
+    openvins = read_trajectory(camera_path)
+    timestamps = [int(row["timestamp_ns"]) for row in rows]
+    matched = {}
+    for point in openvins:
+        try:
+            i, row = _nearest_row(rows, timestamps, point.timestamp_ns, max_gap_ns)
+        except ValueError:
+            continue
+        if i in matched:
+            raise ValueError(f"{camera_path}: duplicate pose pairing for f{row['frame']}")
+        matched[i] = point
+    exact = [i for i, point in matched.items() if timestamps[i] == point.timestamp_ns]
+    if len(matched) < 3 or not exact:
+        raise ValueError(f"{camera_path}: no exact physical anchor with {raw}")
+    i = min(exact)
+    anchor = matched[i]
+    coordinate_frame = trajectory_coordinate_frame(camera_path)
+    if coordinate_frame is None:
+        camera_to_world = _orientation_from_vector(rows[i], "rgbd") @ np.array(
+            metadata["display_start_camera_to_world"]
+        )
+        rotation = camera_to_world @ anchor.rotation_world_from_body.T
+        method = "one shared physical camera pose"
+    else:
+        sidecar = camera_path.parent / "world_frame.json"
+        saved = json.loads(sidecar.read_text())
+        fields = (
+            "format",
+            "recording",
+            "reference",
+            "rotation_world_from_camera",
+            "translation_world_from_camera_m",
+        )
+        if coordinate_frame != RECORDED_FORMAT or any(saved[k] != metadata[k] for k in fields):
+            raise ValueError(f"{sidecar}: OpenVINS and GrassVIO drift tables need the same world")
+        rotation = np.eye(3)
+        method = "existing world axes, shared displacement origin"
+    position = _translation(rows[i], "rgbd")
+    transform = RigidTransform(rotation, position - rotation @ anchor.position_m)
+    output = [
+        TrajectoryPoint(
+            point.timestamp_ns,
+            transform.apply(point.position_m),
+            rotation @ point.rotation_world_from_body,
+            point.source,
+            point.frame,
+            point.source_frame,
+        )
+        for _, point in sorted(matched.items())
+    ]
+    error = np.vstack(
+        [
+            p.position_m - _translation(rows[index], "rgbd")
+            for index, p in zip(sorted(matched), output, strict=True)
+        ]
+    )
+    metadata = {
+        **metadata,
+        "openvins_registration": {
+            "anchor": {"frame": int(rows[i]["frame"]), "timestamp_ns": timestamps[i]},
+            "method": method,
+            "scale": 1.0,
+            "world_from_source": transform.metadata(),
+            "source": str(camera_path.resolve()),
+        },
+    }
+    return rows, output, metadata, float(np.sqrt(np.mean(np.sum(error**2, axis=1))))
 
 
 def build_series(
@@ -329,7 +408,7 @@ def write_figure(
             translations["visual translation"],
             component,
             f"Translation {name.upper()}",
-            f"Reference-camera Δ{name.upper()} (m)",
+            f"World Δ{name.upper()} (m)",
         )
         _plot_component(
             axes[1, component],
@@ -339,7 +418,7 @@ def write_figure(
             rotations["visual rotation"],
             component,
             f"Rotation {name.upper()}",
-            f"Reference-camera rotation vector {name.upper()} (deg)",
+            f"World rotation vector {name.upper()} (deg)",
         )
     for axis in axes[-1]:
         axis.set_xlabel("time from visual start (s)")
@@ -358,12 +437,15 @@ def write_csv(
     frames: list[int],
     translations: dict[str, np.ndarray],
     rotations: dict[str, np.ndarray],
+    timestamps: list[int],
 ) -> None:
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(
             [
                 "frame",
+                "timestamp_ns",
+                "coordinate_frame",
                 "t_s",
                 *(
                     f"{source}_{kind}_{axis}{unit}"
@@ -377,6 +459,8 @@ def write_csv(
             writer.writerow(
                 [
                     frame,
+                    timestamps[index],
+                    RECORDED_FORMAT,
                     f"{times[index]:.9f}",
                     *(
                         f"{float(value):.12g}"
@@ -451,16 +535,12 @@ def main(argv: list[str] | None = None) -> int:
         default_raw = dataset / "drift_axes.csv"
     raw_path = (args.raw_csv or default_raw).resolve()
     try:
-        drift_rows = _read_drift_rows(raw_path)
-        openvins = read_trajectory(openvins_path)
-        alignment_rmse_m: float | None = None
-        alignment_pairs: int | None = None
-        if openvins[0].source != "openvins_camera_aligned":
-            openvins, alignment_rmse_m, alignment_pairs = _align_openvins(
-                drift_rows,
-                openvins,
-                round(args.match_gap_ms * 1_000_000),
-            )
+        drift_rows, openvins, metadata, alignment_rmse_m = load_world_series(
+            dataset,
+            raw_path,
+            openvins_path,
+            round(args.match_gap_ms * 1_000_000),
+        )
         times, translations, rotations, frames = build_series(
             drift_rows,
             openvins,
@@ -471,7 +551,14 @@ def main(argv: list[str] | None = None) -> int:
         csv_path = output / "drift_axes_openvins.csv"
         summary_path = output / "drift_axes_openvins.json"
         write_figure(image_path, dataset.name, times, translations, rotations)
-        write_csv(csv_path, times, frames, translations, rotations)
+        write_csv(
+            csv_path,
+            times,
+            frames,
+            translations,
+            rotations,
+            [int(row["timestamp_ns"]) for row in drift_rows],
+        )
         first_openvins_index = int(
             np.flatnonzero(np.isfinite(translations["openvins translation"][:, 0]))[0]
         )
@@ -484,12 +571,8 @@ def main(argv: list[str] | None = None) -> int:
             "start_frame": frames[0],
             "end_frame": frames[-1],
             "duration_s": float(times[-1]),
-            "alignment": (
-                "precomputed openvins.compare alignment"
-                if alignment_rmse_m is None
-                else "rigid position alignment computed from drift/visual table"
-            ),
-            "alignment_pairs": alignment_pairs,
+            "alignment": ("one verified common camera pose, expressed in GrassVIO world axes"),
+            "alignment_pairs": len(openvins),
             "alignment_position_rmse_m": alignment_rmse_m,
             "source_at_zero": {
                 "common_frame_index": frames[first_openvins_index],
@@ -501,17 +584,14 @@ def main(argv: list[str] | None = None) -> int:
             "note": (
                 "Raw IMU and visual cover the full drift table. OpenVINS compensated "
                 "begins at its first successful initialization pose. Translation is "
-                "rigidly aligned to visual. Translation and rotation are compared as "
-                "changes from the first common OpenVINS frame because position-only "
-                "alignment does not fully constrain world orientation."
+                "rigidly registered through its common camera pose. Translation and rotation "
+                "are changes in world axes from the first common OpenVINS frame."
             ),
         }
         summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-        if not args.keep_images:
-            removed_files, removed_bytes = remove_image_streams(dataset)
-            summary["removed_image_files"] = removed_files
-            summary["removed_image_gib"] = removed_bytes / 1024**3
-            summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        (output / "drift_axes_openvins_world_frame.json").write_text(
+            json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
+        )
     except (FileNotFoundError, OSError, TrajectoryDataError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

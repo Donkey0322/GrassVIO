@@ -15,6 +15,7 @@ its own IMU reference and does not read this table.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -413,7 +414,8 @@ def write_aligned_trajectory(dataset: Path, folder: Path) -> str:
         command = alignment_command(dataset)
         raise FeatureError(f"{exc} Run: {command}") from exc
     suffix = tuple(pair for pair in table.pairs if pair.frame_a >= origin)
-    visual = chain_centers(tuple(_visual_step(pair) for pair in suffix))
+    visual_poses = chain_poses(tuple(_visual_step(pair) for pair in suffix))
+    visual = [ChainedCenter(pose.frame, pose.timestamp_ns, pose.center_m) for pose in visual_poses]
     inertial = [
         ChainedCenter(pose.frame, pose.timestamp_ns, pose.center_m) for pose in inertial_poses
     ]
@@ -426,7 +428,24 @@ def write_aligned_trajectory(dataset: Path, folder: Path) -> str:
     common = {item.frame for item in visual} & {item.frame for item in inertial}
     last = max(common)
     folder.mkdir(parents=True, exist_ok=True)
-    _write_centers(folder / "aligned_centers.csv", visual, inertial, origin)
+    from scripts.analysis.trajectory_world import export_table, source_frame
+
+    reference = {
+        pose.frame: (pose.timestamp_ns, pose.center_m, pose.rotation.T) for pose in visual_poses
+    }
+    sidecar = folder / "world_frame.json"
+    transform, frame_meta = source_frame(dataset, reference, sidecar if sidecar.is_file() else None)
+    internal = folder / "internal/aligned_centers_reference_camera.csv"
+    internal.parent.mkdir(parents=True, exist_ok=True)
+    _write_centers(internal, visual, inertial, origin)
+    validation = export_table(internal, folder / "aligned_centers.csv", transform, frame_meta)
+    metadata = json.loads(sidecar.read_text()) if sidecar.is_file() else frame_meta
+    metadata["aligned_centers_export"] = {
+        "source": internal.relative_to(folder).as_posix(),
+        "source_to_world": transform.metadata(),
+        "validation": validation,
+    }
+    sidecar.write_text(json.dumps(metadata, indent=2) + "\n")
     sentence = _distance_sentence(dataset.name, origin, last, visual, inertial, table)
     (folder / "aligned_summary.txt").write_text(sentence + "\n", encoding="utf-8")
     print(f"wrote {folder / 'aligned_centers.csv'}")

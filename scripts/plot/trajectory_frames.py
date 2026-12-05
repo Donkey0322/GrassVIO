@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
+import sys
 from argparse import ArgumentParser, Namespace
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -16,9 +17,15 @@ XYZ = ("x", "y", "z")
 WORLD_COLUMNS = tuple(f"world_{axis}_m" for axis in XYZ)
 
 
-def require_world_output(parser: ArgumentParser, args: Namespace) -> None:
-    """Keep explicit world redraws out of the legacy default output directory."""
-    if args.frame != "legacy" and args.out is None:
+def require_world_output(
+    parser: ArgumentParser,
+    args: Namespace,
+    argv: Sequence[str] | None = None,
+) -> None:
+    """Keep an explicit world redraw out of the command's default output directory."""
+    supplied = list(sys.argv[1:] if argv is None else argv)
+    listing = "--list" in supplied or bool(getattr(args, "list", False))
+    if args.out is None and "--frame" in supplied and args.frame != "legacy" and not listing:
         parser.error(f"--frame {args.frame} requires an explicit --out")
 
 

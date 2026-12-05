@@ -576,6 +576,9 @@ def execute(
         f"--input {shlex.quote(str(out))} --out {shlex.quote(str(plot_out))}"
     )
     (out / "commands.txt").write_text(_commands(out, plot_out), encoding="utf-8")
+    from scripts.analysis.simulation_tables import publish_in_place
+
+    publish_in_place(out / "trajectories.csv", "trajectory", simulation)
     print(f"analysis: {out}", flush=True)
     print(f"plot: {command}", flush=True)
 

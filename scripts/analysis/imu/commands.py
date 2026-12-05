@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -139,8 +140,13 @@ def write_trajectory(
                 f"does not match the aligned pose timestamp {pose.timestamp_ns}."
             )
     coordinate = f"color camera of frame {origin}"
-    output.mkdir(parents=True, exist_ok=True)
-    path = output / "trajectory.csv"
+    from scripts.analysis.trajectory_world import export_table, source_frame
+
+    transform, metadata = source_frame(
+        dataset, {pose.frame: (pose.timestamp_ns, pose.center_m, pose.rotation.T) for pose in poses}
+    )
+    path = output / "internal/trajectory_reference_camera.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
     fields = (
         "frame",
         "timestamp_ns",
@@ -186,13 +192,24 @@ def write_trajectory(
                 row["y_m"] = format_float64(float(pose.center_m[1]))
                 row["z_m"] = format_float64(float(pose.center_m[2]))
             writer.writerow(row)
+    result = output / "trajectory.csv"
+    metadata["validation"] = export_table(
+        path,
+        result,
+        transform,
+        metadata,
+        series_column="legend",
+        rotations=True,
+    )
+    metadata["source_trajectory"] = path.relative_to(output).as_posix()
+    (output / "world_frame.json").write_text(json.dumps(metadata, indent=2) + "\n")
     note = output / "assumptions.txt"
     kept = sum(frame.index in by_frame for frame in frames)
     note.write_text(
         "\n".join(
             [
                 f"legend: {ALIGNED_LEGEND}",
-                f"coordinate_frame: {coordinate}",
+                f"coordinate_frame: {metadata['format']}",
                 f"alignment: {table.directory / 'aligned_pairs.csv'}",
                 f"rows: {len(frames)}",
                 f"posed_rows: {kept}",
@@ -205,7 +222,7 @@ def write_trajectory(
     print(f"coordinate frame: {coordinate}")
     print(f"legend: {ALIGNED_LEGEND}")
     print(f"posed rows: {kept}/{len(frames)}")
-    return path
+    return result
 
 
 def _print_names(names: list[str], source: Path) -> None:

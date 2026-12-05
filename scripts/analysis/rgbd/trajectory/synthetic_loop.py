@@ -6,7 +6,7 @@ Ground truth is written beside the recording and is read only after
 
     .venv/bin/python scripts/synthetic_loop.py \
         --texture out/extract/20260926_102608b/rgb/000020.png \
-        --out out/analysis/rgbd/method/synthetic_loop
+        --out out/analysis/rgbd/trajectory/loop/synthetic
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from scripts.analysis.rgbd.trajectory.acceptance import (  # noqa: E402
     exit_code,
 )
 from scripts.analysis.support.inputs import source_rows  # noqa: E402
+from scripts.analysis.trajectory_world import REFERENCE_POSES  # noqa: E402
 
 ROUTES = (exact_return_route, near_return_route, open_route)
 _ROW_KEYS = (
@@ -98,12 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, default=None, help="Same as --source-root.")
     parser.add_argument("--data", type=Path, default=ROOT / "data")
     public_out = ROOT / "out" / "analysis" / "rgbd" / "trajectory" / "loop" / "synthetic"
-    script_out = Path("out/analysis/rgbd/method/synthetic_loop")
-    parser.add_argument(
-        "--out",
-        type=Path,
-        default=public_out if Path(sys.argv[0]).name == "poe synthetic-loop" else script_out,
-    )
+    parser.add_argument("--out", type=Path, default=public_out)
     parser.add_argument("--max-position-error-m", type=float, default=DEFAULT_MAX_POSITION_ERROR_M)
     parser.add_argument(
         "--max-rotation-error-deg", type=float, default=DEFAULT_MAX_ROTATION_ERROR_DEG
@@ -225,7 +221,7 @@ def _compare(
         blank["route"] = name
         blank["passed"] = "no"
         return blank, [f"{name}: truth endpoint.json is malformed: {exc}"]
-    trajectory, trajectory_problem = _load_table(vo / "trajectory.csv")
+    trajectory, trajectory_problem = _load_table(vo / REFERENCE_POSES)
     attempts, attempts_problem = _load_table(vo / "attempts.csv")
     direct_rows, direct_problem = _load_table(pair / "result.csv")
     direct = None if direct_rows is None else (direct_rows[0] if direct_rows else {})
@@ -337,8 +333,18 @@ def _draw(
     title: str,
 ) -> None:
     cv2.putText(panel, title, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2, cv2.LINE_AA)
-    true_xy = [(float(row["center_x_m"]), -float(row["center_y_m"])) for row in truth]
-    est_xy = [(float(row["x_m"]), -float(row["y_m"])) for row in estimated]
+    true_xy = [(float(row["cx_m"]), float(row["cy_m"])) for row in truth]
+    est_xy = [(float(row["world_x_m"]), float(row["world_y_m"])) for row in estimated]
+    cv2.putText(
+        panel,
+        "Simulation world XY (m)",
+        (12, 85),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.48,
+        (0, 0, 0),
+        1,
+        cv2.LINE_AA,
+    )
     points = true_xy + est_xy
     if not points:
         return

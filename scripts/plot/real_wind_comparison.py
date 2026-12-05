@@ -51,8 +51,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Figure directory. Default mirrors the analysis path under out/plots/...",
     )
     add_frame_options(parser)
+    parser.set_defaults(allow_fitted_gravity=True)
     args = parser.parse_args(argv)
-    require_world_output(parser, args)
+    require_world_output(parser, args, argv)
     source = args.input.resolve()
     if not (source / "trajectory.csv").is_file():
         print(f"error: {source} has no trajectory.csv", file=sys.stderr)
@@ -89,11 +90,11 @@ def plot_run(
     source: Path,
     destination: Path,
     *,
-    ground_world: bool = False,
+    ground_world: bool = True,
     image_root: Path | None = None,
     grass_depth_m: float | None = None,
     grass_height_m: float = DEFAULT_GRASS_HEIGHT_M,
-    allow_fitted_gravity: bool = False,
+    allow_fitted_gravity: bool = True,
 ) -> list[Path]:
     destination.mkdir(parents=True, exist_ok=True)
     rows = _read_csv(source / "trajectory.csv")
@@ -101,7 +102,12 @@ def plot_run(
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     world = json.loads((source / "world_frame.json").read_text(encoding="utf-8"))
     segments = _wind_segments(manifest)
-    if ground_world:
+    if world.get("format") == "grassvio-world-frame-v1":
+        from scripts.analysis.trajectory_world import published_kind
+
+        if not published_kind(source, rows):
+            raise ValueError(f"{source}: canonical world metadata without a world trajectory table")
+    elif ground_world:
         if source.resolve() == destination.resolve():
             raise ValueError("world plots require a destination outside the source directory")
         rows = convert_comparison(

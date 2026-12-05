@@ -20,7 +20,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.axes import Axes  # noqa: E402
 
-from channels.trajectory.io import read_trajectory  # noqa: E402
+from channels.trajectory.io import read_trajectory, trajectory_coordinate_frame  # noqa: E402
 from channels.trajectory.types import TrajectoryPoint  # noqa: E402
 from extract.repo import repo_root  # noqa: E402
 from scripts.plot.openvins_frames import (  # noqa: E402
@@ -30,7 +30,7 @@ from scripts.plot.openvins_frames import (  # noqa: E402
     convert_aligned,
     plot_positions_mm,
 )
-from scripts.plot.trajectory_frames import require_world_output
+from scripts.plot.trajectory_frames import require_world_output  # noqa: E402
 
 REPO = repo_root()
 VISUAL_COLOR = "#0f766e"
@@ -78,7 +78,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     add_options(parser)
     args = parser.parse_args(argv)
-    require_world_output(parser, args)
+    require_world_output(parser, args, argv)
     return args
 
 
@@ -90,11 +90,31 @@ def plot_comparison(
     *,
     frame_options: argparse.Namespace | None = None,
 ) -> list[Path]:
-    visual = read_trajectory(visual_path)
-    openvins = read_trajectory(aligned_path)
-    frame_label = LEGACY_LABEL
-    matches_path = comparison / "time_matches.csv"
-    if frame_options is not None and frame_options.frame == "grassvio-world":
+    world_visual = comparison / "visual_grassvio_world.csv"
+    world_aligned = comparison / "openvins_grassvio_world.csv"
+    world_matches = comparison / "openvins_time_matches_grassvio_world.csv"
+    world_ready = (
+        world_visual.is_file()
+        and world_aligned.is_file()
+        and world_matches.is_file()
+        and trajectory_coordinate_frame(world_visual) == "grassvio-world-frame-v1"
+        and trajectory_coordinate_frame(world_aligned) == "grassvio-world-frame-v1"
+    )
+    if world_ready:
+        visual = read_trajectory(world_visual)
+        openvins = read_trajectory(world_aligned)
+        frame_label = WORLD_LABEL
+        matches_path = world_matches
+    else:
+        visual = read_trajectory(visual_path)
+        openvins = read_trajectory(aligned_path)
+        frame_label = LEGACY_LABEL
+        matches_path = comparison / "time_matches.csv"
+    if (
+        not world_ready
+        and frame_options is not None
+        and frame_options.frame == "grassvio-world"
+    ):
         converted = convert_aligned(
             frame_options,
             visual,
@@ -330,18 +350,19 @@ def _read_matches(path: Path) -> MatchTable:
     with path.open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             timestamps.append(int(row["visual_timestamp_ns"]))
+            basis = "_world" if row.get("coordinate_frame") == "grassvio-world-frame-v1" else ""
             visual.append(
                 (
-                    float(row["visual_x_m"]) * 1000,
-                    float(row["visual_y_m"]) * 1000,
-                    float(row["visual_z_m"]) * 1000,
+                    float(row[f"visual{basis}_x_m"]) * 1000,
+                    float(row[f"visual{basis}_y_m"]) * 1000,
+                    float(row[f"visual{basis}_z_m"]) * 1000,
                 )
             )
             openvins.append(
                 (
-                    float(row["aligned_openvins_x_m"]) * 1000,
-                    float(row["aligned_openvins_y_m"]) * 1000,
-                    float(row["aligned_openvins_z_m"]) * 1000,
+                    float(row[f"aligned_openvins{basis}_x_m"]) * 1000,
+                    float(row[f"aligned_openvins{basis}_y_m"]) * 1000,
+                    float(row[f"aligned_openvins{basis}_z_m"]) * 1000,
                 )
             )
             errors.append(float(row["position_error_m"]) * 1000)

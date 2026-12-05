@@ -30,7 +30,7 @@ from scripts.plot.openvins_frames import (  # noqa: E402
     convert_aligned,
     plot_positions_mm,
 )
-from scripts.plot.trajectory_frames import require_world_output
+from scripts.plot.trajectory_frames import require_world_output  # noqa: E402
 
 REPO = repo_root()
 VISUAL_COLOR = "#0f766e"
@@ -71,7 +71,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--example-frame", type=int, default=93)
     add_options(parser)
     args = parser.parse_args(argv)
-    require_world_output(parser, args)
+    require_world_output(parser, args, argv)
     return args
 
 
@@ -230,15 +230,28 @@ def plot_mask_example(
     return output
 
 
+def _comparison_paths(comparison: Path) -> tuple[Path, Path, bool]:
+    world_trajectory = comparison / "openvins_grassvio_world.csv"
+    world_matches = comparison / "openvins_time_matches_grassvio_world.csv"
+    if world_trajectory.is_file() and world_matches.is_file():
+        return world_trajectory, world_matches, True
+    return (
+        comparison / "openvins_camera_aligned.csv",
+        comparison / "time_matches.csv",
+        False,
+    )
+
+
 def _load_run(comparison: Path, name: str, color: str) -> RunData:
-    trajectory = read_trajectory(comparison / "openvins_camera_aligned.csv")
+    trajectory_path, matches_path, _world = _comparison_paths(comparison)
+    trajectory = read_trajectory(trajectory_path)
     summary_any = json.loads((comparison / "alignment_summary.json").read_text(encoding="utf-8"))
     if not isinstance(summary_any, dict):
         raise ValueError(f"invalid summary in {comparison}")
     summary = cast("dict[str, Any]", summary_any)
     stamps: list[int] = []
     errors: list[float] = []
-    with (comparison / "time_matches.csv").open(newline="", encoding="utf-8") as handle:
+    with matches_path.open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             stamps.append(int(row["visual_timestamp_ns"]))
             errors.append(float(row["position_error_m"]) * 1000)
@@ -282,9 +295,22 @@ def main(argv: list[str] | None = None) -> int:
     try:
         baseline = _load_run(baseline_comparison, "Baseline", BASELINE_COLOR)
         filtered = _load_run(filtered_comparison, "GrassVIO", FILTERED_COLOR)
-        visual = read_trajectory(args.visual.resolve())
+        visual_path = args.visual.resolve()
+        published_visual = baseline_comparison / "visual_grassvio_world.csv"
         frame_label = LEGACY_LABEL
-        if args.frame == "grassvio-world":
+        already_world = _comparison_paths(baseline_comparison)[2] and _comparison_paths(
+            filtered_comparison
+        )[2]
+        if already_world:
+            if published_visual.is_file():
+                visual_path = published_visual
+            elif (filtered_comparison / "visual_grassvio_world.csv").is_file():
+                visual_path = filtered_comparison / "visual_grassvio_world.csv"
+            visual = read_trajectory(visual_path)
+            frame_label = WORLD_LABEL
+        else:
+            visual = read_trajectory(visual_path)
+        if frame_label != WORLD_LABEL and args.frame == "grassvio-world":
             converted = convert_aligned(
                 args,
                 visual,

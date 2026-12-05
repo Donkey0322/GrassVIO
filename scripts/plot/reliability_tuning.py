@@ -19,6 +19,10 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from extract.repo import repo_root
+from scripts.analysis.simulation_tables import publish
+from scripts.analysis.trajectory_world import SIMULATION_FORMAT
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Redraw reliability-weight search figures.")
@@ -42,10 +46,16 @@ def plot_directory(source: Path, destination: Path) -> list[Path]:
     candidates = _read(source / "candidate_weights.csv")
     summary = _read(source / "summary.csv")
     subgroups = _read(source / "subgroup_summary.csv")
-    trajectories = _read(source / "trajectories.csv")
+    table = source / "trajectories.csv"
+    trajectories = _read(table)
     if not candidates:
         raise ValueError(f"{source / 'candidate_weights.csv'} has no rows")
     destination.mkdir(parents=True, exist_ok=True)
+    if trajectories and trajectories[0].get("coordinate_frame") != SIMULATION_FORMAT:
+        published = destination / "trajectory_simulation_world.csv"
+        simulation = repo_root() / "out/simulation/rgbd/reliability_tuning" / source.name
+        publish(table, published, "tuning", simulation)
+        trajectories = _read(published)
     written = [
         _weight_search(candidates, destination / "weight_search.png"),
         _pose_errors(summary, destination / "pose_errors.png"),
@@ -185,15 +195,15 @@ def _trajectories(rows: list[dict[str, str]], path: Path, selected_weight: str) 
             for members in by_sequence.values():
                 members.sort(key=lambda item: int(item["frame"]))
                 axis.plot(
-                    [float(item["x_m"]) for item in members],
-                    [float(item["y_m"]) for item in members],
+                    [float(item["world_x_m"]) for item in members],
+                    [float(item["world_y_m"]) for item in members],
                     label=method if method not in labeled else None,
                 )
                 labeled.add(method)
         axis.set_aspect("equal", adjustable="box")
         axis.set_title(motion)
-        axis.set_xlabel("x (m)")
-        axis.set_ylabel("y (m)")
+        axis.set_xlabel("Simulation world X (m)")
+        axis.set_ylabel("Simulation world Y (m)")
     if labeled:
         axes[0][0].legend(fontsize=8)
     figure.suptitle("Test trajectories, zero prediction bias")
@@ -203,7 +213,7 @@ def _trajectories(rows: list[dict[str, str]], path: Path, selected_weight: str) 
 
 
 def _trajectory_row(row: dict[str, str], selected_weight: str) -> bool:
-    if row["split"] != "test" or row["reached"] != "yes" or row["x_m"] == "":
+    if row["split"] != "test" or row["reached"] != "yes" or row["world_x_m"] == "":
         return False
     if row["prediction_bias_deg"] not in ("0", "0.0"):
         return False
