@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="GrassVIO">
+  <rect width="32" height="32" rx="6" fill="#243526"/>
+  <path d="M11 26c.4-8 3.2-15.2 6.4-20.2-1.8 7.4-3.2 13.8-6.4 20.2Z" fill="#7ea35a"/>
+  <path d="M16 26c1.4-9.2 6.4-15.6 10.6-18.4-4.2 5.8-6.8 12-10.6 18.4Z" fill="#c9a15b"/>
+  <path d="M13.4 26c2.2-10 7.8-14.2 12.2-14.6-5.6 4.2-8.8 9.6-12.2 14.6Z" fill="#4e7a45"/>
+</svg>

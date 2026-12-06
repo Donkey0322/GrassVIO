@@ -1,0 +1,83 @@
+{
+  "experimentId": "joint-8b97b9a71985",
+  "recording": "20260926_102608b",
+  "condition": "primary",
+  "viewCount": 121,
+  "policy": "sobol-0218",
+  "seed": 11,
+  "injectedFraction": 0.65,
+  "offsetPx": 3,
+  "coordinateFrame": "grassvio-simulation-world-frame-v1",
+  "sources": [
+    "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full/cases.csv",
+    "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full/frames.csv"
+  ],
+  "cards": [
+    {
+      "priorDeg": 0.0,
+      "method": "sobol-0218",
+      "role": "searched",
+      "complete": true,
+      "reachedFrames": 121,
+      "viewCount": 121,
+      "positionRmseMm": 0.59009479,
+      "orientationRmsDeg": 0.025958677,
+      "stoppedBeforeFirstPoseStep": false
+    },
+    {
+      "priorDeg": 0.0,
+      "method": "unfiltered",
+      "role": "reference",
+      "complete": true,
+      "reachedFrames": 121,
+      "viewCount": 121,
+      "positionRmseMm": 468.61216,
+      "orientationRmsDeg": 17.358935,
+      "stoppedBeforeFirstPoseStep": false
+    },
+    {
+      "priorDeg": 0.5,
+      "method": "sobol-0218",
+      "role": "searched",
+      "complete": false,
+      "reachedFrames": 1,
+      "viewCount": 121,
+      "positionRmseMm": null,
+      "orientationRmsDeg": null,
+      "stoppedBeforeFirstPoseStep": true
+    },
+    {
+      "priorDeg": 0.5,
+      "method": "unfiltered",
+      "role": "reference",
+      "complete": true,
+      "reachedFrames": 121,
+      "viewCount": 121,
+      "positionRmseMm": 468.61216,
+      "orientationRmsDeg": 17.358935,
+      "stoppedBeforeFirstPoseStep": false
+    },
+    {
+      "priorDeg": 1.0,
+      "method": "sobol-0218",
+      "role": "searched",
+      "complete": false,
+      "reachedFrames": 1,
+      "viewCount": 121,
+      "positionRmseMm": null,
+      "orientationRmsDeg": null,
+      "stoppedBeforeFirstPoseStep": true
+    },
+    {
+      "priorDeg": 1.0,
+      "method": "unfiltered",
+      "role": "reference",
+      "complete": true,
+      "reachedFrames": 121,
+      "viewCount": 121,
+      "positionRmseMm": 468.61216,
+      "orientationRmsDeg": 17.358935,
+      "stoppedBeforeFirstPoseStep": false
+    }
+  ]
+}

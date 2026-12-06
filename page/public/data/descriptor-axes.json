@@ -1,0 +1,564 @@
+{
+  "experimentId": "descriptor-one-axis",
+  "recordingPool": "15 RealSense recordings, 30 frames each",
+  "condition": "one-axis simulated warp of a real lawn frame; flat-lawn depth model",
+  "methods": [
+    "orb",
+    "sift",
+    "hog",
+    "bfm"
+  ],
+  "bfmOrder": 5,
+  "trialsPerCell": 450,
+  "frameConvention": "each cell pools 15 recordings x 30 frames; the descriptor does not define the match",
+  "metrics": {
+    "precision": "raw correct-match fraction before Lowe ratio test and RANSAC",
+    "poseSuccess": "fraction of trials that returned a PnP pose",
+    "rotationErrorDeg": "median rotation error in degrees on trials that returned a pose"
+  },
+  "sources": [
+    "report/data/precision_roll.csv",
+    "report/data/precision_pitch.csv",
+    "report/data/precision_yaw.csv",
+    "report/data/precision_x.csv",
+    "report/data/precision_y.csv",
+    "report/data/precision_z.csv",
+    "report/data/vo_success_roll.csv",
+    "report/data/vo_success_pitch.csv",
+    "report/data/vo_success_yaw.csv",
+    "report/data/vo_success_x.csv",
+    "report/data/vo_success_y.csv",
+    "report/data/vo_success_z.csv",
+    "report/data/vo_rotation_roll.csv",
+    "report/data/vo_rotation_pitch.csv",
+    "report/data/vo_rotation_yaw.csv",
+    "report/data/vo_rotation_x.csv",
+    "report/data/vo_rotation_y.csv",
+    "report/data/vo_rotation_z.csv"
+  ],
+  "report": "report/midterm.tex",
+  "axes": {
+    "roll": {
+      "kind": "rotation",
+      "unit": "deg",
+      "levels": [
+        {
+          "level": 5.0,
+          "precision": {
+            "orb": 0.838911,
+            "sift": 0.897286,
+            "hog": 0.909895,
+            "bfm": 0.912064
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.210935,
+            "sift": 0.003198,
+            "hog": 0.040504,
+            "bfm": 0.033256
+          }
+        },
+        {
+          "level": 10.0,
+          "precision": {
+            "orb": 0.757916,
+            "sift": 0.846747,
+            "hog": 0.887773,
+            "bfm": 0.820319
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.243542,
+            "sift": 0.00491,
+            "hog": 0.052858,
+            "bfm": 0.049384
+          }
+        },
+        {
+          "level": 20.0,
+          "precision": {
+            "orb": 0.671002,
+            "sift": 0.765043,
+            "hog": 0.830555,
+            "bfm": 0.576766
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.397325,
+            "sift": 0.012181,
+            "hog": 0.0979,
+            "bfm": 0.118923
+          }
+        }
+      ]
+    },
+    "pitch": {
+      "kind": "rotation",
+      "unit": "deg",
+      "levels": [
+        {
+          "level": 5.0,
+          "precision": {
+            "orb": 0.905624,
+            "sift": 0.899854,
+            "hog": 0.915319,
+            "bfm": 0.920583
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.180269,
+            "sift": 0.004044,
+            "hog": 0.041992,
+            "bfm": 0.032341
+          }
+        },
+        {
+          "level": 10.0,
+          "precision": {
+            "orb": 0.839504,
+            "sift": 0.848353,
+            "hog": 0.899178,
+            "bfm": 0.807366
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.213827,
+            "sift": 0.006667,
+            "hog": 0.048918,
+            "bfm": 0.058765
+          }
+        },
+        {
+          "level": 20.0,
+          "precision": {
+            "orb": 0.673256,
+            "sift": 0.754979,
+            "hog": 0.872823,
+            "bfm": 0.565084
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.328759,
+            "sift": 0.01427,
+            "hog": 0.090616,
+            "bfm": 0.129611
+          }
+        }
+      ]
+    },
+    "yaw": {
+      "kind": "rotation",
+      "unit": "deg",
+      "levels": [
+        {
+          "level": 5.0,
+          "precision": {
+            "orb": 0.92624,
+            "sift": 0.927301,
+            "hog": 0.912667,
+            "bfm": 0.932433
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.146691,
+            "sift": 0.002744,
+            "hog": 0.036417,
+            "bfm": 0.028629
+          }
+        },
+        {
+          "level": 10.0,
+          "precision": {
+            "orb": 0.903489,
+            "sift": 0.919042,
+            "hog": 0.929205,
+            "bfm": 0.926171
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 0.997778,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 449,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.146353,
+            "sift": 0.003123,
+            "hog": 0.039429,
+            "bfm": 0.030066
+          }
+        },
+        {
+          "level": 20.0,
+          "precision": {
+            "orb": 0.87007,
+            "sift": 0.909057,
+            "hog": 0.605676,
+            "bfm": 0.880566
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 0.002222,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 1,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.183102,
+            "sift": 0.003266,
+            "hog": 1.384425,
+            "bfm": 0.038232
+          }
+        }
+      ]
+    },
+    "x": {
+      "kind": "translation",
+      "unit": "m",
+      "levels": [
+        {
+          "level": 0.05,
+          "precision": {
+            "orb": 0.95884,
+            "sift": 0.955135,
+            "hog": 0.940271,
+            "bfm": 0.9693
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.076687,
+            "sift": 0.001806,
+            "hog": 0.026885,
+            "bfm": 0.02261
+          }
+        },
+        {
+          "level": 0.1,
+          "precision": {
+            "orb": 0.9531,
+            "sift": 0.948084,
+            "hog": 0.920766,
+            "bfm": 0.942687
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.09714,
+            "sift": 0.002279,
+            "hog": 0.041381,
+            "bfm": 0.032616
+          }
+        },
+        {
+          "level": 0.2,
+          "precision": {
+            "orb": 0.950242,
+            "sift": 0.985437,
+            "hog": 0.97889,
+            "bfm": 0.989081
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.084118,
+            "sift": 0.000942,
+            "hog": 0.010993,
+            "bfm": 0.009692
+          }
+        }
+      ]
+    },
+    "y": {
+      "kind": "translation",
+      "unit": "m",
+      "levels": [
+        {
+          "level": 0.05,
+          "precision": {
+            "orb": 0.940007,
+            "sift": 0.953046,
+            "hog": 0.94589,
+            "bfm": 0.968728
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.073842,
+            "sift": 0.001807,
+            "hog": 0.02449,
+            "bfm": 0.019349
+          }
+        },
+        {
+          "level": 0.1,
+          "precision": {
+            "orb": 0.88436,
+            "sift": 0.936217,
+            "hog": 0.914216,
+            "bfm": 0.926896
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.119196,
+            "sift": 0.002535,
+            "hog": 0.041913,
+            "bfm": 0.031327
+          }
+        },
+        {
+          "level": 0.2,
+          "precision": {
+            "orb": 0.844279,
+            "sift": 0.968226,
+            "hog": 0.959694,
+            "bfm": 0.960142
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.08306,
+            "sift": 0.001257,
+            "hog": 0.017229,
+            "bfm": 0.014783
+          }
+        }
+      ]
+    },
+    "z": {
+      "kind": "translation",
+      "unit": "m",
+      "levels": [
+        {
+          "level": 0.05,
+          "precision": {
+            "orb": 0.911214,
+            "sift": 0.918903,
+            "hog": 0.914218,
+            "bfm": 0.925889
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.152264,
+            "sift": 0.002859,
+            "hog": 0.036356,
+            "bfm": 0.026271
+          }
+        },
+        {
+          "level": 0.1,
+          "precision": {
+            "orb": 0.850141,
+            "sift": 0.895088,
+            "hog": 0.899657,
+            "bfm": 0.836857
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 1.0
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 450
+          },
+          "rotationErrorDeg": {
+            "orb": 0.191665,
+            "sift": 0.003778,
+            "hog": 0.046321,
+            "bfm": 0.040226
+          }
+        },
+        {
+          "level": 0.2,
+          "precision": {
+            "orb": 0.777551,
+            "sift": 0.865697,
+            "hog": 0.886844,
+            "bfm": 0.305566
+          },
+          "poseSuccess": {
+            "orb": 1.0,
+            "sift": 1.0,
+            "hog": 1.0,
+            "bfm": 0.797778
+          },
+          "poseSuccessCount": {
+            "orb": 450,
+            "sift": 450,
+            "hog": 450,
+            "bfm": 359
+          },
+          "rotationErrorDeg": {
+            "orb": 0.16821,
+            "sift": 0.005734,
+            "hog": 0.065898,
+            "bfm": 0.19638
+          }
+        }
+      ]
+    }
+  }
+}

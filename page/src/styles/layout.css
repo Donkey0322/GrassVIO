@@ -1,0 +1,259 @@
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: rgb(31 44 33 / 0.94);
+  color: var(--paper);
+  backdrop-filter: blur(10px);
+}
+
+.site-header a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.site-header-inner {
+  width: min(1120px, calc(100% - 2rem));
+  margin: 0 auto;
+  min-height: var(--header-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.brand-mark {
+  width: 0.85rem;
+  height: 1.5rem;
+  border-radius: 99px 99px 4px 4px;
+  background:
+    linear-gradient(180deg, var(--leaf-2), var(--leaf) 55%, var(--straw));
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-text strong {
+  font-family: var(--serif);
+  font-size: 1.15rem;
+}
+
+.brand-text span {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.nav-toggle {
+  display: none;
+  min-height: 2.4rem;
+  padding: 0 0.8rem;
+  border: 1px solid rgb(243 238 228 / 0.35);
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem 1.1rem;
+}
+
+.site-nav a,
+.nav-group summary {
+  font-size: 0.95rem;
+  padding: 0.35rem 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.site-nav a.active {
+  box-shadow: inset 0 -2px 0 var(--straw);
+}
+
+.nav-group {
+  position: relative;
+}
+
+.nav-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-group-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  min-width: 12rem;
+  padding: 0.45rem;
+  background: var(--moss-2);
+  border: 1px solid rgb(243 238 228 / 0.14);
+  display: grid;
+  gap: 0.15rem;
+}
+
+.nav-group-list a {
+  padding: 0.4rem 0.55rem;
+}
+
+.nav-group-list a:hover,
+.nav-group-list a.active {
+  background: rgb(243 238 228 / 0.08);
+  box-shadow: none;
+}
+
+.page,
+.overview {
+  width: min(1120px, calc(100% - 2rem));
+  max-width: calc(100% - 2rem);
+  margin: 0 auto;
+  padding: 1.5rem 0 4rem;
+}
+
+.page-hero {
+  margin-bottom: 1.5rem;
+}
+
+.section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  margin: 0 0 2rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.section-nav a {
+  color: var(--ink-soft);
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+
+.section-nav a:hover {
+  color: var(--leaf);
+}
+
+#main:focus {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+
+.section {
+  margin: 0 0 2.4rem;
+  max-width: 46rem;
+  scroll-margin-top: calc(var(--header-h) + 0.75rem);
+}
+
+.section.is-wide {
+  max-width: none;
+}
+
+.section:focus {
+  outline: none;
+}
+
+.still {
+  margin: 1rem 0 1.25rem;
+  max-width: 40rem;
+}
+
+.still img {
+  width: 100%;
+  background: #111;
+  border: 1px solid var(--paper-3);
+}
+
+.still figcaption {
+  margin-top: 0.45rem;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}
+
+.still figcaption code {
+  overflow-wrap: anywhere;
+}
+
+.still-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.site-footer {
+  background: var(--moss);
+  color: var(--paper);
+  padding: 2.4rem 0;
+}
+
+.site-footer a {
+  color: var(--straw);
+}
+
+.footer-grid {
+  width: min(1120px, calc(100% - 2rem));
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 1.5rem;
+}
+
+.footer-kicker {
+  margin: 0 0 0.5rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  color: var(--straw);
+}
+
+.site-footer ul {
+  list-style: none;
+  padding: 0;
+}
+
+.site-footer li {
+  margin-bottom: 0.35rem;
+}
+
+@media (max-width: 1024px) {
+  .nav-toggle {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .site-nav {
+    display: none;
+    position: absolute;
+    inset: var(--header-h) 0 auto;
+    background: var(--moss);
+    padding: 0.75rem 1rem 1.1rem;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .site-nav.is-open {
+    display: flex;
+  }
+
+  .nav-group-list {
+    position: static;
+    min-width: 0;
+    border: 0;
+    padding: 0.2rem 0 0.4rem 0.8rem;
+  }
+
+  .footer-grid,
+  .still-row {
+    grid-template-columns: 1fr;
+  }
+}

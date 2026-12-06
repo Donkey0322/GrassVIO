@@ -1,0 +1,103 @@
+{
+  "source": "report/reliability_model.tex",
+  "reference": "gyroscope step rotation; no independent translation truth",
+  "methods": [
+    "off",
+    "spatial",
+    "residual",
+    "random"
+  ],
+  "unit": "deg",
+  "segments": [
+    {
+      "recording": "20261106_085224",
+      "frames": "95-209",
+      "labels": "visible wind, stable light, reviewed",
+      "medianStepRotationDeg": {
+        "off": 0.01,
+        "spatial": 0.012,
+        "residual": 0.013,
+        "random": 0.01
+      },
+      "tracking": "completed"
+    },
+    {
+      "recording": "20261106_085301",
+      "frames": "185-229",
+      "labels": "visible wind, stable light, reviewed",
+      "medianStepRotationDeg": {
+        "off": 0.008,
+        "spatial": 0.009,
+        "residual": 0.01,
+        "random": 0.008
+      },
+      "tracking": "completed"
+    }
+  ],
+  "tripod": {
+    "recording": "20261106_084741",
+    "frames": "126-127",
+    "point": "L03 leaf base",
+    "movingPoints": 1,
+    "staticPointsWithDepth": 10,
+    "residualPx": {
+      "L03": 7.17,
+      "stillMedian": 0.097
+    },
+    "scores": {
+      "L03": {
+        "residualOnly": 0.167,
+        "fusedTemporalNeutral": 0.476,
+        "full": 0.319
+      },
+      "stillMedian": {
+        "residualOnly": 0.976,
+        "fusedTemporalNeutral": 0.898,
+        "full": 0.898
+      }
+    }
+  },
+  "previewClock": "30 fps inspection video; frame N occupies [N/30, (N+1)/30) seconds",
+  "metricNote": "Median step-rotation discrepancy versus gyro, in degrees. Both handheld segments completed tracking. Spatial does not reduce the discrepancy. Gyro is the per-frame rotation reference. These walks have no independent translation truth.",
+  "jumps": [
+    {
+      "id": "l03",
+      "recording": "20261106_084741",
+      "startFrame": 126,
+      "endFrame": 127,
+      "label": "L03 leaf base",
+      "videoFps": 30,
+      "videoFrames": 415,
+      "videoTimeS": 4.2,
+      "recordingTimeS": 4.205428,
+      "preview": "media/preview-20261106_084741.mp4",
+      "source": "out/extract/20261106_084741/rgb_timestamps.csv"
+    },
+    {
+      "id": "wind-085224",
+      "recording": "20261106_085224",
+      "startFrame": 95,
+      "endFrame": 209,
+      "label": "Reviewed visible wind, stable light",
+      "videoFps": 30,
+      "videoFrames": 524,
+      "videoTimeS": 3.1666666666666665,
+      "recordingTimeS": 3.170726,
+      "preview": "media/preview-20261106_085224.mp4",
+      "source": "out/extract/20261106_085224/rgb_timestamps.csv"
+    },
+    {
+      "id": "wind-085301",
+      "recording": "20261106_085301",
+      "startFrame": 185,
+      "endFrame": 229,
+      "label": "Reviewed visible wind, stable light",
+      "videoFps": 30,
+      "videoFrames": 432,
+      "videoTimeS": 6.166666666666667,
+      "recordingTimeS": 6.174226,
+      "preview": "media/preview-20261106_085301.mp4",
+      "source": "out/extract/20261106_085301/rgb_timestamps.csv"
+    }
+  ]
+}

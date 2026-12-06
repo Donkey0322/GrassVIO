@@ -1,0 +1,32 @@
+:root {
+  --ink: #1b1814;
+  --ink-soft: #4a453c;
+  --paper: #f3eee4;
+  --paper-2: #e8e0d2;
+  --paper-3: #ddd4c4;
+  --moss: #1f2c21;
+  --moss-2: #2c3d2e;
+  --leaf: #4f7a46;
+  --leaf-2: #6f9a5c;
+  --straw: #c4a05a;
+  --rust: #b45c32;
+  --sky: #5e7f93;
+  --line: #d2c8b6;
+  --focus: #ead27a;
+  --header-h: 4.25rem;
+
+  --serif: 'Fraunces', 'Iowan Old Style', 'Palatino Linotype', Palatino, serif;
+  --sans: 'Source Sans 3', 'Source Sans Pro', 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  color: var(--ink);
+  background: var(--paper);
+  font: 18px/1.5 var(--sans);
+}
+
+@media (max-width: 720px) {
+  :root {
+    font-size: 16px;
+    --header-h: 3.75rem;
+  }
+}
