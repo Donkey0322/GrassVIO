@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -597,9 +598,191 @@ def _wind_jumps() -> list[dict[str, object]]:
     return jumps
 
 
-def export_trajectory() -> None:
-    summary_path = REPO / "out/analysis/sfm/20261119_073137/world/comparison_summary.json"
-    summary = json.loads(summary_path.read_text())
+WALK = "20261119_073137"
+WALK_FRAME = "grassvio-world-frame-v1"
+SFM_ID = "sfm"
+SIFT_ID = "sift_rgbd"
+IMU_ID = "imu_fitted_to_sift_rgbd"
+OPENVINS_COMMIT = "69488123ed9362dd44b6f28e7f4680abbff1442b"
+
+
+def _read_csv(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _sample(row: dict[str, str], prefix: str = "") -> dict[str, object]:
+    stamp = row[f"{prefix}timestamp_ns"]
+    if not stamp.isdigit():
+        raise SystemExit(f"timestamp is not an integer string: {stamp}")
+    return {
+        "frame": int(row[f"{prefix}frame"]),
+        "timestampNs": stamp,
+        "x": float(row[f"{prefix}world_x_m"]),
+        "y": float(row[f"{prefix}world_y_m"]),
+        "z": float(row[f"{prefix}world_z_m"]),
+    }
+
+
+def _close(left: float, right: float, label: str) -> None:
+    if abs(left - right) > 1e-9:
+        raise SystemExit(f"{label} differs: {left} vs {right}")
+
+
+def _require_sidecar(path: Path) -> dict[str, object]:
+    payload = json.loads(path.read_text())
+    reference = payload["reference"]
+    if (
+        payload.get("format") != WALK_FRAME
+        or payload.get("recording") != WALK
+        or payload.get("position_unit") != "m"
+        or reference.get("frame") != 2
+        or reference.get("timestamp_ns") != 1795091497419595703
+    ):
+        raise SystemExit(f"{rel(path)} is not the checked {WALK_FRAME} sidecar")
+    return payload
+
+
+def _walk_samples() -> dict[str, list[dict[str, object]]]:
+    world = REPO / "out/analysis/sfm" / WALK / "world"
+    presentation = REPO / "out/presentation/world_frame" / WALK
+    summary = json.loads((world / "comparison_summary.json").read_text())
+    sfm_side = _require_sidecar(world / "world_frame.json")
+    pose_side = _require_sidecar(presentation / "world_frame.json")
+    if summary.get("recording") != WALK or summary.get("coordinate_frame") != WALK_FRAME:
+        raise SystemExit("comparison summary is not the 073137 world-frame case")
+    if summary.get("anchor_frame") != 2 or str(summary.get("anchor_timestamp_ns")) != "1795091497419595703":
+        raise SystemExit("walk anchor is not f2")
+    if summary.get("anchor_excluded_from_differences") is not True:
+        raise SystemExit("anchor is not excluded from differences")
+    if summary.get("scored_sample_count") != 36 or summary.get("common_sample_count") != 37:
+        raise SystemExit("scored sample count is not 36")
+    if summary["methods"]["sfm"]["count"] != 38:
+        raise SystemExit("SfM view count is not 38")
+    if summary["methods"][SIFT_ID]["count"] != 899 or summary["methods"][IMU_ID]["count"] != 899:
+        raise SystemExit("SIFT or assisted IMU count is not 899")
+    if pose_side["validation"]["series"][SIFT_ID]["count"] != 899:
+        raise SystemExit("presentation sidecar SIFT count is not 899")
+    if pose_side["validation"]["series"][IMU_ID]["count"] != 899:
+        raise SystemExit("presentation sidecar assisted IMU count is not 899")
+    if sfm_side["validation"]["series"]["sfm"]["count"] != 38:
+        raise SystemExit("SfM sidecar count is not 38")
+    convention = pose_side.get("world_convention")
+    if not isinstance(convention, dict) or convention.get("axes") != "x heading, y left, z up; right-handed":
+        raise SystemExit("presentation world axes changed")
+
+    sfm_rows = _read_csv(world / "sfm_world.csv")
+    if [row["source"] for row in sfm_rows].count(SFM_ID) != 38:
+        raise SystemExit("sfm_world.csv does not have 38 SfM rows")
+    sfm = [_sample(row) for row in sfm_rows]
+    if any(row["coordinate_frame"] != WALK_FRAME for row in sfm_rows):
+        raise SystemExit("SfM coordinate frame drifted")
+    sfm_frames = [int(point["frame"]) for point in sfm]
+    if sfm_frames != summary["methods"]["sfm"]["frames"]:
+        raise SystemExit("SfM frames do not match comparison_summary")
+    gaps = list(zip(sfm_frames, sfm_frames[1:]))
+    if gaps != [tuple(pair) for pair in summary["methods"]["sfm"]["gaps"]]:
+        raise SystemExit("SfM gaps do not match comparison_summary")
+    if any(right == left + 1 for left, right in gaps):
+        raise SystemExit("this SfM export has an adjacent frame pair")
+
+    pose_rows = _read_csv(presentation / "trajectory_grassvio_world.csv")
+    sources = {row["source"] for row in pose_rows}
+    if sources != {"imu_initial_v0", SIFT_ID, IMU_ID}:
+        raise SystemExit(f"unexpected trajectory sources: {sorted(sources)}")
+    series = {
+        name: [_sample(row) for row in pose_rows if row["source"] == name]
+        for name in (SIFT_ID, IMU_ID)
+    }
+    for name, points in series.items():
+        if len(points) != 899 or [point["frame"] for point in points] != list(range(2, 901)):
+            raise SystemExit(f"{name} is not frames 2–900")
+        if any(row["coordinate_frame"] != WALK_FRAME or row["position_meaning"] != "color_camera_center" for row in pose_rows if row["source"] == name):
+            raise SystemExit(f"{name} position meaning drifted")
+        stamps = [str(point["timestampNs"]) for point in points]
+        if stamps != sorted(stamps) or len(set(stamps)) != 899:
+            raise SystemExit(f"{name} timestamps are not strictly increasing")
+    if [point["timestampNs"] for point in series[SIFT_ID]] != [point["timestampNs"] for point in series[IMU_ID]]:
+        raise SystemExit("SIFT and assisted IMU timestamps differ")
+
+    common = _read_csv(world / "common_samples.csv")
+    if len(common) != 37 or sum(row["role"] == "alignment" for row in common) != 1:
+        raise SystemExit("common_samples.csv is not 1 alignment row plus scored rows")
+    if sum(row["role"] == "scored" for row in common) != 36:
+        raise SystemExit("common_samples.csv does not have 36 scored rows")
+    scored_frames = [int(row["frame"]) for row in common if row["role"] == "scored"]
+    if scored_frames != summary["scored_frames"] or 2 in scored_frames or 0 in scored_frames:
+        raise SystemExit("scored frames do not exclude the anchor")
+    by_frame = {name: {int(point["frame"]): point for point in points} for name, points in {"sfm": sfm, **series}.items()}
+    for row in common:
+        if row["coordinate_frame"] != WALK_FRAME:
+            raise SystemExit("common sample coordinate frame drifted")
+        frame = int(row["frame"])
+        for name, prefix in ((SFM_ID, "sfm_"), (SIFT_ID, "sift_rgbd_"), (IMU_ID, "imu_fitted_to_sift_rgbd_")):
+            point = by_frame[name][frame]
+            if point["timestampNs"] != row["timestamp_ns"]:
+                raise SystemExit(f"{name} f{frame} timestamp does not match common_samples")
+            for axis, column in (("x", "world_x_m"), ("y", "world_y_m"), ("z", "world_z_m")):
+                _close(float(point[axis]), float(row[f"{prefix}{column}"]), f"{name} f{frame} {axis}")
+    anchor = [0.0, 0.0, 0.45454833222240476]
+    for value, expected in zip(summary["anchor_camera_center_m"], anchor, strict=True):
+        _close(float(value), expected, "anchor center")
+    for name in (SFM_ID, SIFT_ID, IMU_ID):
+        point = by_frame[name][2]
+        if point["timestampNs"] != "1795091497419595703":
+            raise SystemExit(f"{name} anchor timestamp drifted")
+        for axis, expected in zip(("x", "y", "z"), anchor, strict=True):
+            _close(float(point[axis]), expected, f"{name} anchor {axis}")
+
+    agreement = []
+    pairs = (
+        ("SfM / SIFT RGB-D", "SfM (sparse) / SIFT RGB-D", SFM_ID, SIFT_ID),
+        ("SfM / RGB-D-assisted IMU", "SfM (sparse) / IMU (RGB-D assisted)", SFM_ID, IMU_ID),
+        ("SIFT RGB-D / RGB-D-assisted IMU", "SIFT RGB-D / IMU (RGB-D assisted)", SIFT_ID, IMU_ID),
+    )
+    for label, key, left_name, right_name in pairs:
+        distances = []
+        for frame in scored_frames:
+            left = by_frame[left_name][frame]
+            right = by_frame[right_name][frame]
+            distances.append(math.sqrt(sum((float(left[axis]) - float(right[axis])) ** 2 for axis in ("x", "y", "z"))))
+        value = math.sqrt(sum(item * item for item in distances) / len(distances))
+        published = float(summary["position_differences_m"][key]["rmse_m"])
+        _close(value, published, label)
+        if summary["position_differences_m"][key]["count"] != 36:
+            raise SystemExit(f"{label} is not scored on 36 samples")
+        agreement.append({"pair": label, "count": 36, "rmseM": value})
+    return {"sfm": sfm, SIFT_ID: series[SIFT_ID], IMU_ID: series[IMU_ID], "agreement": agreement, "summary": summary}
+
+
+def _equal_domain(points: list[dict[str, object]]) -> dict[str, object]:
+    xs = [float(point["x"]) for point in points]
+    ys = [float(point["y"]) for point in points]
+    x0, x1 = _pad_domain(xs)
+    y0, y1 = _pad_domain(ys)
+    span = max(x1 - x0, y1 - y0)
+    domain = {
+        "x": [(x0 + x1) / 2 - span / 2, (x0 + x1) / 2 + span / 2],
+        "y": [(y0 + y1) / 2 - span / 2, (y0 + y1) / 2 + span / 2],
+        "unit": "m",
+    }
+    if abs((domain["x"][1] - domain["x"][0]) - (domain["y"][1] - domain["y"][0])) > 1e-9:
+        raise SystemExit("XY domain spans differ")
+    return domain
+
+
+def _component_domain(points: list[dict[str, object]], axis: str) -> list[float]:
+    low, high = _pad_domain([float(point[axis]) for point in points])
+    return [low, high]
+
+
+def export_trajectory() -> dict[str, object]:
+    world = REPO / "out/analysis/sfm" / WALK / "world"
+    presentation = REPO / "out/presentation/world_frame" / WALK
+    summary_path = world / "comparison_summary.json"
+    checked = _walk_samples()
+    summary = checked["summary"]
+    samples = {SFM_ID: checked["sfm"], SIFT_ID: checked[SIFT_ID], IMU_ID: checked[IMU_ID]}
     orb_rows = []
     orb_path = REPO / "out/analysis/orbslam3/baseline_summary.csv"
     with orb_path.open(newline="") as handle:
@@ -615,6 +798,103 @@ def export_trajectory() -> None:
                         "okOverSourceRgb": float(row["ok_over_source_rgb"]),
                     }
                 )
+    coverage = {(row["recording"], row["segment"]): row for row in orb_rows}
+    walk_coverage = coverage[(WALK, "all")]
+    hand_coverage = coverage[("20261106_085224", "all")]
+    if (walk_coverage["ok"], walk_coverage["sourceRgb"], walk_coverage["lost"]) != (901, 901, 0):
+        raise SystemExit("ORB-SLAM3 073137 coverage is not 901/901")
+    if (hand_coverage["ok"], hand_coverage["sourceRgb"], hand_coverage["lost"]) != (524, 524, 0):
+        raise SystemExit("ORB-SLAM3 085224 coverage is not 524/524")
+    segment_rgb = sum(row["sourceRgb"] for row in orb_rows if row["recording"] == "20261106_085224" and row["segment"] != "all")
+    if segment_rgb != 524:
+        raise SystemExit("085224 segment rows do not sum to 524")
+    dockerfile = (REPO / "integrations/openvins/Dockerfile").read_text()
+    readme = (REPO / "integrations/openvins/README.md").read_text()
+    if f"ARG OPENVINS_COMMIT={OPENVINS_COMMIT}" not in dockerfile or "https://github.com/rpng/open_vins.git" not in dockerfile:
+        raise SystemExit("OpenVINS pin does not match the Dockerfile")
+    if "does not yet feed `R_i` into the" not in readme or "20260926_102706d" not in readme:
+        raise SystemExit("OpenVINS README no longer matches the cited integration")
+    catalog = (
+        {
+            "id": SFM_ID,
+            "label": "SfM",
+            "color": "#1665a3",
+            "dash": "0",
+            "count": 38,
+            "samples": samples[SFM_ID],
+        },
+        {
+            "id": SIFT_ID,
+            "label": "SIFT RGB-D",
+            "color": "#ea580c",
+            "dash": "0",
+            "count": 899,
+            "samples": samples[SIFT_ID],
+        },
+        {
+            "id": IMU_ID,
+            "label": "RGB-D-assisted IMU",
+            "color": "#2563eb",
+            "dash": "5 4",
+            "count": 899,
+            "samples": samples[IMU_ID],
+        },
+    )
+    flat = [point for item in catalog for point in item["samples"]]
+    series_payload = {
+        "recording": WALK,
+        "coordinateFrame": WALK_FRAME,
+        "positionUnit": "m",
+        "positionMeaning": "color camera center",
+        "worldAxes": "x heading, y left, z up; right-handed",
+        "anchorFrame": 2,
+        "anchorTimestampNs": "1795091497419595703",
+        "anchorExcludedFromDifferences": True,
+        "scoredSharedSamples": 36,
+        "gapPolicy": (
+            "Rows are the original samples. A missing frame is omitted, not stored as zero. "
+            "Draw a segment only when two samples of the same method have consecutive frame numbers."
+        ),
+        "domain": _equal_domain(flat),
+        "components": {axis: _component_domain(flat, axis) for axis in ("x", "y", "z")},
+        "frameDomain": [0, 900],
+        "series": list(catalog),
+        "agreementM": checked["agreement"],
+        "sources": [
+            rel(world / "sfm_world.csv"),
+            rel(presentation / "trajectory_grassvio_world.csv"),
+            rel(world / "common_samples.csv"),
+            rel(world / "comparison_summary.json"),
+            rel(world / "world_frame.json"),
+            rel(presentation / "world_frame.json"),
+        ],
+        "sha256": {
+            "sfmWorld": sha256(world / "sfm_world.csv"),
+            "trajectory": sha256(presentation / "trajectory_grassvio_world.csv"),
+            "commonSamples": sha256(world / "common_samples.csv"),
+        },
+    }
+    series_path = PUBLIC / "data" / "trajectory-series-20261119.json"
+    series_path.write_text(json.dumps(series_payload, indent=2) + "\n")
+    csv_path = PUBLIC / "data" / "trajectory-series-20261119.csv"
+    with csv_path.open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["frame", "timestamp_ns", "series", "x_m", "y_m", "z_m"],
+        )
+        writer.writeheader()
+        for item in catalog:
+            for point in item["samples"]:
+                writer.writerow(
+                    {
+                        "frame": point["frame"],
+                        "timestamp_ns": point["timestampNs"],
+                        "series": item["id"],
+                        "x_m": point["x"],
+                        "y_m": point["y"],
+                        "z_m": point["z"],
+                    }
+                )
     payload = {
         "experimentId": "sfm-world-20261119_073137",
         "recording": summary["recording"],
@@ -626,18 +906,47 @@ def export_trajectory() -> None:
         "coverageNote": summary["coverage_note"],
         "counts": {name: summary["methods"][name]["count"] for name in summary["methods"]},
         "scoredSharedSamples": 36,
-        "imuSeries": "imu_fitted_to_sift_rgbd",
+        "imuSeries": IMU_ID,
         "imuLabel": "RGB-D-assisted IMU",
+        "seriesFile": "data/trajectory-series-20261119.json",
+        "seriesCsv": "data/trajectory-series-20261119.csv",
+        "positionAgreementM": checked["agreement"],
+        "metricScale": {
+            "status": "estimated",
+            "source": summary["scale"]["source"],
+            "coefficientMPerUnit": summary["scale"]["coefficient_m_per_unit"],
+            "appliedAgain": summary["scale"]["applied_again"],
+        },
+        "openvins": {
+            "role": "Separate adapter and replay. Not a curve on this recording.",
+            "readme": "integrations/openvins/README.md",
+            "upstream": "https://github.com/rpng/open_vins",
+            "upstreamCommit": OPENVINS_COMMIT,
+            "exampleRecording": "20260926_102706d",
+        },
         "sources": [
             rel(summary_path),
             "out/analysis/sfm/20261119_073137/world/summary.md",
+            rel(world / "sfm_world.csv"),
+            rel(presentation / "trajectory_grassvio_world.csv"),
             rel(orb_path),
+            "integrations/openvins/README.md",
+            "integrations/openvins/Dockerfile",
         ],
         "orbslam3": orb_rows,
     }
-    if payload["counts"].get("sfm") != 38:
-        raise SystemExit("SfM view count is not 38")
+    if payload["metricScale"]["source"] != "first_frame_registered_depth_only" or payload["metricScale"]["appliedAgain"] is not False:
+        raise SystemExit("metric scale provenance changed")
+    if payload["counts"] != {"sfm": 38, SIFT_ID: 899, IMU_ID: 899}:
+        raise SystemExit("walk counts drifted")
     (PUBLIC / "data" / "trajectory-20261119.json").write_text(json.dumps(payload, indent=2) + "\n")
+    return {
+        "coordinateFrame": WALK_FRAME,
+        "counts": payload["counts"],
+        "scoredSharedSamples": 36,
+        "anchorFrame": 2,
+        "sha256": series_payload["sha256"],
+    }
 
 
 def colorize(depth_mm: np.ndarray) -> np.ndarray:
@@ -746,7 +1055,7 @@ def video_probe(path: Path) -> dict[str, str]:
 def main() -> None:
     descriptors = export_descriptors()
     replay = export_wind()
-    export_trajectory()
+    walk = export_trajectory()
     depth = export_depth_pair()
     media = copy_media()
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, check=True, capture_output=True, text=True).stdout.strip()
@@ -779,14 +1088,21 @@ def main() -> None:
             "poseTableSha256": replay["poseTableSha256"],
             "videoSyncedToReplay": False,
         },
+        "walk": {
+            "file": "data/trajectory-series-20261119.json",
+            "coordinateFrame": walk["coordinateFrame"],
+            "counts": walk["counts"],
+            "scoredSharedSamples": walk["scoredSharedSamples"],
+            "anchorFrame": walk["anchorFrame"],
+            "sha256": walk["sha256"],
+        },
         "gaps": [
             "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",
-            "Interactive equal-aspect trajectory series for the handheld walk are not in this export; static XY/XYZ figures are.",
-            "A Three.js point-cloud viewer is not included. The PLY is a download.",
+            "A Three.js point-cloud viewer is not included. The registered depth map and the PLY download are the SfM structure view.",
         ],
     }
     (PUBLIC / "data" / "sources.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f"exported {len(media)} files; descriptor and wind checks passed")
+    print(f"exported {len(media)} files; descriptor, wind, and walk checks passed")
 
 
 if __name__ == "__main__":

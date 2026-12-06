@@ -1,5 +1,5 @@
 {
-  "repoHead": "d10e0bcacfe25fb327d7c66b56817f1678daf529",
+  "repoHead": "3a02348cceb9be4caf29b67954f5a3f034c00004",
   "researchBaseline": "af8aaea",
   "note": "Public files are the website inputs. Regenerating this manifest requires the local out/ and references/ trees; the production build does not.",
   "descriptorChecks": {
@@ -188,9 +188,24 @@
     "poseTableSha256": "7ed6724fd08be559786179015bec51f8e5ad5b709e3f6c5ef4d9fddd3b5572ac",
     "videoSyncedToReplay": false
   },
+  "walk": {
+    "file": "data/trajectory-series-20261119.json",
+    "coordinateFrame": "grassvio-world-frame-v1",
+    "counts": {
+      "sfm": 38,
+      "sift_rgbd": 899,
+      "imu_fitted_to_sift_rgbd": 899
+    },
+    "scoredSharedSamples": 36,
+    "anchorFrame": 2,
+    "sha256": {
+      "sfmWorld": "1f58d50b1918db9cb0c33c5682099e9a6524b202eafd9b6d4c0424068b78687d",
+      "trajectory": "6e503f7d211f9ea7cab446d65096918b099bdbb31f22f63eb1285c21e0d1db91",
+      "commonSamples": "ffe008679f802e98cb4ec2c852b23a5b99abc9a54b6d869322c2c1059a0a4975"
+    }
+  },
   "gaps": [
     "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",
-    "Interactive equal-aspect trajectory series for the handheld walk are not in this export; static XY/XYZ figures are.",
-    "A Three.js point-cloud viewer is not included. The PLY is a download."
+    "A Three.js point-cloud viewer is not included. The registered depth map and the PLY download are the SfM structure view."
   ]
 }

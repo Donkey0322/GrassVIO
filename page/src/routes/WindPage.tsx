@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
+import { MatchSandbox } from '../components/wind/MatchSandbox.tsx'
 import { WindReplay } from '../components/wind/WindReplay.tsx'
 import { STILLS } from '../lib/media.ts'
 import { publicUrl, ROUTES } from '../lib/paths.ts'
@@ -102,14 +103,14 @@ export function WindPage() {
       title="Synthetic offsets, then real grass in the wind"
       lede="The reported synthetic case is one recording, one injection, and one policy. Filtering recovers the trajectory when the pose prior is the true relative pose. A half-degree or one-degree error in that prior stops the filtered run before the first pose step. Real clips are shown beside that result; they do not have an independent translation truth."
     >
-      <Section id="explore" title="Explore the matches">
+      <Section id="explore" title="Explore the matches" wide>
         <p>
-          The draggable sandbox is a later stage. What is on this page is the published
-          injection: 65% of eligible matches shifted by 3 px in one direction, seed 11,
-          on <code>20260926_102608b</code>. The lawn frame below is the real source frame
-          of that route. Formal RMSE is in the replay table, not in a sketch.
+          The published injection shifts 65% of eligible matches by 3 px, seed 11, on{' '}
+          <code>20260926_102608b</code>. The sketch below uses that recording’s frame 20 as
+          the lawn and a separate set of illustrative points, so the arrows are easy to see.
+          Its controls stay on this sketch. Formal RMSE is in the replay.
         </p>
-        <StillFigure still={STILLS.hero} />
+        <MatchSandbox />
       </Section>
       <Section id="replay" title="Replay the experiment" wide>
         <p>

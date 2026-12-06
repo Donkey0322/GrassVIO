@@ -1,8 +1,9 @@
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
+import { WalkTrajectories } from '../components/trajectories/WalkTrajectories.tsx'
 import { STILLS } from '../lib/media.ts'
-import { publicUrl, ROUTES } from '../lib/paths.ts'
+import { publicUrl, REPO_COMMIT, REPO_URL, ROUTES } from '../lib/paths.ts'
 import { usePublicJson } from '../lib/usePublicJson.ts'
 
 type TrajectoryFile = {
@@ -15,6 +16,19 @@ type TrajectoryFile = {
   counts: Record<string, number>
   scoredSharedSamples: number
   imuLabel: string
+  seriesFile: string
+  seriesCsv: string
+  metricScale: {
+    source: string
+    coefficientMPerUnit: number
+    appliedAgain: boolean
+  }
+  openvins: {
+    readme: string
+    upstream: string
+    upstreamCommit: string
+    exampleRecording: string
+  }
   orbslam3: Array<{
     recording: string
     segment: string
@@ -28,13 +42,16 @@ type TrajectoryFile = {
 export function TrajectoriesPage() {
   const file = usePublicJson<TrajectoryFile>('data/trajectory-20261119.json')
   const counts = file.data?.counts
+  const walkCoverage = file.data?.orbslam3.find((row) => row.recording === '20261119_073137' && row.segment === 'all')
+  const handCoverage = file.data?.orbslam3.find((row) => row.recording === '20261106_085224' && row.segment === 'all')
+  const openvinsCommit = file.data?.openvins.upstreamCommit
 
   return (
     <PageShell
       route={ROUTES.trajectories}
       kicker="Trajectories & 3D reconstruction"
       title="One handheld walk, three estimates"
-      lede="Recording 20261119_073137 is the shared walk. SIFT RGB-D and RGB-D-assisted IMU each contribute 899 frames. Image-only SfM contributes 38 views. Frame 2 is the world-frame anchor and is excluded from difference scores. 36 shared samples are scored. These figures are static; equal-aspect interaction is a later stage."
+      lede="Recording 20261119_073137 is one handheld walk in grassvio-world-frame-v1, in meters. SIFT RGB-D and RGB-D-assisted IMU each have 899 frames. Sparse SfM has 38 registered views. Frame 2 aligns the three estimates and is excluded from the 36 scored shared samples. The overlay compares those estimates."
     >
       <Section id="sfm" title="Structure from Motion">
         <p>
@@ -59,10 +76,24 @@ export function TrajectoriesPage() {
           Gyro and accelerometer samples between RGB timestamps integrate to a relative
           rotation and translation, the pipeline’s Integration node. The blue curve in the
           figures is <code>imu_fitted_to_sift_rgbd</code>: RGB-D-assisted IMU, not a raw
-          inertial trajectory and not an independent translation truth. OpenVINS is a
-          separate adapter and replay path, documented in{' '}
-          <code>integrations/openvins/README.md</code>. It is not one of the three curves
-          below.
+          inertial trajectory and not an independent translation truth.
+        </p>
+        <p>
+          OpenVINS is a separate adapter and replay. Its first branch exports one existing
+          GrassVIO extract without resampling camera frames, then runs OpenVINS as the
+          visual-inertial estimator. It does not yet feed the reliability rotation{' '}
+          <code>R_i</code> into the OpenVINS update. The documented example is{' '}
+          <code>{file.data?.openvins.exampleRecording ?? '20260926_102706d'}</code>. It is
+          not a fourth curve on this walk.
+        </p>
+        <p>
+          <a href={`${REPO_URL}/blob/${REPO_COMMIT}/${file.data?.openvins.readme ?? 'integrations/openvins/README.md'}`}>
+            GrassVIO OpenVINS README
+          </a>
+          {' · '}
+          <a href={`${file.data?.openvins.upstream ?? 'https://github.com/rpng/open_vins'}/commit/${openvinsCommit ?? '69488123ed9362dd44b6f28e7f4680abbff1442b'}`}>
+            OpenVINS {openvinsCommit?.slice(0, 7) ?? '6948812'}
+          </a>
         </p>
       </Section>
       <Section id="world-frame" title="World frame and physical transform">
@@ -72,6 +103,9 @@ export function TrajectoriesPage() {
           <code>{file.data?.anchorTimestampNs ?? '1795091497419595703'}</code> kept as a
           string so the nanosecond value is not rounded. That frame is drawn and then
           excluded from the scored differences. Visual, IMU, and SfM keep their own support.
+          Metric scale comes from the first registered depth,{' '}
+          {file.data?.metricScale.coefficientMPerUnit.toFixed(4) ?? '0.2843'} m per reconstruction
+          unit, and is not applied a second time.
         </p>
         <StillFigure still={STILLS.trajectory} />
       </Section>
@@ -83,13 +117,23 @@ export function TrajectoriesPage() {
           RGB-D. It is not a claim that inertial translation was observed on its own.
         </p>
       </Section>
-      <Section id="trajectory-comparison" title="Camera trajectory comparison">
+      <Section id="trajectory-comparison" title="Camera trajectory comparison" wide>
         <p>
-          The top view is the published XY figure. Axes are in meters in the shared world
-          frame. The printed footer on the PNG is cropped in the file; the full coverage
-          sentence is the caption. An interactive toggle, hover, and equal-aspect check
-          come later. Do not read absolute trajectory error off this plot: the walk has no
-          motion-capture translation truth.
+          Hover a curve, or drag Inspect frame, to read the frame, timestamp, and XYZ.
+          Turning a method off removes that curve and leaves the shared scale in place.
+          SfM is drawn only at registered views. A missing view stays blank. The static
+          figures under the charts are the published fallback; their footer is cropped in
+          the PNG, so the coverage sentence is in the caption.
+        </p>
+        <WalkTrajectories />
+        <p>
+          <a href={publicUrl(file.data?.seriesFile ?? 'data/trajectory-series-20261119.json')}>
+            Download the frame table (JSON)
+          </a>
+          {' · '}
+          <a href={publicUrl(file.data?.seriesCsv ?? 'data/trajectory-series-20261119.csv')}>
+            Download the frame table (CSV)
+          </a>
         </p>
         <figure className="still is-plot">
           <img
@@ -117,10 +161,11 @@ export function TrajectoriesPage() {
         </figure>
         <h3>ORB-SLAM3 tracking coverage</h3>
         <p>
-          Coverage here means frames the tracker accepted on that recording. It is not an
-          error against the SIFT trajectory. ORB-SLAM3’s source count on this walk is 901
-          RGB frames (0 through 900). The 899-frame SIFT and assisted-IMU series are a
-          different frame set; both numbers are kept.
+          Coverage is a separate check: frames the tracker accepted on that recording, not
+          an error against the SIFT trajectory. On {file.data?.recording ?? '20261119_073137'}{' '}
+          the tracker accepted {walkCoverage?.ok ?? 901}/{walkCoverage?.sourceRgb ?? 901} source RGB
+          frames. On 20261106_085224 it accepted {handCoverage?.ok ?? 524}/{handCoverage?.sourceRgb ?? 524}.
+          The 899-frame SIFT and assisted-IMU series start at frame 2, so both counts stay.
         </p>
         {file.data ? (
           <div className="table-scroll">

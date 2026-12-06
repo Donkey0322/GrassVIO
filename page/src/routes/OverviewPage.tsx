@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom'
 import { StillFigure } from '../components/media/StillFigure.tsx'
 import { PipelineDiagram } from '../components/pipeline/PipelineDiagram.tsx'
+import { SandboxPreview } from '../components/wind/SandboxPreview.tsx'
 import { STILLS } from '../lib/media.ts'
-import { AUTHORS, COURSE, ROUTES } from '../lib/paths.ts'
+import { AUTHORS, COURSE, ROUTES, sectionPath } from '../lib/paths.ts'
 
 export function OverviewPage() {
   return (
@@ -35,6 +36,21 @@ export function OverviewPage() {
           </p>
         </div>
         <StillFigure still={STILLS.hero} className="hero-still" />
+      </section>
+
+      <section className="sandbox-band" aria-labelledby="sandbox-preview-heading">
+        <SandboxPreview />
+        <div>
+          <p className="kicker">Illustrative sandbox</p>
+          <h2 id="sandbox-preview-heading">See a match pushed off its prediction</h2>
+          <p>
+            A real lawn frame, with teaching points and arrows. Dragging the region does not
+            change the formal wind RMSE.
+          </p>
+          <Link className="button" to={sectionPath(ROUTES.wind, 'explore')}>
+            Explore the matches
+          </Link>
+        </div>
       </section>
 
       <section className="questions" aria-labelledby="questions-heading">

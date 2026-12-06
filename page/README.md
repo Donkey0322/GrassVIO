@@ -35,4 +35,4 @@ cd page
 ../.venv/bin/python scripts/export_site_data.py
 ```
 
-That script refuses to finish if the locked descriptor and wind numbers do not match the source CSV. The wind replay table is `public/data/wind-replay.json`, with the same frames in `public/data/wind-replay.csv`. Real-clip jump times are in `public/data/wind-handheld.json`.
+That script refuses to finish if the locked descriptor, wind, and walk numbers do not match the source tables. The wind replay table is `public/data/wind-replay.json`, with the same frames in `public/data/wind-replay.csv`. Real-clip jump times are in `public/data/wind-handheld.json`. The `20261119_073137` samples are `public/data/trajectory-series-20261119.json` and `.csv`. The wind page’s match sketch is an illustrative canvas on `hero-still.jpg`; it does not read or change the replay tables.

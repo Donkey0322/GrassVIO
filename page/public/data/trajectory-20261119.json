@@ -15,10 +15,46 @@
   "scoredSharedSamples": 36,
   "imuSeries": "imu_fitted_to_sift_rgbd",
   "imuLabel": "RGB-D-assisted IMU",
+  "seriesFile": "data/trajectory-series-20261119.json",
+  "seriesCsv": "data/trajectory-series-20261119.csv",
+  "positionAgreementM": [
+    {
+      "pair": "SfM / SIFT RGB-D",
+      "count": 36,
+      "rmseM": 0.09411895123132921
+    },
+    {
+      "pair": "SfM / RGB-D-assisted IMU",
+      "count": 36,
+      "rmseM": 0.08910895282567108
+    },
+    {
+      "pair": "SIFT RGB-D / RGB-D-assisted IMU",
+      "count": 36,
+      "rmseM": 0.16365058944711325
+    }
+  ],
+  "metricScale": {
+    "status": "estimated",
+    "source": "first_frame_registered_depth_only",
+    "coefficientMPerUnit": 0.28425320957439104,
+    "appliedAgain": false
+  },
+  "openvins": {
+    "role": "Separate adapter and replay. Not a curve on this recording.",
+    "readme": "integrations/openvins/README.md",
+    "upstream": "https://github.com/rpng/open_vins",
+    "upstreamCommit": "69488123ed9362dd44b6f28e7f4680abbff1442b",
+    "exampleRecording": "20260926_102706d"
+  },
   "sources": [
     "out/analysis/sfm/20261119_073137/world/comparison_summary.json",
     "out/analysis/sfm/20261119_073137/world/summary.md",
-    "out/analysis/orbslam3/baseline_summary.csv"
+    "out/analysis/sfm/20261119_073137/world/sfm_world.csv",
+    "out/presentation/world_frame/20261119_073137/trajectory_grassvio_world.csv",
+    "out/analysis/orbslam3/baseline_summary.csv",
+    "integrations/openvins/README.md",
+    "integrations/openvins/Dockerfile"
   ],
   "orbslam3": [
     {

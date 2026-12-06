@@ -68,6 +68,8 @@ export function ResourcesPage() {
           <li>
             <a href={publicUrl('data/trajectory-20261119.json')}>Walk counts and ORB-SLAM3 coverage</a>
             {' · '}
+            <a href={publicUrl('data/trajectory-series-20261119.json')}>Walk trajectory samples</a>
+            {' · '}
             <a href={publicUrl('media/structure-world-20261119.ply')}>SfM point cloud (PLY)</a>
           </li>
           <li>
