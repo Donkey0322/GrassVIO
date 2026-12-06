@@ -26,4 +26,13 @@ npm run preview
 
 Preview is [http://localhost:4173/GrassVIO/](http://localhost:4173/GrassVIO/).
 
-Homepage stills are JPEG posters of native 640×480 RealSense RGB frames. Sources are listed in `public/data/media-sources.json`. The original pipeline figure is `public/media/GrassVIO_pipeline.pdf`.
+Homepage stills are JPEG posters of native 640×480 RealSense RGB frames. Regenerated tables, figures, videos, and PDFs live in `public/data`, `public/media`, and `public/docs`. `public/data/sources.json` is the manifest: repo-relative sources, SHA-256, units, and the checks for BFM yaw/z, HOG 1/450, and SIFT pose success.
+
+The site build does not read `out/` or `references/`. To refresh the public files from those local trees:
+
+```bash
+cd page
+../.venv/bin/python scripts/export_site_data.py
+```
+
+That script refuses to finish if the locked descriptor and wind numbers do not match the source CSV.

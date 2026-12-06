@@ -1,0 +1,60 @@
+{
+  "source": "report/reliability_model.tex",
+  "reference": "gyroscope step rotation; no independent translation truth",
+  "methods": [
+    "off",
+    "spatial",
+    "residual",
+    "random"
+  ],
+  "unit": "deg",
+  "segments": [
+    {
+      "recording": "20261106_085224",
+      "frames": "95-209",
+      "labels": "visible wind, stable light, reviewed",
+      "medianStepRotationDeg": {
+        "off": 0.01,
+        "spatial": 0.012,
+        "residual": 0.013,
+        "random": 0.01
+      },
+      "tracking": "completed"
+    },
+    {
+      "recording": "20261106_085301",
+      "frames": "185-229",
+      "labels": "visible wind, stable light, reviewed",
+      "medianStepRotationDeg": {
+        "off": 0.008,
+        "spatial": 0.009,
+        "residual": 0.01,
+        "random": 0.008
+      },
+      "tracking": "completed"
+    }
+  ],
+  "tripod": {
+    "recording": "20261106_084741",
+    "frames": "126-127",
+    "point": "L03 leaf base",
+    "movingPoints": 1,
+    "staticPointsWithDepth": 10,
+    "residualPx": {
+      "L03": 7.17,
+      "stillMedian": 0.097
+    },
+    "scores": {
+      "L03": {
+        "residualOnly": 0.167,
+        "fusedTemporalNeutral": 0.476,
+        "full": 0.319
+      },
+      "stillMedian": {
+        "residualOnly": 0.976,
+        "fusedTemporalNeutral": 0.898,
+        "full": 0.898
+      }
+    }
+  }
+}

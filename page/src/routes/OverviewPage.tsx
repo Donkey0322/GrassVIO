@@ -6,7 +6,7 @@ import { AUTHORS, COURSE, ROUTES } from '../lib/paths.ts'
 
 export function OverviewPage() {
   return (
-    <main id="main" className="overview">
+    <main id="main" className="overview" tabIndex={-1}>
       <section className="hero">
         <div className="hero-copy">
           <p className="kicker">
@@ -48,9 +48,10 @@ export function OverviewPage() {
             <p className="kicker">Features &amp; RGB-D VO</p>
             <h3>Which descriptors still match the same point?</h3>
             <p>
-              ORB, SIFT, HOG, and BFM share the same geometric trials. BFM at order 5 keeps
-              88.1% precision and 100% pose success under 20° yaw, then drops to 30.6% and
-              80% for a 0.2&nbsp;m height change.
+              ORB, SIFT, HOG, and BFM share 450 geometric trials per cell. BFM order 5 keeps
+              88.1% raw precision and 450/450 pose success at 20° yaw, then drops to 30.6%
+              and 359/450 at a 0.2&nbsp;m height change. HOG at that yaw returns a pose on
+              1/450 trials.
             </p>
           </Link>
           <Link className="question-card" to={ROUTES.wind}>

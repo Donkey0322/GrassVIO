@@ -143,10 +143,19 @@
   color: var(--leaf);
 }
 
+#main:focus {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+
 .section {
   margin: 0 0 2.4rem;
   max-width: 46rem;
   scroll-margin-top: calc(var(--header-h) + 0.75rem);
+}
+
+.section.is-wide {
+  max-width: none;
 }
 
 .section:focus {

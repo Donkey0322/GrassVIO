@@ -73,9 +73,137 @@
   margin-top: 0.4rem;
 }
 
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.trio .still {
+  margin: 0;
+  max-width: none;
+}
+
+.still.is-plot {
+  max-width: 52rem;
+}
+
+.source-note {
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+}
+
+.check-list {
+  padding-left: 1.1rem;
+}
+
+.axis-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0.8rem;
+}
+
+.axis-switch button {
+  min-height: 2.5rem;
+  padding: 0.3rem 0.85rem;
+  border: 1px solid var(--moss);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--moss);
+  font: inherit;
+  font-weight: 600;
+}
+
+.axis-switch button[aria-pressed='true'] {
+  background: var(--moss);
+  color: var(--paper);
+}
+
+.chart-card {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.4rem 0.2rem;
+  background: rgb(255 255 255 / 0.72);
+  border: 1px solid var(--line);
+}
+
+.chart-card figcaption {
+  margin: 0 0.6rem 0.2rem;
+  font-weight: 650;
+}
+
+.chart-frame {
+  width: 100%;
+  height: 280px;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  margin: 0 0 1rem;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.data-table caption {
+  caption-side: bottom;
+  text-align: left;
+  padding-top: 0.45rem;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.data-table th,
+.data-table td {
+  padding: 0.4rem 0.55rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.data-table th:first-child,
+.data-table td:first-child {
+  text-align: left;
+}
+
+.video-frame {
+  margin: 0 0 1rem;
+  max-width: 40rem;
+}
+
+.video-frame video {
+  width: 100%;
+  height: auto;
+  background: #111;
+}
+
+.formula {
+  margin: 0.4rem 0 1rem;
+  overflow-x: auto;
+  padding: 0.2rem 0;
+}
+
+.command {
+  overflow-x: auto;
+  padding: 0.8rem 1rem;
+  background: var(--moss);
+  color: var(--paper);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.node-index {
+  padding-left: 1.1rem;
+}
+
 @media (max-width: 900px) {
   .hero,
-  .question-grid {
+  .question-grid,
+  .trio {
     grid-template-columns: 1fr;
   }
 }

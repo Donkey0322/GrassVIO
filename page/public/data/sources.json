@@ -1,0 +1,185 @@
+{
+  "repoHead": "68ad9ae5bf8920a1f6418b8525634b1143303668",
+  "researchBaseline": "af8aaea",
+  "note": "Public files are the website inputs. Regenerating this manifest requires the local out/ and references/ trees; the production build does not.",
+  "descriptorChecks": {
+    "bfmOrder": 5,
+    "bfmYaw20Precision": 0.880566,
+    "bfmZ02Precision": 0.305566,
+    "hogYaw20PoseSuccess": "1/450",
+    "siftPoseSuccess": "450/450 on every one-axis cell"
+  },
+  "depthFrame": {
+    "recording": "20261106_084741",
+    "frame": 126,
+    "depthUnitsM": 0.001,
+    "displayScaleM": [
+      0.2,
+      2.5
+    ],
+    "rawValidPixels": 252817,
+    "alignedValidPixels": 239156,
+    "pixels": 307200,
+    "sources": [
+      "out/extract/20261106_084741/rgb/000126.png",
+      "out/extract/20261106_084741/depth/000126.png",
+      "src/channels/rgbd/pose/depth_alignment.py"
+    ],
+    "files": {
+      "rgb": "media/wind-tripod-still.jpg",
+      "rawDepth": "media/depth/20261106_084741_f000126_depth.jpg",
+      "depthOnRgb": "media/depth/20261106_084741_f000126_depth_on_rgb.jpg"
+    }
+  },
+  "videos": {
+    "media/simulation-demo.mp4": {
+      "codec_name": "h264",
+      "width": "800",
+      "height": "480",
+      "avg_frame_rate": "10/1",
+      "nb_frames": "121",
+      "duration": "12.100000"
+    },
+    "media/preview-20261106_084741.mp4": {
+      "codec_name": "h264",
+      "width": "640",
+      "height": "480",
+      "avg_frame_rate": "30/1",
+      "nb_frames": "415",
+      "duration": "13.833333"
+    },
+    "media/preview-20261106_085224.mp4": {
+      "codec_name": "h264",
+      "width": "640",
+      "height": "480",
+      "avg_frame_rate": "30/1",
+      "nb_frames": "524",
+      "duration": "17.466667"
+    },
+    "media/preview-20261106_085301.mp4": {
+      "codec_name": "h264",
+      "width": "640",
+      "height": "480",
+      "avg_frame_rate": "30/1",
+      "nb_frames": "432",
+      "duration": "14.400000"
+    }
+  },
+  "files": [
+    {
+      "source": "report/fig/camera_motion.png",
+      "publicPath": "media/camera-motion.png",
+      "sha256": "200d290d520fcde0c683c17150fffb2cfba5b4187177d4b3ca1d2177652e1479"
+    },
+    {
+      "source": "report/fig/precision_by_axis.png",
+      "publicPath": "media/report-precision-by-axis.png",
+      "sha256": "23a210ed673a54b7eb2c34368e7fdf1546e509dedc4434e489fc8ff8e647a1ff"
+    },
+    {
+      "source": "report/fig/vo_success_by_axis.png",
+      "publicPath": "media/report-pose-success-by-axis.png",
+      "sha256": "38d4e451a0bb2de078c9dc311e16277bb6f8f779ba85470d29f336d15e588d8d"
+    },
+    {
+      "source": "report/fig/vo_rotation_error_by_axis.png",
+      "publicPath": "media/report-rotation-by-axis.png",
+      "sha256": "b07e4deffb4bc507da0dd7743252a7b44f5d75d1373ba832476c0a35a2b97f36"
+    },
+    {
+      "source": "out/presentation/migrated_packages/grassvio_demo_talk/01_coordinate_offsets.png",
+      "publicPath": "media/coordinate-offsets.png",
+      "sha256": "41cd6687dfb7da603efe8863da09d417d6cd72d99058a3f92bd30e2a205bf9cf"
+    },
+    {
+      "source": "out/presentation/world_frame/20261106_085224/trajectory_wind.png",
+      "publicPath": "media/trajectory-wind-085224.png",
+      "sha256": "1886b21a81df5db78a54075cd02749b675b9fa39a3a550d13ec1e9da1e29df4d"
+    },
+    {
+      "source": "out/analysis/sfm/20261119_073137/world/20261119_073137_xy_overlay.png",
+      "publicPath": "media/trajectory-xy-20261119.png",
+      "sha256": "ba7a611eca86dff7d47af25d694c5988356120b1ee3949da63f1ccaf6c8d9b2b"
+    },
+    {
+      "source": "out/analysis/sfm/20261119_073137/world/20261119_073137_xyz_components.png",
+      "publicPath": "media/trajectory-xyz-20261119.png",
+      "sha256": "e85e44e3ffa5a5c46501a0ca0970b19738457614e4b7fcfbdb7f612fd9615254"
+    },
+    {
+      "source": "out/analysis/sfm/20261119_073137/world/depth_map/registered_map.png",
+      "publicPath": "media/registered-map-20261119.png",
+      "sha256": "2935b4aaecca2323f0d7b3c09893b938d906822d605e1c733ad22a5a2b0cab3c"
+    },
+    {
+      "source": "out/analysis/sfm/20261119_073137/world/structure_world.ply",
+      "publicPath": "media/structure-world-20261119.ply",
+      "sha256": "480302e65df8f2d42a62130124d574be1bea8686e85817af7c89a3a46c5e110e"
+    },
+    {
+      "source": "out/presentation/world_frame/joint/simulation_demo.mp4",
+      "publicPath": "media/simulation-demo.mp4",
+      "sha256": "a8b10db6a1a1b30cc6699f1e3f2b379c7a997f6e4806f6b4a58c8ee2be3de0ea"
+    },
+    {
+      "source": "out/extract/20261106_084741/preview.mp4",
+      "publicPath": "media/preview-20261106_084741.mp4",
+      "sha256": "da8a01f7d4a091816cd3996172611e7fe2ca4257fd719dc08f16b45b8367dd7f"
+    },
+    {
+      "source": "out/extract/20261106_085224/preview.mp4",
+      "publicPath": "media/preview-20261106_085224.mp4",
+      "sha256": "07064f9669b6ed4e92786beccf906e293a9bae9d31a8c6324cce9f247cc53235"
+    },
+    {
+      "source": "out/extract/20261106_085301/preview.mp4",
+      "publicPath": "media/preview-20261106_085301.mp4",
+      "sha256": "28fd592c5ade4385bda7a65a681617551f815c57c6a7df51c8f3f3fb46b76d1d"
+    },
+    {
+      "source": "references/docs/GrassVIO_pipeline.pdf",
+      "publicPath": "media/GrassVIO_pipeline.pdf",
+      "sha256": "c260461cd4b958c0b75585e8a72e83f34d47c0d47be43fbfa2b1597a23b2d434"
+    },
+    {
+      "source": "references/docs/GrassVIO_IMU.pdf",
+      "publicPath": "docs/GrassVIO_IMU.pdf",
+      "sha256": "a410628c28a0a1e9ce2bbbecb1dc71fd7d9d1ee27c2132f9e3d4be027dd997ee"
+    },
+    {
+      "source": "references/docs/overview.pdf",
+      "publicPath": "docs/overview.pdf",
+      "sha256": "726e1c9854c878faec5dbd197c26eb5f7b7696da4e86938be9156c2db8f0ab8e"
+    },
+    {
+      "source": "references/docs/frames_DoFs.pdf",
+      "publicPath": "docs/frames_DoFs.pdf",
+      "sha256": "169f3f3061a34943590f578f73ff172af49db606b9ae55c0b84676cb9c18806d"
+    },
+    {
+      "source": "references/docs/frame_transform.pdf",
+      "publicPath": "docs/frame_transform.pdf",
+      "sha256": "38bf1628ff4666eb9bbf78b63057156dfe4a4f4a4b87d15b37d887797adbb79e"
+    },
+    {
+      "source": "references/docs/transform.pdf",
+      "publicPath": "docs/transform.pdf",
+      "sha256": "e079775534be4948603f2f4f4f7842d8a70274b10ed1790b43715368568594af"
+    },
+    {
+      "source": "report/reliability_model.pdf",
+      "publicPath": "docs/reliability_model.pdf",
+      "sha256": "05ea59a25919ee736e9c4defeaa30ad94b6f8b6a90ffe3517a0f2aab09a680bb"
+    },
+    {
+      "source": "report/midterm.pdf",
+      "publicPath": "docs/midterm.pdf",
+      "sha256": "93c36910692f2abc0822d6adfd11147660140b41ce8cc86e11c9341fcb4719d6"
+    }
+  ],
+  "gaps": [
+    "Interactive wind replay and per-frame retained/rejected arrows are not in this export.",
+    "Interactive equal-aspect trajectory series are not in this export; static XY/XYZ figures are.",
+    "A Three.js point-cloud viewer is not included. The PLY is a download."
+  ]
+}

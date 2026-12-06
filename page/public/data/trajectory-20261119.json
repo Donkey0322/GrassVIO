@@ -1,0 +1,73 @@
+{
+  "experimentId": "sfm-world-20261119_073137",
+  "recording": "20261119_073137",
+  "coordinateFrame": "grassvio-world-frame-v1",
+  "anchorFrame": 2,
+  "anchorTimestampNs": "1795091497419595703",
+  "anchorExcludedFromDifferences": true,
+  "alignmentMode": "rigid",
+  "coverageNote": "SfM (sparse): 38 registered frames from f0 to f900. Missing RGB frames are left empty. SIFT RGB-D: 899 frames. IMU (RGB-D assisted): 899 frames. Each method keeps its own frames.",
+  "counts": {
+    "sfm": 38,
+    "sift_rgbd": 899,
+    "imu_fitted_to_sift_rgbd": 899
+  },
+  "scoredSharedSamples": 36,
+  "imuSeries": "imu_fitted_to_sift_rgbd",
+  "imuLabel": "RGB-D-assisted IMU",
+  "sources": [
+    "out/analysis/sfm/20261119_073137/world/comparison_summary.json",
+    "out/analysis/sfm/20261119_073137/world/summary.md",
+    "out/analysis/orbslam3/baseline_summary.csv"
+  ],
+  "orbslam3": [
+    {
+      "recording": "20261119_073137",
+      "segment": "all",
+      "sourceRgb": 901,
+      "ok": 901,
+      "lost": 0,
+      "okOverSourceRgb": 1.0
+    },
+    {
+      "recording": "20261106_085224",
+      "segment": "all",
+      "sourceRgb": 524,
+      "ok": 524,
+      "lost": 0,
+      "okOverSourceRgb": 1.0
+    },
+    {
+      "recording": "20261106_085224",
+      "segment": "0\u201394 no_visible_wind / stable",
+      "sourceRgb": 95,
+      "ok": 95,
+      "lost": 0,
+      "okOverSourceRgb": 1.0
+    },
+    {
+      "recording": "20261106_085224",
+      "segment": "95\u2013209 visible_wind / stable",
+      "sourceRgb": 115,
+      "ok": 115,
+      "lost": 0,
+      "okOverSourceRgb": 1.0
+    },
+    {
+      "recording": "20261106_085224",
+      "segment": "210\u2013469 uncertain / uncertain",
+      "sourceRgb": 260,
+      "ok": 260,
+      "lost": 0,
+      "okOverSourceRgb": 1.0
+    },
+    {
+      "recording": "20261106_085224",
+      "segment": "470\u2013523 no_visible_wind / uncertain",
+      "sourceRgb": 54,
+      "ok": 54,
+      "lost": 0,
+      "okOverSourceRgb": 1.0
+    }
+  ]
+}

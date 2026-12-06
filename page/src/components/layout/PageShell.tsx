@@ -15,7 +15,7 @@ export function PageShell({ route, kicker, title, lede, children }: PageShellPro
   const sections = PAGE_SECTIONS[route] ?? []
 
   return (
-    <main id="main" className="page">
+    <main id="main" className="page" tabIndex={-1}>
       <header className="page-hero">
         <p className="kicker">{kicker}</p>
         <h1>{title}</h1>
@@ -39,11 +39,12 @@ type SectionProps = {
   id: string
   title: string
   children: ReactNode
+  wide?: boolean
 }
 
-export function Section({ id, title, children }: SectionProps) {
+export function Section({ id, title, children, wide }: SectionProps) {
   return (
-    <section id={id} className="section">
+    <section id={id} className={wide ? 'section is-wide' : 'section'} tabIndex={-1}>
       <h2>{title}</h2>
       {children}
     </section>

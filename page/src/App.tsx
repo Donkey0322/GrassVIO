@@ -1,14 +1,16 @@
+import { lazy } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { SiteLayout } from './components/layout/SiteLayout.tsx'
-import { DataPage } from './routes/DataPage.tsx'
-import { DiscussionPage } from './routes/DiscussionPage.tsx'
-import { FeaturesPage } from './routes/FeaturesPage.tsx'
 import { OverviewPage } from './routes/OverviewPage.tsx'
 import { PipelinePage } from './routes/PipelinePage.tsx'
-import { ReliabilityPage } from './routes/ReliabilityPage.tsx'
-import { ResourcesPage } from './routes/ResourcesPage.tsx'
-import { TrajectoriesPage } from './routes/TrajectoriesPage.tsx'
-import { WindPage } from './routes/WindPage.tsx'
+
+const DataPage = lazy(() => import('./routes/DataPage.tsx').then((module) => ({ default: module.DataPage })))
+const DiscussionPage = lazy(() => import('./routes/DiscussionPage.tsx').then((module) => ({ default: module.DiscussionPage })))
+const FeaturesPage = lazy(() => import('./routes/FeaturesPage.tsx').then((module) => ({ default: module.FeaturesPage })))
+const ReliabilityPage = lazy(() => import('./routes/ReliabilityPage.tsx').then((module) => ({ default: module.ReliabilityPage })))
+const ResourcesPage = lazy(() => import('./routes/ResourcesPage.tsx').then((module) => ({ default: module.ResourcesPage })))
+const TrajectoriesPage = lazy(() => import('./routes/TrajectoriesPage.tsx').then((module) => ({ default: module.TrajectoriesPage })))
+const WindPage = lazy(() => import('./routes/WindPage.tsx').then((module) => ({ default: module.WindPage })))
 
 export default function App() {
   return (
