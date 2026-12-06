@@ -194,11 +194,11 @@ export function WindReplay() {
           <button type="button" onClick={togglePlay} aria-pressed={playing}>
             {playing ? 'Pause' : 'Play'}
           </button>
-          <button type="button" onClick={() => seek(frame - 1)}>
-            Previous frame
+          <button type="button" aria-label="Previous frame" onClick={() => seek(frame - 1)}>
+            Previous
           </button>
-          <button type="button" onClick={() => seek(frame + 1)}>
-            Next frame
+          <button type="button" aria-label="Next frame" onClick={() => seek(frame + 1)}>
+            Next
           </button>
         </div>
         <label className="replay-seek" htmlFor={sliderId}>

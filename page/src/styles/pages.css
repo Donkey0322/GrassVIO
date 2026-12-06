@@ -191,19 +191,25 @@
 
 .replay {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
   grid-template-areas:
     "chart prior"
-    "chart result"
-    "transport result";
-  gap: 0.8rem 1rem;
+    "chart transport"
+    "chart result";
+  grid-template-rows: auto auto 1fr;
   align-items: start;
   margin: 0 0 1.2rem;
+}
+
+.replay,
+.sandbox-layout {
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  gap: 1rem;
 }
 
 .replay-chart {
   grid-area: chart;
   min-width: 0;
+  margin: 0;
 }
 
 .replay-prior {
@@ -228,15 +234,21 @@
 
 .replay-prior,
 .replay-transport-block,
-.replay-card {
+.replay-card,
+.replay-chart,
+.sandbox-controls {
   padding: 0.8rem 0.9rem;
   background: rgb(255 255 255 / 0.55);
   border: 1px solid var(--line);
 }
 
+.replay-prior .axis-switch {
+  margin-bottom: 0;
+}
+
 .replay-transport {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.4rem;
   margin: 0.2rem 0 0.7rem;
 }
@@ -259,6 +271,10 @@
   font-weight: 650;
 }
 
+.replay-transport button {
+  padding-inline: 0.35rem;
+}
+
 .replay-seek {
   display: grid;
   gap: 0.3rem;
@@ -279,13 +295,19 @@
   font-weight: 650;
 }
 
-.replay-chart {
-  margin: 0;
+.replay-chart figcaption {
+  margin-top: 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
 }
 
 .replay-plot {
   width: 100%;
   overflow-x: auto;
+}
+
+.replay-plot .recharts-wrapper {
+  margin-inline: auto;
 }
 
 .replay-legend,
@@ -311,28 +333,42 @@
   height: 0.5rem;
 }
 
+.replay-legend {
+  justify-content: center;
+}
+
 .replay-card h3 {
   margin: 0 0 0.35rem;
   font-family: var(--serif);
 }
 
-.replay-card dl {
-  display: grid;
-  gap: 0.6rem;
-  margin: 0.6rem 0 0;
+.replay-card p {
+  margin-bottom: 0;
 }
 
-.replay-card dt {
-  font-weight: 700;
+.replay-card dl {
+  margin: 0.65rem 0 0;
+}
+
+.replay-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.65rem;
+  border-top: 1px solid var(--line);
+  padding: 0.45rem 0;
 }
 
 .replay-card dd {
+  display: grid;
   margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-.video-frame button {
-  display: inline-block;
-  margin-top: 0.45rem;
+.replay-card dd span {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
 }
 
 .command {
@@ -514,8 +550,108 @@
 
 .recorded-replay {
   margin-top: 1.4rem;
-  padding-top: 0.4rem;
+  padding-top: 0.9rem;
   border-top: 1px solid var(--line);
+}
+
+body:has(.wind-page) {
+  min-width: min(320px, 100%);
+}
+
+.wind-page h1 {
+  text-wrap: balance;
+}
+
+.wind-page .section > p,
+.recorded-replay > p {
+  max-width: 75ch;
+}
+
+.wind-prior-table th:nth-child(2),
+.wind-prior-table td:nth-child(2),
+.wind-prior-table th:last-child,
+.wind-prior-table td:last-child {
+  text-align: left;
+}
+
+.wind-media-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1rem 0;
+}
+
+.wind-clips {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.wind-evidence {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+
+.wind-media-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 0.55);
+}
+
+.wind-media-card > img,
+.wind-media-card > video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border: 0;
+}
+
+.wind-media-card > img {
+  background: var(--paper);
+}
+
+.replay-media .wind-media-card > :is(img, video) {
+  aspect-ratio: 5 / 3;
+}
+
+.wind-evidence .wind-media-card > img {
+  aspect-ratio: auto;
+}
+
+.wind-media-card figcaption {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0.65rem 0.8rem 0.8rem;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+
+.wind-media-card figcaption p {
+  margin: 0;
+}
+
+.wind-media-card button {
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: auto;
+}
+
+@media (max-width: 900px) {
+  .wind-clips {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .wind-media-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .flow-demo {
@@ -678,8 +814,6 @@
 
 .sandbox-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(16rem, 0.75fr);
-  gap: 1rem;
   align-items: start;
 }
 

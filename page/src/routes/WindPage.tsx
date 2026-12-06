@@ -178,7 +178,7 @@ export function WindPage() {
               <caption>
                 {wind.data.recording} / {wind.data.condition} / seed {wind.data.seed} /{' '}
                 {wind.data.viewCount} frames. Injection {(wind.data.injectedFraction * 100).toFixed(0)}% at{' '}
-                {wind.data.offsetPx} px. Position RMSE is millimeters; a blank cell was not computed.
+                {wind.data.offsetPx} px. Full-path position RMSE is in millimeters.
               </caption>
               <thead>
                 <tr>
@@ -268,7 +268,7 @@ export function WindPage() {
               </tbody>
             </table>
           </div>
-        <div className="wind-media-grid">
+        <div className="wind-media-grid wind-evidence">
           <figure className="still wind-media-card">
             <img
               src={publicUrl('media/trajectory-wind-085224.png')}
