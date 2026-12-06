@@ -162,6 +162,7 @@ export function MatchSandbox() {
             onPointerCancel={onPointerUp}
             onKeyDown={onKeyDown}
           >
+            <img src={SANDBOX_IMAGE.src} alt="" width={SANDBOX_IMAGE.width} height={SANDBOX_IMAGE.height} />
             <canvas ref={canvasRef} />
           </div>
           <figcaption>

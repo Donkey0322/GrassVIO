@@ -7,6 +7,7 @@ import { WindReplay } from '../components/wind/WindReplay.tsx'
 import { STILLS } from '../lib/media.ts'
 import { publicUrl, ROUTES } from '../lib/paths.ts'
 import { usePublicJson } from '../lib/usePublicJson.ts'
+import handheldPublished from '../../public/data/wind-handheld.json'
 
 type WindCard = {
   priorDeg: number
@@ -214,29 +215,23 @@ export function WindPage() {
           Jump uses the preview clock, frame / 30. That instant falls inside the same preview
           frame as the bag-clock offset recorded for the label.
         </p>
-        <p>{handheld.data?.metricNote}</p>
-        {handheld.data ? (
-          <div className="still-row">
-            <Clip
-              jump={handheld.data.jumps[0]}
-              caption="Tripod 20261106_084741, 415 frames, 13.83 s. L03 leaf base is the reviewed pair f126→127: 1 moving point and 10 static points with valid depth."
-            />
-            <Clip
-              jump={handheld.data.jumps[1]}
-              caption="Handheld 20261106_085224, 524 frames, 17.47 s. Reviewed visible-wind / stable-light segment: frames 95–209."
-            />
-          </div>
-        ) : (
-          <p className="source-note">Loading the wind-segment times…</p>
-        )}
-        {handheld.data ? (
+        {handheld.error ? <p className="source-note">{handheld.error} The clips and table below are the published copy.</p> : null}
+        <p>{handheld.data?.metricNote ?? handheldPublished.metricNote}</p>
+        <div className="still-row">
           <Clip
-            jump={handheld.data.jumps[2]}
-            caption="Handheld 20261106_085301, 432 frames, 14.40 s. Reviewed visible-wind / stable-light segment: frames 185–229."
+            jump={(handheld.data?.jumps ?? handheldPublished.jumps)[0]}
+            caption="Tripod 20261106_084741, 415 frames, 13.83 s. L03 leaf base is the reviewed pair f126→127: 1 moving point and 10 static points with valid depth."
           />
-        ) : null}
-        {handheld.data ? (
-          <div className="table-scroll">
+          <Clip
+            jump={(handheld.data?.jumps ?? handheldPublished.jumps)[1]}
+            caption="Handheld 20261106_085224, 524 frames, 17.47 s. Reviewed visible-wind / stable-light segment: frames 95–209."
+          />
+        </div>
+        <Clip
+          jump={(handheld.data?.jumps ?? handheldPublished.jumps)[2]}
+          caption="Handheld 20261106_085301, 432 frames, 14.40 s. Reviewed visible-wind / stable-light segment: frames 185–229."
+        />
+        <div className="table-scroll">
             <table className="data-table">
               <caption>
                 Median step-rotation discrepancy versus gyro, degrees. Both segments
@@ -252,7 +247,7 @@ export function WindPage() {
                 </tr>
               </thead>
               <tbody>
-                {handheld.data.segments.map((segment) => (
+                {(handheld.data?.segments ?? handheldPublished.segments).map((segment) => (
                   <tr key={segment.recording}>
                     <th scope="row">
                       {segment.recording} f{segment.frames}
@@ -265,7 +260,6 @@ export function WindPage() {
               </tbody>
             </table>
           </div>
-        ) : null}
         <figure className="still">
           <img
             src={publicUrl('media/trajectory-wind-085224.png')}

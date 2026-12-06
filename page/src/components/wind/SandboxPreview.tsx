@@ -39,6 +39,7 @@ export function SandboxPreview() {
   return (
     <figure className="sandbox-preview">
       <div className="sandbox-stage is-preview" ref={stageRef}>
+        <img src={SANDBOX_IMAGE.src} alt="" width={SANDBOX_IMAGE.width} height={SANDBOX_IMAGE.height} />
         <canvas ref={canvasRef} aria-hidden="true" />
       </div>
       <figcaption>

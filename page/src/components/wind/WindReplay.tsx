@@ -153,7 +153,14 @@ export function WindReplay({ children }: { children?: ReactNode }) {
   }
 
   if (replay.error) return <p className="source-note">{replay.error}</p>
-  if (!replay.data) return <p className="source-note">Loading the 121-frame replay…</p>
+  if (!replay.data) {
+    return (
+      <>
+        <p className="source-note">{replay.error ?? 'Loading the 121-frame replay…'}</p>
+        {children}
+      </>
+    )
+  }
 
   const data = replay.data
   const filtered = data.filtered[priorKey(prior)] ?? []

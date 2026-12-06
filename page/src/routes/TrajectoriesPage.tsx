@@ -1,6 +1,7 @@
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
+import { PointCloudGate } from '../components/trajectories/PointCloudGate.tsx'
 import { WalkTrajectories } from '../components/trajectories/WalkTrajectories.tsx'
 import { STILLS } from '../lib/media.ts'
 import { publicUrl, REPO_COMMIT, REPO_URL, ROUTES } from '../lib/paths.ts'
@@ -207,11 +208,13 @@ export function TrajectoriesPage() {
             alt="Registered depth map for the sparse SfM reconstruction of recording 20261119_073137."
           />
           <figcaption>
-            Registered map for the sparse SfM model. The point cloud is the PLY download,
-            not a viewer. Source: <code>depth_map/registered_map.png</code> and{' '}
-            <code>structure_world.ply</code>.
+            Registered map for the sparse SfM model. This image and the PLY download stay
+            available when the viewer is closed or WebGL is unavailable. The cloud is in{' '}
+            <code>grassvio-world-frame-v1</code>, with Z up. Source:{' '}
+            <code>depth_map/registered_map.png</code> and <code>structure_world.ply</code>.
           </figcaption>
         </figure>
+        <PointCloudGate />
         <p>
           <a href={publicUrl('media/structure-world-20261119.ply')}>Download structure_world.ply</a>
           {' · '}

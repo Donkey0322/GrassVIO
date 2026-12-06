@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
@@ -12,6 +12,24 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>When can visual odometry trust a feature on moving vegetation?</h1>
+        <p>
+          GrassVIO is a vegetation-aware visual front end for UW–Madison CS 566, Fall 2026.
+          Jinming Xu, Don Lee, Julius Wu, and Harsh Rathore.
+        </p>
+        <p>
+          Charts, the match sandbox, and the point cloud need JavaScript. The published
+          reports and tables are still linked here:
+          <a href="%BASE_URL%docs/midterm.pdf">midterm report</a>,
+          <a href="%BASE_URL%docs/reliability_model.pdf">reliability note</a>,
+          <a href="%BASE_URL%data/wind-primary.json">wind priors</a>,
+          <a href="%BASE_URL%data/trajectory-20261119.json">walk counts</a>,
+          <a href="%BASE_URL%media/structure-world-20261119.ply">SfM point cloud</a>.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
