@@ -80,9 +80,8 @@ export function OverviewPage() {
           <p className="kicker">Method</p>
           <h2 id="pipeline-heading">Three branches, one trajectory</h2>
           <p>
-            Recording splits into RGB, stereo depth, and IMU. Click a node to open the page
-            and paragraph that owns it. Landmark reliability is the extra web node between
-            matching and pose.
+            Follow the three branches from recording to trajectory. Select a step to
+            open the corresponding section.
           </p>
         </div>
         <PipelineDiagram compact />

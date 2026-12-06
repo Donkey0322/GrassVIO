@@ -10,10 +10,8 @@ export function PipelinePage() {
         <p className="kicker">Interactive pipeline</p>
         <h1>From a RealSense recording to a camera trajectory</h1>
         <p className="lede">
-          The diagram keeps the three branches and downward direction of Jinming Xu’s
-          original figure. On a phone, read one lane at a time. Every node is a real
-          in-page link: matching, depth, IMU, SfM, fusion, and the added reliability
-          step between matching and PnP.
+          Follow the arrows from Recording through RGB, depth, and IMU to the camera
+          trajectory. Select any node to jump to the corresponding method or result.
         </p>
       </header>
 
@@ -29,8 +27,8 @@ export function PipelinePage() {
           </li>
           <li>
             <strong>RGB-D visual odometry.</strong> Two-frame descriptor matching, depth
-            mapping and sampling, backprojection, and PnP + RANSAC. Reliability scoring
-            sits on this lane.{' '}
+            mapping and sampling, backprojection, and PnP + RANSAC. The depth and
+            backprojection nodes group the per-frame steps shown in the original figure.{' '}
             <Link to={sectionPath(ROUTES.features, 'matching')}>Matching</Link>
             {' · '}
             <Link to={sectionPath(ROUTES.reliability, 'scoring')}>Reliability</Link>
