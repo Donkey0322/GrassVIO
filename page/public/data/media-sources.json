@@ -1,0 +1,46 @@
+{
+  "repoCommit": "af8aaea",
+  "note": "Stage 1 homepage stills. Broader public datasets land in later stages.",
+  "stills": [
+    {
+      "id": "hero-still",
+      "file": "media/hero-still.jpg",
+      "recording": "20260926_102608b",
+      "frame": 20,
+      "sensor": "Intel RealSense D455f RGB",
+      "nativeSize": "640x480",
+      "source": "out/extract/20260926_102608b/rgb/000020.png",
+      "caption": "Sunny lawn frame used in the descriptor and two-frame VO study."
+    },
+    {
+      "id": "wind-tripod-still",
+      "file": "media/wind-tripod-still.jpg",
+      "recording": "20261106_084741",
+      "frame": 126,
+      "sensor": "Intel RealSense D455f RGB",
+      "nativeSize": "640x480",
+      "source": "out/extract/20261106_084741/rgb/000126.png",
+      "caption": "Tripod wind clip. Camera still, vegetation moving."
+    },
+    {
+      "id": "wind-handheld-still",
+      "file": "media/wind-handheld-still.jpg",
+      "recording": "20261106_085224",
+      "frame": 95,
+      "sensor": "Intel RealSense D455f RGB",
+      "nativeSize": "640x480",
+      "source": "out/extract/20261106_085224/rgb/000095.png",
+      "caption": "Start of handheld wind segment f95–209."
+    },
+    {
+      "id": "trajectory-still",
+      "file": "media/trajectory-still.jpg",
+      "recording": "20261119_073137",
+      "frame": 2,
+      "sensor": "Intel RealSense D455f RGB",
+      "nativeSize": "640x480",
+      "source": "out/extract/20261119_073137/rgb/000002.png",
+      "caption": "World-frame anchor frame for the three-way trajectory comparison."
+    }
+  ]
+}

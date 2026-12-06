@@ -1,0 +1,158 @@
+.pipeline {
+  display: grid;
+  gap: 1.4rem;
+  margin: 1.2rem 0 2rem;
+}
+
+.pipeline-stage-label {
+  margin: 0 0 0.35rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.pipeline-flow {
+  margin: 0 0 0.75rem;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+}
+
+.pipeline-capture,
+.pipeline-merge {
+  display: grid;
+  justify-items: center;
+  gap: 0.7rem;
+}
+
+.pipeline-sensors,
+.pipeline-merge {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+  width: 100%;
+}
+
+.pipeline-merge {
+  grid-template-columns: 1fr 1fr;
+  max-width: 36rem;
+  margin: 0 auto;
+}
+
+.pipeline-lanes {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr;
+  gap: 0.9rem;
+  align-items: stretch;
+}
+
+.pipeline-lane {
+  display: grid;
+  align-content: start;
+  gap: 0.55rem;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 0.35);
+}
+
+.pipeline-lane.lane-sfm {
+  border-top: 4px solid var(--straw);
+}
+
+.pipeline-lane.lane-visual {
+  border-top: 4px solid var(--leaf);
+}
+
+.pipeline-lane.lane-imu {
+  border-top: 4px solid var(--sky);
+}
+
+.pipeline-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.pipeline-node {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.65rem 0.7rem;
+  text-decoration: none;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--paper-3);
+  box-shadow: 0 1px 0 rgb(27 24 20 / 0.04);
+  text-align: left;
+}
+
+.pipeline-node:hover {
+  border-color: var(--leaf);
+  color: var(--moss);
+}
+
+.pipeline-node-label {
+  font-weight: 650;
+  font-size: 0.95rem;
+  line-height: 1.25;
+}
+
+.pipeline-node-formula {
+  font-family: var(--serif);
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}
+
+.pipeline-node.lane-capture {
+  border-left: 4px solid var(--moss);
+}
+
+.pipeline-node.lane-sfm {
+  border-left: 4px solid var(--straw);
+}
+
+.pipeline-node.lane-visual {
+  border-left: 4px solid var(--leaf);
+}
+
+.pipeline-node.lane-imu {
+  border-left: 4px solid var(--sky);
+}
+
+.pipeline-node.lane-merge {
+  border-left: 4px solid var(--rust);
+}
+
+.pipeline-node[href*='reliability'] {
+  background: #f7f1df;
+  border-color: var(--straw);
+}
+
+.pipeline.is-compact .pipeline-pair {
+  grid-template-columns: 1fr;
+}
+
+.pipeline.is-compact .pipeline-pair .pipeline-node:last-child {
+  display: none;
+}
+
+.branch-legend {
+  padding-left: 1.1rem;
+}
+
+.branch-legend li + li {
+  margin-top: 0.7rem;
+}
+
+@media (max-width: 900px) {
+  .pipeline-lanes,
+  .pipeline-sensors {
+    grid-template-columns: 1fr;
+  }
+
+  .pipeline-merge {
+    grid-template-columns: 1fr;
+    max-width: none;
+  }
+}
