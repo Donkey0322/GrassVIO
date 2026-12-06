@@ -1,6 +1,8 @@
+import { useRef } from 'react'
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
+import { WindReplay } from '../components/wind/WindReplay.tsx'
 import { STILLS } from '../lib/media.ts'
 import { publicUrl, ROUTES } from '../lib/paths.ts'
 import { usePublicJson } from '../lib/usePublicJson.ts'
@@ -28,7 +30,21 @@ type WindFile = {
   cards: WindCard[]
 }
 
+type Jump = {
+  id: string
+  recording: string
+  startFrame: number
+  endFrame: number
+  label: string
+  videoFps: number
+  videoTimeS: number
+  recordingTimeS: number
+  preview: string
+}
+
 type HandheldFile = {
+  metricNote: string
+  previewClock: string
   segments: Array<{
     recording: string
     frames: string
@@ -36,10 +52,43 @@ type HandheldFile = {
     medianStepRotationDeg: Record<string, number>
     tracking: string
   }>
+  jumps: Jump[]
 }
 
 function rmse(value: number | null): string {
-  return value == null ? '—' : value.toFixed(2)
+  return value == null ? 'undefined' : value.toFixed(2)
+}
+
+function Clip({
+  jump,
+  caption,
+}: {
+  jump: Jump
+  caption: string
+}) {
+  const video = useRef<HTMLVideoElement>(null)
+
+  function jumpToSegment() {
+    const node = video.current
+    if (!node) return
+    node.pause()
+    node.currentTime = jump.videoTimeS
+  }
+
+  return (
+    <figure className="video-frame">
+      <video ref={video} controls preload="metadata" width={640} height={480} src={publicUrl(jump.preview)}>
+        {jump.recording}
+      </video>
+      <figcaption>
+        {caption}
+        <button type="button" onClick={jumpToSegment}>
+          Jump to f{jump.startFrame}
+          {jump.endFrame === jump.startFrame + 1 ? `→${jump.endFrame}` : `–${jump.endFrame}`} ({jump.videoTimeS.toFixed(3)} s)
+        </button>
+      </figcaption>
+    </figure>
+  )
 }
 
 export function WindPage() {
@@ -62,33 +111,52 @@ export function WindPage() {
         </p>
         <StillFigure still={STILLS.hero} />
       </Section>
-      <Section id="replay" title="Replay the experiment">
+      <Section id="replay" title="Replay the experiment" wide>
         <p>
-          The clip below is the rendered synthetic route: H.264, 800×480, 10 fps, 121
-          frames, 12.10 s. The pose table is about 30 Hz in the simulator clock. Playback
-          speed and experiment time are different clocks; this page does not seek them
-          together. Play, pause, and the native scrubber are the controls for now.
+          One route, one injection, and one policy. The chart compares ground truth,
+          unfiltered RGB-D VO, and <code>sobol-0218</code> on a shared equal-aspect XY scale.
+          Changing the prior pauses playback and keeps the frame index. The result card is the
+          full-path case, not the partial curve on screen.
         </p>
-        <figure className="video-frame">
-          <video
-            controls
-            preload="metadata"
-            width={800}
-            height={480}
-            src={publicUrl('media/simulation-demo.mp4')}
-          >
-            Synthetic wind route, 121 frames.
-          </video>
-          <figcaption>
-            <code>simulation_demo.mp4</code>, recording {wind.data?.recording ?? '20260926_102608b'},
-            primary, seed 11. Interactive prior switching is not in this build.
-          </figcaption>
-        </figure>
+        <WindReplay>
+        <div className="still-row">
+          <figure className="video-frame">
+            <video
+              controls
+              preload="metadata"
+              width={800}
+              height={480}
+              src={publicUrl('media/simulation-demo.mp4')}
+            >
+              Published 0° synthetic trajectory animation, 121 frames.
+            </video>
+            <figcaption>
+              Published 0° clip, H.264, 800×480, 10 fps, 121 frames, 12.10 s. Video frame i is
+              experiment frame i. The experiment clock is 30 Hz, so the same index is 4.0 s of
+              simulation time and 12.10 s of playback. This clip does not show the 0.5° or 1°
+              prior, and the replay does not seek it.
+            </figcaption>
+          </figure>
+          <figure className="still">
+            <img
+              src={publicUrl('media/simulation-trajectory.png')}
+              alt="Static published figure of the 0 degree prior: ground truth, unfiltered, and filtered paths in XY and XZ."
+            />
+            <figcaption>
+              Static published 0° figure. It is a trajectory drawing, not a per-frame
+              retained/rejected match overlay. Those arrows are not in the exported frames, so
+              they are not drawn on the replay.
+            </figcaption>
+          </figure>
+        </div>
+        </WindReplay>
         <SourceNote>
           Experiment <code>joint-8b97b9a71985</code>, condition primary, view count 121,
           policy <code>sobol-0218</code>, coordinate frame{' '}
           <code>{wind.data?.coordinateFrame ?? 'grassvio-simulation-world-frame-v1'}</code>.
-          Rows with view count 31 in the same CSV are a different summary and are not shown.
+          Ground truth is <code>truth/poses.csv</code>, checked against the presentation rows
+          with condition <code>reference</code> and method <code>ground-truth</code>. Rows with
+          view count 31 in the same case table are a different summary and are not shown.
         </SourceNote>
       </Section>
       <Section id="priors" title="Prior conditions">
@@ -131,7 +199,7 @@ export function WindPage() {
           At a 0° prior, the true relative pose, unfiltered position RMSE is 468.61 mm and
           the filtered run finishes at 0.59 mm, both 121/121. At 0.5° and at 1°, unfiltered
           still finishes 121/121 with the same 468.61 mm. Filtered reaches only frame 0, so
-          the full-path RMSE is blank. The prior, not the lawn texture, is what stops the
+          the full-path RMSE is undefined. The prior, not the lawn texture, is what stops the
           pose step.
         </p>
         <p>
@@ -142,33 +210,30 @@ export function WindPage() {
         <p>
           These previews are the full extracted clips, H.264, 640×480, 30 fps. The formal
           wind interval is named in each caption; the file is not trimmed to that interval.
-          Gyro is the per-frame rotation reference. There is no independent translation
-          truth, so the table is a step-rotation discrepancy, not an absolute trajectory
-          error.
+          Jump uses the preview clock, frame / 30. That instant falls inside the same preview
+          frame as the bag-clock offset recorded for the label.
         </p>
-        <div className="still-row">
-          <figure className="video-frame">
-            <video controls preload="metadata" width={640} height={480} src={publicUrl('media/preview-20261106_084741.mp4')} />
-            <figcaption>
-              Tripod <code>20261106_084741</code>, 415 frames, 13.83 s. L03 is reviewed on
-              frames 126→127.
-            </figcaption>
-          </figure>
-          <figure className="video-frame">
-            <video controls preload="metadata" width={640} height={480} src={publicUrl('media/preview-20261106_085224.mp4')} />
-            <figcaption>
-              Handheld <code>20261106_085224</code>, 524 frames, 17.47 s. Reviewed
-              visible-wind / stable-light segment: frames 95–209.
-            </figcaption>
-          </figure>
-        </div>
-        <figure className="video-frame">
-          <video controls preload="metadata" width={640} height={480} src={publicUrl('media/preview-20261106_085301.mp4')} />
-          <figcaption>
-            Handheld <code>20261106_085301</code>, 432 frames, 14.40 s. Reviewed
-            visible-wind / stable-light segment: frames 185–229.
-          </figcaption>
-        </figure>
+        <p>{handheld.data?.metricNote}</p>
+        {handheld.data ? (
+          <div className="still-row">
+            <Clip
+              jump={handheld.data.jumps[0]}
+              caption="Tripod 20261106_084741, 415 frames, 13.83 s. L03 leaf base is the reviewed pair f126→127: 1 moving point and 10 static points with valid depth."
+            />
+            <Clip
+              jump={handheld.data.jumps[1]}
+              caption="Handheld 20261106_085224, 524 frames, 17.47 s. Reviewed visible-wind / stable-light segment: frames 95–209."
+            />
+          </div>
+        ) : (
+          <p className="source-note">Loading the wind-segment times…</p>
+        )}
+        {handheld.data ? (
+          <Clip
+            jump={handheld.data.jumps[2]}
+            caption="Handheld 20261106_085301, 432 frames, 14.40 s. Reviewed visible-wind / stable-light segment: frames 185–229."
+          />
+        ) : null}
         {handheld.data ? (
           <div className="table-scroll">
             <table className="data-table">

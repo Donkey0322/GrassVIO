@@ -1,5 +1,5 @@
 {
-  "repoHead": "68ad9ae5bf8920a1f6418b8525634b1143303668",
+  "repoHead": "d10e0bcacfe25fb327d7c66b56817f1678daf529",
   "researchBaseline": "af8aaea",
   "note": "Public files are the website inputs. Regenerating this manifest requires the local out/ and references/ trees; the production build does not.",
   "descriptorChecks": {
@@ -122,6 +122,11 @@
       "sha256": "a8b10db6a1a1b30cc6699f1e3f2b379c7a997f6e4806f6b4a58c8ee2be3de0ea"
     },
     {
+      "source": "out/presentation/world_frame/joint/simulation_trajectory.png",
+      "publicPath": "media/simulation-trajectory.png",
+      "sha256": "b5f1543444e3da39a28d825ce0d91bca9f410916039171fe70d9aa3dbebc0913"
+    },
+    {
       "source": "out/extract/20261106_084741/preview.mp4",
       "publicPath": "media/preview-20261106_084741.mp4",
       "sha256": "da8a01f7d4a091816cd3996172611e7fe2ca4257fd719dc08f16b45b8367dd7f"
@@ -177,9 +182,15 @@
       "sha256": "93c36910692f2abc0822d6adfd11147660140b41ce8cc86e11c9341fcb4719d6"
     }
   ],
+  "windReplay": {
+    "file": "data/wind-replay.json",
+    "coordinateFrame": "grassvio-simulation-world-frame-v1",
+    "poseTableSha256": "7ed6724fd08be559786179015bec51f8e5ad5b709e3f6c5ef4d9fddd3b5572ac",
+    "videoSyncedToReplay": false
+  },
   "gaps": [
-    "Interactive wind replay and per-frame retained/rejected arrows are not in this export.",
-    "Interactive equal-aspect trajectory series are not in this export; static XY/XYZ figures are.",
+    "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",
+    "Interactive equal-aspect trajectory series for the handheld walk are not in this export; static XY/XYZ figures are.",
     "A Three.js point-cloud viewer is not included. The PLY is a download."
   ]
 }

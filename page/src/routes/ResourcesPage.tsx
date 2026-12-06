@@ -61,6 +61,8 @@ export function ResourcesPage() {
           <li>
             <a href={publicUrl('data/wind-primary.json')}>Synthetic wind priors</a>
             {' · '}
+            <a href={publicUrl('data/wind-replay.json')}>Wind replay frames</a>
+            {' · '}
             <a href={publicUrl('data/wind-handheld.json')}>Handheld gyro table and L03</a>
           </li>
           <li>

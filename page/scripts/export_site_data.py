@@ -188,9 +188,22 @@ def blank(text: str) -> float | None:
     return None if text == "" else float(text)
 
 
-def export_wind() -> None:
-    cases_path = REPO / "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full/cases.csv"
-    frames_path = cases_path.with_name("frames.csv")
+def export_wind() -> dict[str, object]:
+    stage = REPO / "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full"
+    cases_path = stage / "cases.csv"
+    frames_path = stage / "frames.csv"
+    presentation = (
+        REPO
+        / "out/presentation/world_frame/joint/world_data"
+        / PRIMARY["recording"]
+        / "trajectory_simulation_world.csv"
+    )
+    sidecar = presentation.with_name("world_frame.json")
+    truth_path = (
+        REPO
+        / "out/simulation/rgbd/reliability_loop/20260926_102608b_f000020_primary_none_s11_n121/truth/poses.csv"
+    )
+    demo_frames = REPO / "out/presentation/world_frame/joint/demo_frames"
     selected = []
     with cases_path.open(newline="") as handle:
         for row in csv.DictReader(handle):
@@ -202,18 +215,22 @@ def export_wind() -> None:
                 and row["prior_deg"] in {"0", "0.5", "1"}
             ):
                 selected.append(row)
-    reached: dict[tuple[str, str], int] = {}
+    frame_rows = []
     with frames_path.open(newline="") as handle:
-        for row in csv.DictReader(handle):
-            if (
-                row["recording"] == PRIMARY["recording"]
-                and row["condition"] == PRIMARY["condition"]
-                and row["view_count"] == "121"
-                and row["method"] in {"unfiltered", "sobol-0218"}
-                and row["reached"] == "yes"
-            ):
-                key = (row["prior_deg"], row["method"])
-                reached[key] = reached.get(key, 0) + 1
+        frame_rows.extend(
+            row
+            for row in csv.DictReader(handle)
+            if row["recording"] == PRIMARY["recording"] and row["view_count"] == "121"
+        )
+    reached: dict[tuple[str, str], int] = {}
+    for row in frame_rows:
+        if (
+            row["condition"] == PRIMARY["condition"]
+            and row["method"] in {"unfiltered", "sobol-0218"}
+            and row["reached"] == "yes"
+        ):
+            key = (row["prior_deg"], row["method"])
+            reached[key] = reached.get(key, 0) + 1
     cards = []
     for row in selected:
         rmse_m = blank(row["position_rmse_m"])
@@ -241,14 +258,230 @@ def export_wind() -> None:
             raise SystemExit(f"filtered prior {prior} is not an f0 stop")
         if by_key[(prior, "unfiltered")]["reachedFrames"] != 121:
             raise SystemExit(f"unfiltered prior {prior} did not reach 121 frames")
-    payload = {
+    summary = {
         **PRIMARY,
         "coordinateFrame": "grassvio-simulation-world-frame-v1",
         "sources": [rel(cases_path), rel(frames_path)],
         "cards": cards,
     }
-    (PUBLIC / "data" / "wind-primary.json").write_text(json.dumps(payload, indent=2) + "\n")
+    (PUBLIC / "data" / "wind-primary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    replay = export_wind_replay(
+        frame_rows,
+        presentation,
+        sidecar,
+        truth_path,
+        demo_frames,
+        cards,
+        [rel(cases_path), rel(frames_path)],
+    )
+    export_handheld()
+    return replay
 
+
+def _indexed(rows: list[dict[str, str]], **match: str) -> dict[int, dict[str, str]]:
+    chosen: dict[int, dict[str, str]] = {}
+    for row in rows:
+        if all(row.get(key) == value for key, value in match.items()):
+            chosen[int(row["frame"])] = row
+    if set(chosen) != set(range(PRIMARY["viewCount"])):
+        raise SystemExit(f"expected frames 0–120 for {match}")
+    return chosen
+
+
+def _xyz(row: dict[str, str] | None, reached: bool) -> dict[str, float | int | None]:
+    frame = 0 if row is None else int(row["frame"])
+    if not reached or row is None:
+        return {"frame": frame, "x": None, "y": None, "z": None}
+    return {
+        "frame": frame,
+        "x": float(row["world_x_m"]),
+        "y": float(row["world_y_m"]),
+        "z": float(row["world_z_m"]),
+    }
+
+
+def _series(
+    rows: dict[int, dict[str, str]], *, check_clock: bool = False
+) -> list[dict[str, float | int | None]]:
+    points = []
+    previous: str | None = None
+    for frame in range(PRIMARY["viewCount"]):
+        row = rows[frame]
+        if check_clock:
+            if "timestamp_ns" not in row:
+                raise SystemExit("frames.csv is missing timestamp_ns")
+            if previous is not None and int(row["timestamp_ns"]) - int(previous) != 33_333_333:
+                raise SystemExit(f"experiment clock is not 30 Hz at frame {frame}")
+            previous = row["timestamp_ns"]
+        points.append(_xyz(row, row["reached"] == "yes"))
+    return points
+
+
+def _pad_domain(values: list[float]) -> tuple[float, float]:
+    low = min(values)
+    high = max(values)
+    margin = 0.05 * (high - low) if high != low else 0.01
+    return low - margin, high + margin
+
+
+def export_wind_replay(
+    frame_rows: list[dict[str, str]],
+    presentation: Path,
+    sidecar: Path,
+    truth_path: Path,
+    demo_frames: Path,
+    cards: list[dict[str, object]],
+    sources: list[str],
+) -> dict[str, object]:
+    primary = [row for row in frame_rows if row["condition"] == PRIMARY["condition"]]
+    unfiltered = {
+        prior: _series(
+            _indexed(primary, method="unfiltered", prior_deg=prior, condition="primary"),
+            check_clock=True,
+        )
+        for prior in ("0", "0.5", "1")
+    }
+    for prior in ("0.5", "1"):
+        for frame in range(PRIMARY["viewCount"]):
+            left = unfiltered["0"][frame]
+            right = unfiltered[prior][frame]
+            if left != right:
+                raise SystemExit(f"unfiltered prior {prior} differs from 0° at frame {frame}")
+    filtered = {
+        prior: _series(
+            _indexed(primary, method="sobol-0218", prior_deg=prior, condition="primary"),
+            check_clock=True,
+        )
+        for prior in ("0", "0.5", "1")
+    }
+    for prior in ("0.5", "1"):
+        if filtered[prior][0]["x"] is None or any(point["x"] is not None for point in filtered[prior][1:]):
+            raise SystemExit(f"filtered prior {prior} is not a single start point")
+        if filtered[prior][0]["z"] != 1.0:
+            raise SystemExit(f"filtered prior {prior} does not start at the shared origin")
+    with presentation.open(newline="") as handle:
+        presented = list(csv.DictReader(handle))
+    ground = _series(
+        _indexed(presented, method="ground-truth", condition="reference", prior_deg="0", view_count="121")
+    )
+    presented_unfiltered = _series(
+        _indexed(
+            presented,
+            method="unfiltered",
+            condition="primary",
+            prior_deg="0",
+            recording=PRIMARY["recording"],
+            view_count="121",
+        )
+    )
+    for frame in range(PRIMARY["viewCount"]):
+        if presented_unfiltered[frame] != unfiltered["0"][frame]:
+            raise SystemExit(f"presentation unfiltered path differs at frame {frame}")
+    with truth_path.open(newline="") as handle:
+        truth = {int(row["frame"]): row for row in csv.DictReader(handle)}
+    if set(truth) != set(range(PRIMARY["viewCount"])):
+        raise SystemExit("renderer truth does not cover frames 0–120")
+    for point in ground:
+        frame = int(point["frame"])
+        pose = truth[frame]
+        for axis, column in (("x", "x_m"), ("y", "y_m"), ("z", "z_m")):
+            if abs(float(point[axis]) - float(pose[column])) > 1e-6:
+                raise SystemExit(f"ground truth disagrees with renderer poses at frame {frame} {axis}")
+    pose_hash = sha256(truth_path)
+    sidecar_json = json.loads(sidecar.read_text())
+    if sidecar_json.get("source_pose_sha256") != pose_hash:
+        raise SystemExit("world-frame sidecar pose hash does not match truth/poses.csv")
+    if sidecar_json.get("format") != "grassvio-simulation-world-frame-v1":
+        raise SystemExit("simulation world frame id changed")
+    missing = [frame for frame in range(PRIMARY["viewCount"]) if not (demo_frames / f"frame_{frame:04d}.png").is_file()]
+    if missing:
+        raise SystemExit(f"published demo is missing frame images {missing[:5]}")
+    xs = [float(point["x"]) for series in (ground, unfiltered["0"], *filtered.values()) for point in series if point["x"] is not None]
+    ys = [float(point["y"]) for series in (ground, unfiltered["0"], *filtered.values()) for point in series if point["y"] is not None]
+    x0, x1 = _pad_domain(xs)
+    y0, y1 = _pad_domain(ys)
+    span = max(x1 - x0, y1 - y0)
+    domain = {
+        "x": [(x0 + x1) / 2 - span / 2, (x0 + x1) / 2 + span / 2],
+        "y": [(y0 + y1) / 2 - span / 2, (y0 + y1) / 2 + span / 2],
+        "unit": "m",
+    }
+    payload: dict[str, object] = {
+        **PRIMARY,
+        "coordinateFrame": "grassvio-simulation-world-frame-v1",
+        "positionUnit": "m",
+        "frameConvention": "frames 0–120; timestamp_ns = frame * 33333333",
+        "clocks": {
+            "experimentHz": 30,
+            "timestampStepNs": "33333333",
+            "experimentSpanS": 4.0,
+            "videoFps": 10,
+            "videoFrames": 121,
+            "videoDurationS": 12.1,
+            "videoFrameEqualsExperimentFrame": True,
+            "videoPriorDeg": 0,
+            "videoSyncedToReplay": False,
+        },
+        "domain": domain,
+        "sources": [
+            *sources,
+            rel(presentation),
+            rel(sidecar),
+            rel(truth_path),
+            "out/presentation/world_frame/joint/simulation_demo.mp4",
+            "out/presentation/world_frame/joint/demo_frames/",
+            "out/presentation/world_frame/joint/simulation_trajectory.png",
+        ],
+        "poseTableSha256": pose_hash,
+        "timestampsNs": [str(frame * 33_333_333) for frame in range(PRIMARY["viewCount"])],
+        "groundTruth": ground,
+        "unfiltered": unfiltered["0"],
+        "unfilteredSharedAcrossPriors": True,
+        "filtered": filtered,
+        "cards": cards,
+        "videoNote": (
+            "simulation_demo.mp4 is the published 0° animation: one PNG per experiment frame, "
+            "encoded at 10 fps. Experiment samples are 30 Hz. The clip does not depict the 0.5° or 1° prior, "
+            "and it contains no per-frame retained/rejected match arrows, so the replay does not drive it."
+        ),
+    }
+    out = PUBLIC / "data" / "wind-replay.json"
+    out.write_text(json.dumps(payload, indent=2) + "\n")
+    csv_out = PUBLIC / "data" / "wind-replay.csv"
+    with csv_out.open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["frame", "timestamp_ns", "series", "prior_deg", "x_m", "y_m", "z_m"],
+        )
+        writer.writeheader()
+        bundles = [("ground-truth", "", ground), ("unfiltered", "0", unfiltered["0"])]
+        bundles.extend(("sobol-0218", prior, filtered[prior]) for prior in ("0", "0.5", "1"))
+        for series, prior, points in bundles:
+            for point in points:
+                writer.writerow(
+                    {
+                        "frame": point["frame"],
+                        "timestamp_ns": str(int(point["frame"]) * 33_333_333),
+                        "series": series,
+                        "prior_deg": prior,
+                        "x_m": "" if point["x"] is None else point["x"],
+                        "y_m": "" if point["y"] is None else point["y"],
+                        "z_m": "" if point["z"] is None else point["z"],
+                    }
+                )
+    return payload
+
+
+def _bag_offset_s(recording: str, frame: int) -> float:
+    path = REPO / "out" / "extract" / recording / "rgb_timestamps.csv"
+    with path.open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    if int(rows[frame]["index"]) != frame:
+        raise SystemExit(f"{recording} timestamp index does not match frame {frame}")
+    return (int(rows[frame]["timestamp_ns"]) - int(rows[0]["timestamp_ns"])) / 1e9
+
+
+def export_handheld() -> None:
     tex = (REPO / "report" / "reliability_model.tex").read_text()
     if "0.010$^\\circ$ & 0.012$^\\circ$ & 0.013$^\\circ$ & 0.010$^\\circ$" not in tex:
         raise SystemExit("handheld gyro table for 085224 was not found")
@@ -287,8 +520,81 @@ def export_wind() -> None:
                 "stillMedian": {"residualOnly": 0.976, "fusedTemporalNeutral": 0.898, "full": 0.898},
             },
         },
+        "previewClock": "30 fps inspection video; frame N occupies [N/30, (N+1)/30) seconds",
+        "metricNote": (
+            "Median step-rotation discrepancy versus gyro, in degrees. "
+            "Both handheld segments completed tracking. Spatial does not reduce the discrepancy. "
+            "Gyro is the per-frame rotation reference. These walks have no independent translation truth."
+        ),
+        "jumps": _wind_jumps(),
     }
     (PUBLIC / "data" / "wind-handheld.json").write_text(json.dumps(handheld, indent=2) + "\n")
+
+
+def _wind_jumps() -> list[dict[str, object]]:
+    labels = REPO / "data" / "recording_labels" / "segments.csv"
+    with labels.open(newline="") as handle:
+        segments = list(csv.DictReader(handle))
+    tripod = [
+        row
+        for row in segments
+        if row["recording"] == "20261106_084741"
+        and int(row["start_frame"]) <= 126 <= int(row["end_frame"])
+    ]
+    if len(tripod) != 1 or tripod[0]["wind"] != "visible_wind" or tripod[0]["review_state"] != "reviewed":
+        raise SystemExit("L03 f126 is not inside one reviewed visible-wind segment")
+    specs = [
+        ("l03", "20261106_084741", 126, 127, "L03 leaf base", 415, "media/preview-20261106_084741.mp4", None),
+        (
+            "wind-085224",
+            "20261106_085224",
+            95,
+            209,
+            "Reviewed visible wind, stable light",
+            524,
+            "media/preview-20261106_085224.mp4",
+            3.170,
+        ),
+        (
+            "wind-085301",
+            "20261106_085301",
+            185,
+            229,
+            "Reviewed visible wind, stable light",
+            432,
+            "media/preview-20261106_085301.mp4",
+            6.174,
+        ),
+    ]
+    jumps = []
+    for jump_id, recording, start, end, label, frames, preview, label_s in specs:
+        offset = _bag_offset_s(recording, start)
+        if label_s is not None and abs(offset - label_s) > 0.001:
+            raise SystemExit(f"{recording} f{start} bag time {offset} disagrees with segments.csv {label_s}")
+        timestamp_path = REPO / "out" / "extract" / recording / "rgb_timestamps.csv"
+        with timestamp_path.open(newline="") as handle:
+            count = sum(1 for _ in csv.DictReader(handle))
+        if count != frames:
+            raise SystemExit(f"{recording} timestamp rows {count} do not match {frames} preview frames")
+        video_time = start / 30
+        if not (video_time <= offset < (start + 1) / 30):
+            raise SystemExit(f"{recording} f{start} bag time is outside its 30 fps preview frame")
+        jumps.append(
+            {
+                "id": jump_id,
+                "recording": recording,
+                "startFrame": start,
+                "endFrame": end,
+                "label": label,
+                "videoFps": 30,
+                "videoFrames": frames,
+                "videoTimeS": video_time,
+                "recordingTimeS": round(offset, 6),
+                "preview": preview,
+                "source": f"out/extract/{recording}/rgb_timestamps.csv",
+            }
+        )
+    return jumps
 
 
 def export_trajectory() -> None:
@@ -390,6 +696,7 @@ def copy_media() -> list[dict[str, str]]:
         ("out/analysis/sfm/20261119_073137/world/depth_map/registered_map.png", "media/registered-map-20261119.png"),
         ("out/analysis/sfm/20261119_073137/world/structure_world.ply", "media/structure-world-20261119.ply"),
         ("out/presentation/world_frame/joint/simulation_demo.mp4", "media/simulation-demo.mp4"),
+        ("out/presentation/world_frame/joint/simulation_trajectory.png", "media/simulation-trajectory.png"),
         ("out/extract/20261106_084741/preview.mp4", "media/preview-20261106_084741.mp4"),
         ("out/extract/20261106_085224/preview.mp4", "media/preview-20261106_085224.mp4"),
         ("out/extract/20261106_085301/preview.mp4", "media/preview-20261106_085301.mp4"),
@@ -438,7 +745,7 @@ def video_probe(path: Path) -> dict[str, str]:
 
 def main() -> None:
     descriptors = export_descriptors()
-    export_wind()
+    replay = export_wind()
     export_trajectory()
     depth = export_depth_pair()
     media = copy_media()
@@ -449,8 +756,9 @@ def main() -> None:
         "media/preview-20261106_085224.mp4": video_probe(PUBLIC / "media/preview-20261106_085224.mp4"),
         "media/preview-20261106_085301.mp4": video_probe(PUBLIC / "media/preview-20261106_085301.mp4"),
     }
-    if videos["media/simulation-demo.mp4"]["codec_name"] != "h264":
-        raise SystemExit("simulation demo is not H.264")
+    demo = videos["media/simulation-demo.mp4"]
+    if demo["codec_name"] != "h264" or demo["nb_frames"] != "121" or demo["avg_frame_rate"] != "10/1":
+        raise SystemExit("simulation demo is not the 121-frame 10 fps H.264 clip")
     manifest = {
         "repoHead": head,
         "researchBaseline": "af8aaea",
@@ -465,9 +773,15 @@ def main() -> None:
         "depthFrame": depth,
         "videos": videos,
         "files": media,
+        "windReplay": {
+            "file": "data/wind-replay.json",
+            "coordinateFrame": replay["coordinateFrame"],
+            "poseTableSha256": replay["poseTableSha256"],
+            "videoSyncedToReplay": False,
+        },
         "gaps": [
-            "Interactive wind replay and per-frame retained/rejected arrows are not in this export.",
-            "Interactive equal-aspect trajectory series are not in this export; static XY/XYZ figures are.",
+            "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",
+            "Interactive equal-aspect trajectory series for the handheld walk are not in this export; static XY/XYZ figures are.",
             "A Three.js point-cloud viewer is not included. The PLY is a download.",
         ],
     }
