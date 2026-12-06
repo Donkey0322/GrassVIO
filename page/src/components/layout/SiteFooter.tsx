@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { AUTHORS, COURSE, REPO_COMMIT, REPO_URL, ROUTES, sectionPath } from '../../lib/paths.ts'
+import { AUTHORS, COURSE, REPO_URL, ROUTES, sectionPath } from '../../lib/paths.ts'
 
 export function SiteFooter() {
   return (
@@ -25,7 +25,7 @@ export function SiteFooter() {
               <Link to={ROUTES.pipeline}>Interactive pipeline</Link>
             </li>
             <li>
-              <a href={REPO_URL}>GitHub · {REPO_COMMIT}</a>
+              <a href={REPO_URL}>GitHub</a>
             </li>
           </ul>
         </div>

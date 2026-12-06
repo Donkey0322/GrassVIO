@@ -60,8 +60,15 @@ export function TrajectoriesPage() {
           reconstruction, then places it in the GrassVIO world frame with a rigid
           alignment. SfM keeps its own frames. Missing RGB frames stay empty rather than
           being interpolated. The span of registered views runs from frame 0 to frame 900,
-          with 38 views actually registered.
+          with 38 views actually registered. Frame 2 is the shared anchor. The RGB-D and
+          assisted-IMU series are dense; SfM is only the registered views.
         </p>
+        <figure className="support-sketch" aria-label="Frame support of the three estimates">
+          <p><span>SfM</span> 38 registered views, frame 0 to 900</p>
+          <p><span>RGB-D</span> 899 frames, continuous through the walk</p>
+          <p><span>Assisted IMU</span> 899 frames, fit to the RGB-D trajectory</p>
+          <p><span>Anchor</span> frame 2, shared, then left out of the scored differences</p>
+        </figure>
         <p>
           Upstream reconstruction attribution stays in the repository README. This page
           reports the imported trajectory and the registered depth map, not a new bundle
@@ -75,17 +82,16 @@ export function TrajectoriesPage() {
       <Section id="imu-integration" title="IMU integration">
         <p>
           Gyro and accelerometer samples between RGB timestamps integrate to a relative
-          rotation and translation, the pipeline’s Integration node. The blue curve in the
-          figures is <code>imu_fitted_to_sift_rgbd</code>: RGB-D-assisted IMU, not a raw
-          inertial trajectory and not an independent translation truth.
+          rotation and translation, the pipeline’s Integration node. The assisted curve in
+          the figures is RGB-D-assisted IMU, not a raw inertial trajectory and not an
+          independent translation truth.
         </p>
         <p>
-          OpenVINS is a separate adapter and replay. Its first branch exports one existing
-          GrassVIO extract without resampling camera frames, then runs OpenVINS as the
-          visual-inertial estimator. It does not yet feed the reliability rotation{' '}
-          <code>R_i</code> into the OpenVINS update. The documented example is{' '}
-          <code>{file.data?.openvins.exampleRecording ?? '20260926_102706d'}</code>. It is
-          not a fourth curve on this walk.
+          OpenVINS is a separate adapter and replay. It runs on one existing extract without
+          resampling camera frames. It does not yet use the reliability score. The
+          documented example is {file.data?.openvins.exampleRecording ?? '20260926_102706d'}.
+          It is not a fourth curve on this walk. The gains in the IMU note are a document
+          example, not the settings of the assisted curve above.
         </p>
         <p>
           <a href={`${REPO_URL}/blob/${REPO_COMMIT}/${file.data?.openvins.readme ?? 'integrations/openvins/README.md'}`}>
@@ -156,8 +162,7 @@ export function TrajectoriesPage() {
           />
           <figcaption>
             XYZ components for the same three series. Gaps in SfM are missing views, not
-            zeros. Source PNGs:{' '}
-            <code>out/analysis/sfm/20261119_073137/world/</code>.
+            zeros.
           </figcaption>
         </figure>
         <h3>ORB-SLAM3 tracking coverage</h3>
@@ -171,7 +176,7 @@ export function TrajectoriesPage() {
         {file.data ? (
           <div className="table-scroll">
             <table className="data-table">
-              <caption>ORB-SLAM3 baseline_summary.csv, GrassVIO recordings only</caption>
+              <caption>ORB-SLAM3 tracking coverage, GrassVIO recordings only</caption>
               <thead>
                 <tr>
                   <th scope="col">Recording</th>
@@ -196,9 +201,8 @@ export function TrajectoriesPage() {
           </div>
         ) : null}
         <SourceNote>
-          <code>out/analysis/orbslam3/baseline_summary.csv</code> and{' '}
-          <code>integrations/orbslam3/README.md</code>. A Freiburg sanity row in that CSV
-          is omitted here.
+          <a href={publicUrl('data/trajectory-20261119.json')}>Walk comparison data</a>. A
+          Freiburg sanity row from the tracker log is omitted here.
         </SourceNote>
       </Section>
       <Section id="depth-map" title="Registered depth map">
@@ -209,9 +213,8 @@ export function TrajectoriesPage() {
           />
           <figcaption>
             Registered map for the sparse SfM model. This image and the PLY download stay
-            available when the viewer is closed or WebGL is unavailable. The cloud is in{' '}
-            <code>grassvio-world-frame-v1</code>, with Z up. Source:{' '}
-            <code>depth_map/registered_map.png</code> and <code>structure_world.ply</code>.
+            available when the viewer is closed or WebGL is unavailable. The cloud uses
+            the walk world frame, with Z up.
           </figcaption>
         </figure>
         <PointCloudGate />

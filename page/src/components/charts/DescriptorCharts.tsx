@@ -163,7 +163,7 @@ export function DescriptorCharts() {
         {' · '}
         <a href={publicUrl('data/descriptor-axes.json')}>JSON</a>
         {' · '}
-        source tables in <code>report/data/</code>, copied under <code>data/descriptor/</code>.
+        <a href={publicUrl('data/descriptor/')}>per-axis tables</a>
       </p>
     </div>
   )

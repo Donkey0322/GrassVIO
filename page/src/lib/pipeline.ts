@@ -89,6 +89,7 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
     { id: 'github', label: 'Code' },
     { id: 'reports', label: 'Reports and technical PDFs' },
     { id: 'media', label: 'Selected media and tables' },
+    { id: 'technical', label: 'Technical references' },
     { id: 'reproduce', label: 'Reproduce' },
     { id: 'extensions', label: 'Follow-on studies' },
   ],

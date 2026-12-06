@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom'
-import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
-import { AUTHORS, REPO_COMMIT, REPO_URL, ROUTES, publicUrl } from '../lib/paths.ts'
+import { AUTHORS, REPO_COMMIT, REPO_URL, ROUTES, publicUrl, sectionPath } from '../lib/paths.ts'
 
 const DOCS = [
   ['docs/midterm.pdf', 'Midterm report (PDF)'],
@@ -31,10 +30,8 @@ export function ResourcesPage() {
           are in Computer Science.
         </p>
         <p>
-          Where a result is computed: descriptors in <code>src/features/</code>, depth
-          projection in <code>src/channels/rgbd/pose/depth_alignment.py</code>, reliability
-          in <code>src/channels/rgbd/reliability/</code>, calibration constants in{' '}
-          <code>src/channels/calibration.py</code>.
+          File names, function names, and run ids are collected under{' '}
+          <Link to={sectionPath(ROUTES.resources, 'technical')}>Technical references</Link>.
         </p>
       </Section>
       <Section id="reports" title="Reports and technical PDFs">
@@ -45,11 +42,55 @@ export function ResourcesPage() {
             </li>
           ))}
         </ul>
-        <SourceNote>
-          PDFs are copies of <code>report/midterm.pdf</code>,{' '}
-          <code>report/reliability_model.pdf</code>, and <code>references/docs/</code>.
-          The export manifest records a SHA-256 of each source file.
-        </SourceNote>
+        <p>
+          The export manifest records a checksum of each source file.{' '}
+          <Link to={sectionPath(ROUTES.resources, 'technical')}>Technical references</Link>{' '}
+          list the repository paths behind these copies.
+        </p>
+      </Section>
+      <Section id="technical" title="Technical references">
+        <p>
+          Names a reader does not need in the result pages: code locations, the research
+          commit, and the internal run ids behind the published numbers.
+        </p>
+        <ul>
+          <li>
+            Research baseline commit <code>{REPO_COMMIT}</code>. Repository{' '}
+            <a href={REPO_URL}>{REPO_URL}</a>.
+          </li>
+          <li>
+            Descriptors: <code>src/features/</code>, including <code>FeatureMethod</code> and{' '}
+            <code>src/features/opencv_match.py</code>.
+          </li>
+          <li>
+            Depth alignment: <code>align_depth_to_color</code> in{' '}
+            <code>src/channels/rgbd/pose/depth_alignment.py</code>. Calibration constants:{' '}
+            <code>src/channels/calibration.py</code>.
+          </li>
+          <li>
+            Reliability score: <code>src/channels/rgbd/reliability/</code>.
+          </li>
+          <li>
+            Primary synthetic wind case <code>joint-8b97b9a71985</code>, filtered policy{' '}
+            <code>sobol-0218</code>, simulation frame{' '}
+            <code>grassvio-simulation-world-frame-v1</code>. Walk frame{' '}
+            <code>grassvio-world-frame-v1</code>. Assisted IMU series id{' '}
+            <code>imu_fitted_to_sift_rgbd</code>.
+          </li>
+          <li>
+            Copied reports come from <code>report/midterm.pdf</code>,{' '}
+            <code>report/reliability_model.pdf</code>, and <code>references/docs/</code>.
+            Descriptor CSVs come from <code>report/data/</code>.
+          </li>
+          <li>
+            Follow-on outputs that are not the headline numbers:{' '}
+            <code>out/presentation/world_frame/prior/</code>,{' '}
+            <code>out/analysis/rgbd/reliability/balanced_wind/</code>,{' '}
+            <code>out/analysis/rgbd/reliability/loop/full/confirmation/report.md</code>,{' '}
+            <code>integrations/openvins/README.md</code>,{' '}
+            <code>out/analysis/orbslam3/baseline_summary.csv</code>.
+          </li>
+        </ul>
       </Section>
       <Section id="media" title="Selected media and tables">
         <ul>
@@ -110,13 +151,10 @@ npm run build
           <Link to={ROUTES.trajectories}>Trajectories</Link>. The{' '}
           <Link to={ROUTES.pipeline}>pipeline</Link> is the map back to those sections.
         </p>
-        <SourceNote>
-          Local paths, not copied in this stage:{' '}
-          <code>out/presentation/world_frame/prior/</code>,{' '}
-          <code>out/analysis/rgbd/reliability/balanced_wind/</code>,{' '}
-          <code>out/analysis/rgbd/reliability/loop/full/confirmation/report.md</code>,{' '}
-          <code>integrations/openvins/README.md</code>.
-        </SourceNote>
+        <p>
+          Their run ids and local paths are in{' '}
+          <Link to={sectionPath(ROUTES.resources, 'technical')}>Technical references</Link>.
+        </p>
       </Section>
     </PageShell>
   )

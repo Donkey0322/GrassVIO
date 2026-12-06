@@ -1,10 +1,14 @@
 import { Link } from 'react-router-dom'
 import { DescriptorCharts } from '../components/charts/DescriptorCharts.tsx'
-import { Formula } from '../components/content/Formula.tsx'
 import { SourceNote } from '../components/content/SourceNote.tsx'
+import {
+  BackprojectionDemo,
+  DepthMappingDemo,
+  DepthSamplingDemo,
+  MotionStepDemo,
+  PnpDemo,
+} from '../components/features/RgbFlow.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
-import { StillFigure } from '../components/media/StillFigure.tsx'
-import { STILLS } from '../lib/media.ts'
 import { publicUrl, ROUTES, sectionPath } from '../lib/paths.ts'
 
 export function FeaturesPage() {
@@ -19,11 +23,9 @@ export function FeaturesPage() {
         <p>
           Two RGB frames go through detection, description, and Lowe’s ratio test. The original
           pipeline draws that box twice, once beside each frame; both web nodes open this
-          section. ORB, SIFT, HOG, and BFM implement <code>FeatureMethod</code> and are
-          registered in <code>src/features/registry.py</code>. Shared OpenCV matching lives in{' '}
-          <code>src/features/opencv_match.py</code>. BFM is Bessel–Fourier moments: the
-          magnitude is the rotation-sensitive descriptor used here, and the study fixes order 5.
-          It is not brute-force matching.
+          section. ORB, SIFT, HOG, and BFM share that step. BFM is Bessel–Fourier moments:
+          the magnitude is the rotation-sensitive descriptor used here, and the study fixes
+          order 5. It is not brute-force matching.
         </p>
         <p>
           Fifteen D455f recordings contribute 30 evenly spaced color frames each. The second
@@ -32,7 +34,6 @@ export function FeaturesPage() {
           <em>y</em> slide across the lawn, and <em>z</em> changes height. Each cell is{' '}
           15 × 30 = 450 trials. Steps are 5/10/20° or 0.05/0.1/0.2 m.
         </p>
-        <StillFigure still={STILLS.hero} />
         <figure className="still">
           <img
             src={publicUrl('media/camera-motion.png')}
@@ -41,56 +42,69 @@ export function FeaturesPage() {
             height={1768}
           />
           <figcaption>
-            Real frame and simulated second views used in the one-axis study. Yaw keeps a
-            uniform 1.0 m depth; a +0.2 m height change shifts that plane to 1.2 m. Source:{' '}
-            <code>report/fig/camera_motion.png</code>.
+            Real frame and simulated second views from the one-axis study. Yaw keeps a
+            uniform 1.0 m depth; a +0.2 m height change shifts that plane to 1.2 m. Similar
+            leaves can be different points. When two candidates are too alike, the ratio test
+            rejects the match. The drawn pairs in this figure are the study’s own panels, not
+            the teaching markers used later on frame 126.
           </figcaption>
         </figure>
         <SourceNote>
-          Report: <code>report/midterm.tex</code>, descriptor and two-frame VO sections.
-          Tables: <code>report/data/precision_*.csv</code>.
+          <a href={publicUrl('docs/midterm.pdf')}>Midterm report</a>
+          {' · '}
+          <a href={publicUrl('data/descriptor-axes.json')}>Descriptor trial data</a>
         </SourceNote>
       </Section>
       <Section id="depth-mapping" title="Depth mapping">
         <p>
           The saved depth image is the stereo depth camera, not the color camera. Mapping
-          lifts each valid depth with the depth intrinsics, applies the stored depth-to-color
-          extrinsic, and writes color-camera <em>Z</em>. That is <em>f(D̂′, K, K<sub>D</sub>)</em>{' '}
-          in the pipeline figure, implemented as <code>align_depth_to_color</code> in{' '}
-          <code>src/channels/rgbd/pose/depth_alignment.py</code>.
+          lifts each valid depth, moves it by the depth-to-color calibration, and writes
+          color-camera <em>Z</em>. The example is the fixed-camera frame also shown on Data:
+          recording 20261106_084741, frame 126.
         </p>
+        <DepthMappingDemo />
+        <p>
+          The pipeline writes this step as <em>f(D̂′, K, K<sub>D</sub>)</em>. <em>K</em> is
+          the color camera, <em>K<sub>D</sub></em> is the depth camera.
+        </p>
+        <SourceNote>
+          <Link to={sectionPath(ROUTES.data, 'depth')}>Same frame on Data</Link>
+          {' · '}
+          <a href={publicUrl('docs/transform.pdf')}>Depth alignment method</a>
+        </SourceNote>
       </Section>
       <Section id="depth-sampling" title="Depth sampling">
         <p>
-          Mapped depth is sampled at the matched pixels to get a per-feature <em>Z</em>. A
-          missing sample stays missing. The pose solver later keeps ratio-test matches that
-          have valid depth; it does not invent a depth for a hole in the grass.
+          Mapped depth is sampled at a pixel to get <em>Z</em>. Markers A and B are teaching
+          marks on this frame, placed so one lands on colored depth and one on black. They
+          are not exported feature matches. A missing sample stays missing.
         </p>
+        <DepthSamplingDemo />
       </Section>
       <Section id="backprojection" title="Backprojection">
-        <p>A pixel with valid depth becomes a point in the camera frame:</p>
-        <Formula tex="P = Z K^{-1} \tilde{p}" label="Backprojection: P equals Z times K inverse times p tilde" />
         <p>
-          The same expression is on both backprojection nodes of the original figure. Both
-          links open this section.
+          A pixel gives a direction. Depth places the point along that ray. Both
+          backprojection nodes in the pipeline open this section. <em>Z</em> is depth along
+          the color camera’s optical axis, not the slant range.
         </p>
+        <BackprojectionDemo />
       </Section>
       <Section id="pnp" title="PnP + RANSAC">
         <p>
           3D–2D correspondences from the two frames enter PnP with RANSAC. A trial counts as
           a pose success only when that solver returns a pose. Failed trials are not entered
-          as zero rotation error. Raw precision, measured before the ratio test and RANSAC,
-          can stay moderate while the selected set is too thin to solve a pose. That is the
-          HOG yaw case below.
+          as zero rotation error. Raw precision can stay moderate while the selected set is
+          too thin to solve a pose. That is the HOG yaw case in the charts.
         </p>
+        <PnpDemo />
       </Section>
       <Section id="pose-chaining" title="Physical motion transform">
         <p>
           The visual relative pose is written in the same physical-motion convention as the
-          IMU and SfM branches before they meet. On the pipeline this is the visual node
-          labeled Visual motion transform. Chaining those relative steps is what the
-          trajectory pages compare; this study itself stops at the two-frame pose.
+          IMU and SfM branches before they meet. This study stops at the two-frame pose.
+          Chaining those steps is what the trajectory page compares.
         </p>
+        <MotionStepDemo />
       </Section>
       <Section id="six-axes" title="Six motion axes" wide>
         <p>
@@ -102,18 +116,18 @@ export function FeaturesPage() {
         <div className="still-row">
           <figure className="still">
             <img src={publicUrl('media/report-precision-by-axis.png')} alt="Report figure of raw match fraction by axis for ORB, SIFT, HOG, and BFM." />
-            <figcaption>Report figure, raw precision. <code>report/fig/precision_by_axis.png</code>.</figcaption>
+            <figcaption>Published raw-precision figure for the same grid.</figcaption>
           </figure>
           <figure className="still">
             <img src={publicUrl('media/report-pose-success-by-axis.png')} alt="Report figure of pose-success fraction by axis." />
-            <figcaption>Report figure, pose success. HOG at yaw 20° is one trial. <code>report/fig/vo_success_by_axis.png</code>.</figcaption>
+            <figcaption>Published pose-success figure. HOG at yaw 20° is one trial.</figcaption>
           </figure>
         </div>
         <figure className="still">
           <img src={publicUrl('media/report-rotation-by-axis.png')} alt="Report figure of median rotation error by axis, in degrees, for trials that returned a pose." />
           <figcaption>
-            Report figure, median rotation error on successful poses. The HOG yaw 20° marker
-            is the single success, 1.38°. <code>report/fig/vo_rotation_error_by_axis.png</code>.
+            Published median rotation error on successful poses. The HOG yaw 20° marker is
+            the single success, 1.38°.
           </figcaption>
         </figure>
       </Section>
@@ -140,10 +154,11 @@ export function FeaturesPage() {
           {' '}starts from the residual after this pose, not from precision alone.
         </p>
         <SourceNote>
-          Locked checks against <code>report/data</code>: BFM yaw 20° precision rounds to
-          88.1% and pose success is 450/450; BFM <em>z</em> 0.2 m precision rounds to 30.6%
-          and the success count is 359/450; HOG yaw 20° success count is 1/450 and that
-          trial’s rotation error rounds to 1.38°. SIFT success is 450/450 in every cell.
+          <a href={publicUrl('data/descriptor-axes.json')}>Descriptor trial data</a>. BFM yaw
+          20° precision rounds to 88.1% and pose success is 450/450. BFM <em>z</em> 0.2 m
+          precision rounds to 30.6% and the success count is 359/450. HOG yaw 20° succeeds
+          on 1/450, and that trial’s rotation error rounds to 1.38°. SIFT succeeds on
+          450/450 in every cell.
         </SourceNote>
       </Section>
     </PageShell>

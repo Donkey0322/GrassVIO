@@ -9,13 +9,14 @@ type PageShellProps = {
   title: string
   lede: string
   children: ReactNode
+  className?: string
 }
 
-export function PageShell({ route, kicker, title, lede, children }: PageShellProps) {
+export function PageShell({ route, kicker, title, lede, children, className }: PageShellProps) {
   const sections = PAGE_SECTIONS[route] ?? []
 
   return (
-    <main id="main" className="page" tabIndex={-1}>
+    <main id="main" className={className ? `page ${className}` : 'page'} tabIndex={-1}>
       <header className="page-hero">
         <p className="kicker">{kicker}</p>
         <h1>{title}</h1>

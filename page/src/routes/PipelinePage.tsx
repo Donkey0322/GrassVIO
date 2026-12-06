@@ -11,8 +11,9 @@ export function PipelinePage() {
         <p className="kicker">Interactive pipeline</p>
         <h1>From a RealSense recording to a camera trajectory</h1>
         <p className="lede">
-          Follow the arrows from Recording through RGB, depth, and IMU to the camera
-          trajectory. Select any node to jump to the corresponding method or result.
+          Two neighboring frames, their depth, and the IMU samples between them are the
+          input. The output of one step is a relative rotation and translation. Those steps
+          chain into a camera trajectory. Select any node to open that step.
         </p>
       </header>
 
@@ -41,9 +42,7 @@ export function PipelinePage() {
           </li>
         </ul>
         <p>
-          Original figure:{' '}
-          <a href={PIPELINE_PDF}>GrassVIO_pipeline.pdf</a>
-          . Source in the repo: <code>references/docs/GrassVIO_pipeline.pdf</code>.
+          <a href={PIPELINE_PDF}>Pipeline figure (PDF)</a>
         </p>
       </section>
       <section className="section">

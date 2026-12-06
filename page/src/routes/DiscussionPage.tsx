@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
-import { ROUTES, sectionPath } from '../lib/paths.ts'
+import { publicUrl, ROUTES, sectionPath } from '../lib/paths.ts'
 
 export function DiscussionPage() {
   return (
@@ -31,17 +31,24 @@ export function DiscussionPage() {
         <p>
           <Link to={sectionPath(ROUTES.features, 'six-axes')}>Open the six-axis charts</Link>.
         </p>
+        <p>
+          Windblown optical flow and dynamic-point rejection already have precedents.
+          GrassVIO asks what local deformation, and its change over time, add beyond one
+          residual and a neighborhood that merely moves together. The literature list stays
+          in the midterm report.
+        </p>
         <SourceNote>
-          <code>report/midterm.tex</code> and <code>report/data/vo_success_yaw.csv</code>,{' '}
-          <code>precision_z.csv</code>. Only order 5 was tested, so other BFM orders are
-          not compared.
+          <a href={publicUrl('docs/midterm.pdf')}>Midterm report</a>
+          {' · '}
+          <a href={publicUrl('data/descriptor-axes.json')}>Descriptor trial data</a>. Only
+          order 5 was tested, so other BFM orders are not compared.
         </SourceNote>
       </Section>
       <Section id="prior-bias" title="Prior bias and filtering">
         <p>
           On the 121-frame primary wind case, a 0° prior is the true relative pose.
-          Unfiltered position RMSE is 468.61 mm. The <code>sobol-0218</code> filter
-          finishes the same 121 frames at 0.59 mm. Change that prior by 0.5° or by 1° and
+          Unfiltered position RMSE is 468.61 mm. The filtered run finishes the same 121
+          frames at 0.59 mm. Change that prior by 0.5° or by 1° and
           the filtered run reaches only frame 0. The full-path RMSE is blank because the
           first pose step does not return a pose. Unfiltered tracking still finishes all
           121 frames. Screening is not free of the motion prior that builds the residual.
@@ -55,8 +62,8 @@ export function DiscussionPage() {
           <Link to={sectionPath(ROUTES.wind, 'priors')}>Prior table</Link>.
         </p>
         <SourceNote>
-          <code>joint-8b97b9a71985</code> cases and frames, view count 121, recording{' '}
-          <code>20260926_102608b</code>, condition primary.
+          <a href={publicUrl('data/wind-primary.json')}>Primary wind prior table</a>, recording
+          20260926_102608b, 121 frames.
         </SourceNote>
       </Section>
       <Section id="no-independent-truth" title="What real recordings can support">
@@ -84,9 +91,11 @@ export function DiscussionPage() {
           .
         </p>
         <SourceNote>
-          Gyro table: <code>report/reliability_model.tex</code>. Walk counts:{' '}
-          <code>out/analysis/sfm/20261119_073137/world/summary.md</code>. ORB-SLAM3:{' '}
-          <code>out/analysis/orbslam3/baseline_summary.csv</code>.
+          <Link to={sectionPath(ROUTES.wind, 'real-recordings')}>Handheld gyro table</Link>
+          {' · '}
+          <a href={publicUrl('data/trajectory-20261119.json')}>Walk comparison data</a>
+          {' · '}
+          <a href={publicUrl('docs/reliability_model.pdf')}>Reliability model report</a>
         </SourceNote>
       </Section>
     </PageShell>

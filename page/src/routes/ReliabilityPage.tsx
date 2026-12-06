@@ -16,7 +16,7 @@ export function ReliabilityPage() {
     >
       <Section id="scoring" title="Reliability score">
         <p>
-          For a point with depth <em>z<sub>i</sub></em>, the code predicts the next pixel
+          For a point with depth <em>z<sub>i</sub></em>, the model predicts the next pixel
           as if the point were static under the camera motion <em>(R, t)</em>:
         </p>
         <Formula
@@ -36,22 +36,42 @@ export function ReliabilityPage() {
         <p>
           <em>ℓ<sub>0</sub></em> = 2.2, so a point whose every cue is 1 scores about 0.90.
           Weights in the written model are hand-set: spatial 2.5, deformation 2.0,
-          temporal 1.5, persistence 2.5, depth 0.6, appearance 1.5. The wind search below
-          replaces those weights with the selected <code>sobol-0218</code> policy and
-          leaves appearance out.
+          temporal 1.5, persistence 2.5, depth 0.6, appearance 1.5. The wind replay uses a
+          searched policy instead, and leaves appearance out. The four cards on the overview
+          are the reason these cues exist: a large residual can be a bad match, a rigid
+          group, or deforming leaves.
         </p>
         <SourceNote>
-          Formulas and constants: <code>report/reliability_model.tex</code>. Implementation:{' '}
-          <code>src/channels/rgbd/reliability/</code>.
+          <a href={publicUrl('docs/reliability_model.pdf')}>Reliability model report</a>
         </SourceNote>
       </Section>
       <Section id="residual" title="Residual versus static prediction">
         <p>
           <em>r<sub>i</sub></em> is observed image motion minus the camera-only prediction.
-          On the tripod clip <code>20261106_084741</code>, frames 126→127, the reviewed
-          moving point is L03, the base of a pale leaf. Ten other points in that pair have
-          valid depth and are static. Two more static points lack depth and are left out.
+          On the tripod clip 20261106_084741, frames 126→127, the reviewed moving point is
+          L03, the base of a pale leaf. Ten other points in that pair have valid depth and
+          are static. Two more static points lack depth and are left out.
         </p>
+        <figure className="residual-pair">
+          <StillFigure still={STILLS.windTripod} />
+          <div>
+            <p>
+              <strong>Observed</strong> is where the point went in the image.{' '}
+              <strong>Predicted</strong> is where a static point would go from the camera
+              motion alone.
+            </p>
+            <Formula
+              tex="\mathbf{r}_i(t)=\mathbf{u}_i^{obs}(t)-\widehat{\mathbf{u}}_i^{cam}(t)"
+              label="Residual equals observed image motion minus the predicted camera-only motion."
+            />
+            <p>
+              On this pair the camera is still, so the prediction is nearly the same pixel.
+              L03’s residual is 7.170 px. The median of the ten static points is 0.097 px.
+              The arrows are not drawn on the photo, because these reviewed points are not
+              a published overlay.
+            </p>
+          </div>
+        </figure>
         <div className="table-scroll">
           <table className="data-table">
             <caption>L03 against the median of 10 static points with valid depth</caption>
@@ -103,9 +123,9 @@ export function ReliabilityPage() {
             alt="Synthetic match offsets: 65 percent of eligible matches shifted by 3 pixels in one direction, shown on a lawn frame and in a zoomed inset."
           />
           <figcaption>
-            Published illustration of the primary injection: 65% of eligible matches, 3 px,
-            one direction. This is not the interactive sandbox. Source:{' '}
-            <code>out/presentation/migrated_packages/grassvio_demo_talk/01_coordinate_offsets.png</code>.
+            Published picture of the primary synthetic injection: 65% of eligible matches
+            shifted 3 px in one direction, with a zoomed inset. It belongs to the wind
+            replay, not to the L03 tripod pair, and it is not the interactive sandbox.
           </figcaption>
         </figure>
       </Section>
@@ -118,6 +138,19 @@ export function ReliabilityPage() {
           temporal, persistence, depth, and appearance are held at 1. That filter is not
           the multi-frame model.
         </p>
+        <figure className="track-sketch" aria-label="A short track that is seen, missed, then seen again">
+          <ol>
+            <li>Seen</li>
+            <li>Seen</li>
+            <li>Missed</li>
+            <li>Seen</li>
+            <li>Missed</li>
+          </ol>
+          <figcaption>
+            Sketch of an intermittent track. Persistence is the fraction of processed
+            frames in which the point was seen. It is not used by itself.
+          </figcaption>
+        </figure>
       </Section>
       <Section id="active-cues" title="Cues used in each experiment">
         <div className="table-scroll">
@@ -158,8 +191,9 @@ export function ReliabilityPage() {
           <Link to={sectionPath(ROUTES.wind, 'priors')}>Wind priors</Link>.
         </p>
         <SourceNote>
-          Cue audit: <code>report/reliability_model.tex</code> and the joint-search report
-          for <code>joint-8b97b9a71985</code>.
+          <a href={publicUrl('docs/reliability_model.pdf')}>Reliability model report</a>
+          {' · '}
+          <Link to={sectionPath(ROUTES.resources, 'technical')}>Technical references</Link>
         </SourceNote>
       </Section>
     </PageShell>
