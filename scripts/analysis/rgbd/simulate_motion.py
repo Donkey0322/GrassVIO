@@ -21,6 +21,9 @@ from channels.imu.simulation import synthesize_imu
 from channels.rgbd.simulation.files import filename as _filename
 from channels.rgbd.simulation.files import write_image as _write_image
 from channels.rgbd.simulation.files import write_timestamps as _write_timestamps
+from channels.rgbd.simulation.photometric import PhotometricPerturbation
+from channels.rgbd.simulation.photometric import add_arguments as _add_photometric_arguments
+from channels.rgbd.simulation.photometric import apply as _apply_photometric
 from channels.rgbd.simulation.render import depth_planar, warp_coverage_mask, warp_planar
 from channels.rgbd.simulation.sequences import load_rgb_frame, perturbed_pose, scale_intrinsics
 
@@ -143,6 +146,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--gyro-rate", type=float, default=200.0)
     parser.add_argument("--accel-rate", type=float, default=100.0)
     parser.add_argument("--preview", action="store_true", help="Write a side-by-side preview image")
+    _add_photometric_arguments(parser)
     return parser.parse_args(argv)
 
 
@@ -172,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         print("error: pass an extracted recording and --out.", file=sys.stderr)
         return 2
     args.dataset = dataset
+    photometric = _photometric(args)
     source = load_rgb_frame(args.dataset, args.frame)
     source_count = _csv_row_count(args.dataset / "rgb_timestamps.csv")
     color_k = scale_intrinsics(COLOR, source.shape[:2])
@@ -232,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
             "r10": np.eye(3).ravel().tolist(),
             "t10": [0.0, 0.0, 0.0],
             "homography": np.eye(3).ravel().tolist(),
+            "photometric": None,
         }
     ]
 
@@ -251,9 +257,11 @@ def main(argv: list[str] | None = None) -> int:
         index = sample + 1
         c1, r_wc1 = perturbed_pose(c0, r_wc0, tuple(motion_xyz), tuple(motion_rpy))
         warped, homography = warp_planar(source, color_k, c0, r_wc0, c1, r_wc1)
+        coverage = warp_coverage_mask(source.shape[:2], homography)
+        sample_photometric = photometric.at_sample(sample)
+        warped = _apply_photometric(warped, sample_photometric, coverage)
         preview_images.append((f"sim {_filename(index, digits)}", warped))
         r10, t10 = relative_transform(c0, r_wc0, c1, r_wc1)
-        coverage = warp_coverage_mask(source.shape[:2], homography)
         geometry_depth = depth_planar(depth_k, c1, r_wc1, source.shape[:2], DEPTH_SCALE)
         rgb_depth = depth_planar(
             depth_k, c1, r_wc1, source.shape[:2], DEPTH_SCALE, valid_mask=coverage
@@ -274,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
                 "r10": r10.ravel().tolist(),
                 "t10": t10.ravel().tolist(),
                 "homography": homography.ravel().tolist(),
+                "photometric": sample_photometric.as_dict(),
             }
         )
         segment = synthesize_imu(
@@ -294,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest = args.out / "simulation_ground_truth.json"
     manifest.write_text(json.dumps(ground_truth, indent=2) + "\n")
-    _write_simulate_args(args, sys.argv[1:] if argv is None else argv)
+    _write_simulate_args(args, sys.argv[1:] if argv is None else argv, photometric)
     print(f"wrote {total} RGB, depth, geometry depth, and valid mask frames to {args.out}")
     print(f"ground truth: {manifest}")
     print(f"source dataset real RGB frames: {source_count}")
@@ -306,7 +315,24 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _write_simulate_args(args: argparse.Namespace, argv: list[str]) -> None:
+def _photometric(args: argparse.Namespace) -> PhotometricPerturbation:
+    return PhotometricPerturbation(
+        gain=float(args.intensity_gain),
+        offset=float(args.intensity_offset),
+        gamma=float(args.gamma),
+        shadow_gain=float(args.shadow_gain),
+        shadow_center=(float(args.shadow_center[0]), float(args.shadow_center[1])),
+        shadow_radius=(float(args.shadow_radius[0]), float(args.shadow_radius[1])),
+        shadow_softness=float(args.shadow_softness),
+        shadow_drift=(float(args.shadow_drift[0]), float(args.shadow_drift[1])),
+    )
+
+
+def _write_simulate_args(
+    args: argparse.Namespace,
+    argv: list[str],
+    photometric: PhotometricPerturbation,
+) -> None:
     """Keep the exact generate command next to the images for the report."""
     argv_parts = ["python3", "-m", "simulate", *[str(part) for part in argv]]
     record = {
@@ -328,6 +354,7 @@ def _write_simulate_args(args: argparse.Namespace, argv: list[str]) -> None:
             "gyro_rate": float(args.gyro_rate),
             "accel_rate": float(args.accel_rate),
             "preview": bool(args.preview),
+            "photometric": photometric.as_dict(),
         },
     }
     path = args.out / "simulate_args.json"
