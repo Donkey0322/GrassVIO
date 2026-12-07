@@ -10,7 +10,7 @@ html {
 
 body {
   margin: 0;
-  min-width: 320px;
+  min-width: 0;
   background:
     radial-gradient(1200px 500px at 10% -10%, rgb(196 160 90 / 0.12), transparent 55%),
     var(--paper);
@@ -72,6 +72,7 @@ code {
   background: var(--paper-2);
   padding: 0.08em 0.32em;
   border-radius: 4px;
+  overflow-wrap: anywhere;
 }
 
 .skip-link {

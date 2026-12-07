@@ -252,15 +252,15 @@ export function MatchSandbox() {
               <span className="swatch is-region" /> Perturbation region
             </li>
           </ul>
-          <p>
-            <Link to={sectionPath(ROUTES.wind, 'replay')}>Replay the experiment</Link> keeps the formal
-            121-frame result, RMSE, and prior. This sketch does not change them.
-          </p>
         </div>
       </div>
       <p id={hintId} className="sandbox-hint">
         Drag the shaded region, or focus the picture and use the arrow keys. Shift moves 24 px. The sliders set
         direction, magnitude, and radius. Reset returns the opening sketch.
+      </p>
+      <p className="sandbox-hint">
+        The <Link to={sectionPath(ROUTES.wind, 'replay')}>experiment replay</Link> shows the formal
+        121-frame trajectory and RMSE independently of this sketch.
       </p>
     </div>
   )

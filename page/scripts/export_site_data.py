@@ -995,6 +995,8 @@ def export_depth_pair() -> dict[str, object]:
 def copy_media() -> list[dict[str, str]]:
     copies = [
         ("report/fig/camera_motion.png", "media/camera-motion.png"),
+        ("report/fig/motion_simulated_pairs.png", "media/motion-simulated-pairs.png"),
+        ("report/fig/motion_simulated_no_orb.png", "media/motion-simulated-no-orb.png"),
         ("report/fig/precision_by_axis.png", "media/report-precision-by-axis.png"),
         ("report/fig/vo_success_by_axis.png", "media/report-pose-success-by-axis.png"),
         ("report/fig/vo_rotation_error_by_axis.png", "media/report-rotation-by-axis.png"),
@@ -1052,11 +1054,1102 @@ def video_probe(path: Path) -> dict[str, str]:
     return {key: str(stream.get(key, "")) for key in ("codec_name", "width", "height", "avg_frame_rate", "nb_frames", "duration")}
 
 
+def _blank(text: str | None) -> float | None:
+    if text is None or text.strip() == "":
+        return None
+    return round(float(text), 6)
+
+
+def export_frame_pairs() -> dict[str, object]:
+    path = REPO / "out/analysis/visual_inertial/dual_imu/20261119_073137/pairs_dual.csv"
+    grouped: dict[str, list[dict[str, str]]] = {name: [] for name in METHODS}
+    with path.open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            grouped[row["method"]].append(row)
+    if any(len(rows) != 900 for rows in grouped.values()):
+        raise SystemExit("pairs_dual.csv is not 900 pairs for every method")
+    reference = grouped["orb"]
+    for index, row in enumerate(reference):
+        for name in METHODS:
+            other = grouped[name][index]
+            if (other["source_frame"], other["target_frame"], other["t0_ns"], other["t1_ns"]) != (
+                row["source_frame"],
+                row["target_frame"],
+                row["t0_ns"],
+                row["t1_ns"],
+            ):
+                raise SystemExit(f"pair {index} is not aligned across methods")
+            for column in (
+                "imu_zero_rotation_deg",
+                "imu_zero_translation_mm",
+                "imu_fit_rotation_deg",
+                "imu_fit_translation_mm",
+            ):
+                if other[column] != row[column]:
+                    raise SystemExit(f"IMU column {column} differs at pair {index}")
+    hog_miss = [int(row["source_frame"]) for row in grouped["hog"] if row["visual_status"] != "ok"]
+    if hog_miss != [574]:
+        raise SystemExit(f"HOG misses are {hog_miss}, expected source frame 574")
+    expected_peaks = {
+        "orb": 545.964685,
+        "sift": 32.617975,
+        "hog": 298.876798,
+        "bfm": 202.836593,
+    }
+    methods = []
+    for name in METHODS:
+        translations = [_blank(row["visual_translation_mm"]) for row in grouped[name]]
+        peak = max(value for value in translations if value is not None)
+        if abs(peak - expected_peaks[name]) > 5e-7:
+            raise SystemExit(f"{name} translation peak is {peak}")
+        methods.append(
+            {
+                "id": name,
+                "rotationDeg": [_blank(row["visual_rotation_deg"]) for row in grouped[name]],
+                "translationMm": translations,
+                "valid": sum(row["visual_status"] == "ok" for row in grouped[name]),
+            }
+        )
+    def imu(prefix: str) -> dict[str, object]:
+        rotation = [_blank(row[f"{prefix}_rotation_deg"]) for row in reference]
+        return {
+            "rotationDeg": rotation,
+            "translationMm": [_blank(row[f"{prefix}_translation_mm"]) for row in reference],
+            "validRotation": sum(value is not None for value in rotation),
+        }
+
+    zero = imu("imu_zero")
+    fitted = imu("imu_fit")
+    if zero["validRotation"] != 898 or fitted["validRotation"] != 898:
+        raise SystemExit("IMU rotation is not valid on 898 pairs")
+    document = {
+        "recording": "20261119_073137",
+        "pairCount": 900,
+        "sourceFrames": [int(row["source_frame"]) for row in reference],
+        "targetFrames": [int(row["target_frame"]) for row in reference],
+        "t0Ns": [row["t0_ns"] for row in reference],
+        "t1Ns": [row["t1_ns"] for row in reference],
+        "methods": methods,
+        "imuZero": zero,
+        "imuFitted": fitted,
+    }
+    destination = PUBLIC / "data" / "frame-pairs-20261119.json"
+    destination.write_text(json.dumps(document) + "\n")
+    return {"file": "data/frame-pairs-20261119.json", "sha256": sha256(destination), "pairCount": 900}
+
+
+def export_combined_motion() -> dict[str, object]:
+    source = REPO / "out/analysis/rgbd/combined_rerun/20260926_155419/pairs.json"
+    document = json.loads(source.read_text())
+    if document["pairCount"] != 30 or document["sourceFrames"] != [
+        0, 2, 4, 6, 7, 9, 11, 13, 15, 17, 19, 20, 22, 24, 26, 28, 30, 32, 34, 35, 37, 39, 41, 43, 45, 47, 48, 50, 52, 54,
+    ]:
+        raise SystemExit("combined rerun is not the 30 picked source frames")
+    posed = {method["id"]: method["posed"] for method in document["methods"]}
+    if posed != {"orb": 30, "sift": 30, "hog": 0, "bfm": 30}:
+        raise SystemExit(f"combined pose counts are {posed}")
+    public = {
+        "recording": document["recording"],
+        "pairCount": 30,
+        "rerun": True,
+        "sourceFrames": document["sourceFrames"],
+        "motionXyzM": document["motionXyzM"],
+        "motionRpyDeg": document["motionRpyDeg"],
+        "truth": document["truth"],
+        "coordinateFrame": document["coordinateFrame"],
+        "methods": document["methods"],
+        "provenance": {
+            "cell": "out/simulation/combined_rerun/20260926_155419/combined",
+            "solver": document["provenance"]["solver"],
+            "depth": document["provenance"]["depth"],
+            "note": "Regenerated from the 155419 extract. The report PNGs are the original figures.",
+        },
+    }
+    destination = PUBLIC / "data" / "combined-motion-20260926.json"
+    destination.write_text(json.dumps(public) + "\n")
+    return {"file": "data/combined-motion-20260926.json", "sha256": sha256(destination), "pairCount": 30, "posed": posed}
+
+
+def _rounded_sample(frame: str, timestamp: str, x: str, y: str, z: str) -> dict[str, object]:
+    return {
+        "frame": int(frame),
+        "timestampNs": timestamp,
+        "x": round(float(x), 6),
+        "y": round(float(y), 6),
+        "z": round(float(z), 6),
+    }
+
+
+def export_sfm_recordings() -> dict[str, object]:
+    world = json.loads((REPO / "out/analysis/sfm/20261119_073137/world/world_frame.json").read_text())
+    basis = json.loads((REPO / "out/analysis/visual_inertial/dual_imu/20261119_073137/world_frame.json").read_text())
+    if world["format"] != "grassvio-world-frame-v1" or world["reference"]["frame"] != 2:
+        raise SystemExit("073137 world frame is not the verified frame-2 export")
+    if world["scale"]["applied_again"] or abs(world["scale"]["coefficient_m_per_unit"] - 0.28425320957439104) > 1e-12:
+        raise SystemExit("073137 scale was not applied once at 0.28425320957439104")
+    with (REPO / "out/analysis/sfm/20261119_073137/world/sfm_world.csv").open(newline="") as handle:
+        walk_rows = [
+            _rounded_sample(row["frame"], row["timestamp_ns"], row["world_x_m"], row["world_y_m"], row["world_z_m"])
+            for row in csv.DictReader(handle)
+        ]
+    if len(walk_rows) != 38 or walk_rows[0]["frame"] != 0 or walk_rows[-1]["frame"] != 900:
+        raise SystemExit("073137 registered span is not 38 views from frame 0 to 900")
+    anchor = next(row for row in walk_rows if row["frame"] == 2)
+    if anchor["timestampNs"] != "1795091497419595703":
+        raise SystemExit("073137 anchor timestamp does not match the world sidecar")
+    stored = basis["gravity_provenance"]["stored_metadata"]
+    walk = {
+        "id": "20261119_073137",
+        "color": "#1665a3",
+        "coordinateFrame": "grassvio-world-frame-v1",
+        "origin": "Origin is the ground under the frame-2 camera. z is up.",
+        "yaw": "x is that camera’s horizontal heading. y is left.",
+        "groundDefined": True,
+        "anchorFrame": 2,
+        "anchorTimestampNs": "1795091497419595703",
+        "registered": 38,
+        "firstFrame": 0,
+        "lastFrame": 900,
+        "scaleMPerUnit": world["scale"]["coefficient_m_per_unit"],
+        "gravity": (
+            f"Gravity is IMU rest, same body axes, anchor inside the rest. "
+            f"Accel magnitude {stored['accel_magnitude_m_s2']:.4f} m/s^2."
+        ),
+        "samples": walk_rows,
+    }
+    others = []
+    for recording, color in (("20261119_074041", "#b45c32"), ("20261119_074200", "#2f6b4f")):
+        folder = REPO / "out/analysis/sfm" / recording / "gravity_world"
+        meta_path = folder / "gravity_frame.json"
+        if not meta_path.is_file():
+            raise SystemExit(f"{recording} has no gravity_world export")
+        meta = json.loads(meta_path.read_text())
+        if meta["format"] != "recording-gravity-frame-v1" or meta["ground_z0"] or meta["shared_origin_with_other_recordings"]:
+            raise SystemExit(f"{recording} is not an independent gravity frame")
+        if not meta["scale"]["usable"] or meta["scale"]["applied_again"]:
+            raise SystemExit(f"{recording} metric scale is not usable once")
+        with (folder / "sfm_gravity.csv").open(newline="") as handle:
+            samples = [
+                _rounded_sample(row["frame"], row["timestamp_ns"], row["x_m"], row["y_m"], row["z_m"])
+                for row in csv.DictReader(handle)
+            ]
+        if len(samples) != meta["registered"]:
+            raise SystemExit(f"{recording} sample count does not match the gravity document")
+        origin = next(row for row in samples if row["frame"] == meta["anchor_frame"])
+        if abs(origin["x"]) > 1e-4 or abs(origin["y"]) > 1e-4 or abs(origin["z"]) > 1e-4:
+            raise SystemExit(f"{recording} anchor is not at the origin")
+        if str(origin["timestampNs"]) != str(meta["anchor_timestamp_ns"]):
+            raise SystemExit(f"{recording} anchor timestamp disagrees with the CSV")
+        gravity = meta["gravity"]
+        others.append(
+            {
+                "id": recording,
+                "color": color,
+                "coordinateFrame": meta["format"],
+                "origin": "Origin is the anchor camera. Ground height was not measured.",
+                "yaw": "Heading is this camera’s own horizontal heading.",
+                "groundDefined": False,
+                "anchorFrame": meta["anchor_frame"],
+                "anchorTimestampNs": str(meta["anchor_timestamp_ns"]),
+                "registered": meta["registered"],
+                "firstFrame": meta["first_frame"],
+                "lastFrame": meta["last_frame"],
+                "scaleMPerUnit": meta["scale"]["coefficient_m_per_unit"],
+                "gravity": (
+                    f"Gravity source {gravity['source']}, same body axes {gravity['same_body_axes']}. "
+                    f"Anchor minus rest start {gravity['anchor_minus_rest_start_s']:.4f} s. "
+                    f"Half-period direction change {gravity['half_period_direction_deg']:.4f}°. "
+                    f"Accel magnitude {gravity['accel_magnitude_m_s2']:.4f} m/s^2."
+                ),
+                "samples": samples,
+            }
+        )
+    document = {
+        "sharedOrigin": False,
+        "note": (
+            "073137 uses the verified ground-origin world. 074041 and 074200 each use their own "
+            "gravity frame. Anchor-relative view subtracts each anchor and does not share a lawn."
+        ),
+        "recordings": [walk, *others],
+    }
+    destination = PUBLIC / "data" / "sfm-recordings.json"
+    destination.write_text(json.dumps(document) + "\n")
+    return {
+        "file": "data/sfm-recordings.json",
+        "sha256": sha256(destination),
+        "recordings": [
+            {"id": item["id"], "registered": item["registered"], "anchorFrame": item["anchorFrame"]}
+            for item in document["recordings"]
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Evidence expansion: filter conditions, discussion evidence, lighting,
+# mixed corruption, per-recording descriptors, zero-velocity IMU, dataset index.
+# ---------------------------------------------------------------------------
+
+JOINT = "out/analysis/rgbd/reliability/joint_search/joint-8b97b9a71985/full"
+JOINT_RECORDINGS = ("20260926_102608b", "20260926_155419", "20261007_075947")
+FILTER_METHODS = (
+    ("unfiltered", "Unfiltered", "Every candidate match is kept."),
+    ("sobol-0218", "Selected filter", "Policy sobol-0218, chosen by the joint weight search."),
+    (
+        "existing-score-0.70",
+        "Earlier score at 0.70",
+        "The published two-frame score with a 0.70 threshold and a neutral time term.",
+    ),
+)
+LIGHTING = "out/analysis/rgbd/method/lighting/full"
+LIGHTING_SIM = "out/simulation/rgbd/lighting/full"
+SHADOW_RECORDING = "20261106_085611"
+SHADOW_FRAMES = (75, 88, 165)
+
+
+def _write_json(name: str, document: object) -> Path:
+    destination = PUBLIC / "data" / name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(document) + "\n")
+    return destination
+
+
+def _write_jpeg(target: str, image: np.ndarray, quality: int = 86) -> str:
+    destination = PUBLIC / target
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(destination), image, [cv2.IMWRITE_JPEG_QUALITY, quality]):
+        raise SystemExit(f"could not write {target}")
+    return target
+
+
+def _no_local_paths(document: object, label: str) -> None:
+    text = json.dumps(document)
+    for needle in ("/Users/", "\\Users\\", ".db3", "source_path"):
+        if needle in text:
+            raise SystemExit(f"{label} would publish {needle}")
+
+
+def export_wind_conditions() -> dict[str, object]:
+    """Three recordings, primary and scattered contamination, 121 views, true prior."""
+    stage = REPO / JOINT
+    config = json.loads((REPO / "data/experiments/reliability_joint_search.json").read_text())
+    scattered = next(item for item in config["contrasts"] if item["name"] == "scattered")
+    definitions = {"primary": config["primary"], "scattered": scattered}
+    for name, item in definitions.items():
+        if (item["fraction"], item["magnitude_px"], item["injection_seed"]) != (0.65, 3.0, 11):
+            raise SystemExit(f"{name} is not 65% at 3 px, seed 11")
+    wanted = {method for method, _, _ in FILTER_METHODS}
+
+    def chosen(row: dict[str, str]) -> bool:
+        return (
+            row["view_count"] == "121"
+            and float(row["prior_deg"]) == 0.0
+            and row["condition"] in definitions
+            and row["method"] in wanted
+            and row["recording"] in JOINT_RECORDINGS
+        )
+
+    cases = {
+        (row["recording"], row["condition"], row["method"]): row
+        for row in _read_csv(stage / "cases.csv")
+        if chosen(row)
+    }
+    if len(cases) != 18:
+        raise SystemExit(f"expected 18 full-path cases, found {len(cases)}")
+    reached: dict[tuple[str, str, str], int] = {key: 0 for key in cases}
+    scheduled: dict[tuple[str, str, str], int] = {key: 0 for key in cases}
+    for row in _read_csv(stage / "frames.csv"):
+        if not chosen(row):
+            continue
+        key = (row["recording"], row["condition"], row["method"])
+        scheduled[key] += 1
+        reached[key] += row["reached"] == "yes"
+    rows = []
+    for recording in JOINT_RECORDINGS:
+        for condition in definitions:
+            for method, _, _ in FILTER_METHODS:
+                key = (recording, condition, method)
+                case = cases[key]
+                complete = case["complete"] == "yes"
+                if scheduled[key] != 121:
+                    raise SystemExit(f"{key} is not a 121-view path")
+                if complete != (reached[key] == 121):
+                    raise SystemExit(f"{key} completion disagrees with the frame table")
+                rmse = blank(case["position_rmse_m"])
+                if complete == (rmse is None):
+                    raise SystemExit(f"{key} has an RMSE that does not match its status")
+                rows.append(
+                    {
+                        "recording": recording,
+                        "condition": condition,
+                        "method": method,
+                        "complete": complete,
+                        "reachedFrames": reached[key],
+                        "viewCount": 121,
+                        "positionRmseMm": None if rmse is None else round(rmse * 1000.0, 4),
+                        "keptFraction": round(float(case["kept_fraction"]), 4),
+                    }
+                )
+    index = {(row["recording"], row["condition"], row["method"]): row for row in rows}
+    expected = {
+        ("20260926_102608b", "primary", "unfiltered"): 468.6122,
+        ("20260926_102608b", "primary", "sobol-0218"): 0.5901,
+        ("20260926_155419", "primary", "unfiltered"): 148.0233,
+        ("20260926_155419", "primary", "sobol-0218"): 0.5539,
+        ("20261007_075947", "primary", "unfiltered"): 446.1391,
+        ("20261007_075947", "primary", "sobol-0218"): 0.3424,
+    }
+    for key, value in expected.items():
+        _close(float(index[key]["positionRmseMm"]), value, f"{key} RMSE")  # type: ignore[arg-type]
+    for recording in JOINT_RECORDINGS:
+        stopped = index[(recording, "scattered", "sobol-0218")]
+        if stopped["complete"] or stopped["reachedFrames"] != 1:
+            raise SystemExit(f"{recording} scattered selected filter did not stop at frame 0")
+        for control in ("unfiltered", "existing-score-0.70"):
+            if not index[(recording, "scattered", control)]["complete"]:
+                raise SystemExit(f"{recording} scattered {control} did not complete")
+    document = {
+        "experimentId": "joint-8b97b9a71985",
+        "viewCount": 121,
+        "priorDeg": 0,
+        "priorNote": "The 0 degree prior is the true relative pose from the simulated route. The degrees are a rotation error added to it.",
+        "metric": (
+            "Full-path position RMSE: root mean square of the camera-center error on frames 1 to 120. "
+            "It is reported only when the run reaches frame 120."
+        ),
+        "keptFraction": "Share of candidate matches the method passed to the pose step, over the run.",
+        "conditions": [
+            {
+                "id": name,
+                "label": name.capitalize(),
+                "pattern": item["pattern"],
+                "fraction": item["fraction"],
+                "offsetPx": item["magnitude_px"],
+                "seed": item["injection_seed"],
+            }
+            for name, item in definitions.items()
+        ],
+        "methods": [{"id": method, "label": label, "note": note} for method, label, note in FILTER_METHODS],
+        "recordings": list(JOINT_RECORDINGS),
+        "rows": rows,
+        "sources": [f"{JOINT}/cases.csv", f"{JOINT}/frames.csv", "data/experiments/reliability_joint_search.json"],
+    }
+    destination = _write_json("wind-conditions.json", document)
+    return {"file": "data/wind-conditions.json", "sha256": sha256(destination), "rows": len(rows)}
+
+
+def export_discussion_evidence() -> dict[str, object]:
+    """Balanced-wind random baseline and the development outcome counts."""
+    stage = REPO / "out/analysis/rgbd/reliability/balanced_wind/balanced-wind-20261201-full-v1"
+    summary = {
+        row["method"]: row for row in _read_csv(stage / "wind_summary.csv") if row["cohort"] == "new_source"
+    }
+    decision = json.loads((stage / "decision.json").read_text())
+    manifest = json.loads((stage / "manifest.json").read_text())
+    if decision["state"] != "frozen" or decision["run_id"] != "balanced-wind-20261201-full-v1":
+        raise SystemExit("balanced-wind decision is not the frozen full run")
+    recordings = [item["recording"] for item in manifest["planned_evaluation"] if item["cohort"] == "new_source"]
+    patterns = [name for name in manifest["config"]["condition_overrides"] if name != "clean"]
+    priors = manifest["config"]["priors_deg"]
+    seeds = manifest["config"]["random_seeds"]
+    cells = len(recordings) * len(patterns) * len(priors)
+    labels = (
+        ("A", "Policy A", "Weights searched on coherent wind only."),
+        ("B", "Policy B", "Weights searched on coherent, local, scattered, and mixed wind."),
+        ("unfiltered", "Unfiltered", "Every candidate match is kept."),
+        ("random", "Random", "Keeps a random 90% of scorable matches, the same budget as A and B. Five seeds per condition."),
+    )
+    expected = {"A": 42.06, "B": 41.94, "unfiltered": 44.40, "random": 39.78}
+    methods = []
+    for name, label, note in labels:
+        row = summary[name]
+        paths = int(row["paths"])
+        if int(row["cells"]) != cells or int(row["position_cells"]) != cells:
+            raise SystemExit(f"balanced wind {name} is not {cells} conditions")
+        if int(row["complete_paths"]) != paths:
+            raise SystemExit(f"balanced wind {name} has incomplete paths")
+        if paths != cells * (len(seeds) if name == "random" else 1):
+            raise SystemExit(f"balanced wind {name} has {paths} paths")
+        value = float(row["mean_position_rmse_mm"])
+        if abs(value - expected[name]) > 0.005:
+            raise SystemExit(f"balanced wind {name} mean is {value}")
+        methods.append(
+            {
+                "id": name,
+                "label": label,
+                "note": note,
+                "conditions": cells,
+                "paths": paths,
+                "completePaths": int(row["complete_paths"]),
+                "meanPositionRmseMm": round(value, 4),
+            }
+        )
+    by_pattern: dict[str, dict[str, list[float]]] = {name: {} for name in patterns}
+    for row in _read_csv(stage / "by_condition.csv"):
+        if row["cohort"] != "new_source" or row["condition"] not in by_pattern or row["method"] not in expected:
+            continue
+        by_pattern[row["condition"]].setdefault(row["method"], []).append(float(row["mean_position_rmse_mm"]))
+    pattern_rows = []
+    for name in patterns:
+        values = by_pattern[name]
+        if any(len(values[method]) != len(priors) for method in expected):
+            raise SystemExit(f"balanced wind pattern {name} is missing a prior")
+        pattern_rows.append(
+            {
+                "pattern": name,
+                "conditions": len(recordings) * len(priors),
+                "meanPositionRmseMm": {method: round(sum(values[method]) / len(priors), 4) for method in expected},
+            }
+        )
+    for method, value in expected.items():
+        mean = sum(row["meanPositionRmseMm"][method] for row in pattern_rows) / len(pattern_rows)  # type: ignore[index]
+        if abs(mean - value) > 0.005:
+            raise SystemExit(f"balanced wind {method} pattern means do not rebuild {value}")
+    no_prior = [
+        method
+        for method in expected
+        if all(abs(values[method][0] - values[method][1]) < 1e-9 for values in by_pattern.values())
+    ]
+    selection = {
+        name: {
+            "policyId": decision["selections"][name]["policy"]["policy_id"],
+            "trainedOn": decision["selections"][name]["training_conditions"],
+            "qualification": decision["selections"][name]["qualification"],
+            "reason": decision["selections"][name]["selection_reason"],
+        }
+        for name in ("A", "B")
+    }
+    if any(item["qualification"] != "exploratory" for item in selection.values()):
+        raise SystemExit("balanced-wind policies are no longer exploratory")
+
+    development_stage = REPO / "out/analysis/rgbd/reliability/trajectory/main-7472b7199eb3"
+    cases = _read_csv(development_stage / "summary.csv")
+    outcomes = {name: sum(row["outcome"] == name for row in cases) for name in ("improved", "unchanged", "degraded")}
+    if len(cases) != 180 or outcomes != {"improved": 70, "unchanged": 14, "degraded": 96}:
+        raise SystemExit(f"development outcomes are {len(cases)} cases, {outcomes}")
+    if any(row["filtered_complete"] != "yes" or row["unfiltered_complete"] != "yes" for row in cases):
+        raise SystemExit("a development case is incomplete")
+    overall = next(row for row in _read_csv(development_stage / "retention_summary.csv") if row["wind"] == "")
+    biases = sorted({float(row["bias_deg"]) for row in cases})
+    sweep_stage = REPO / "out/analysis/rgbd/reliability/trajectory/retention-39dd42eac939"
+    levels = [
+        {
+            "retention": round(float(row["retention"]), 2),
+            "cases": int(row["cases"]),
+            "improved": int(row["improved"]),
+            "unchanged": int(row["unchanged"]),
+            "degraded": int(row["degraded"]),
+            "medianPositionDeltaMm": round(float(row["median_position_delta_m"]) * 1000.0, 4),
+        }
+        for row in _read_csv(sweep_stage / "retention_summary.csv")
+        if row["wind"] == ""
+    ]
+    totals = {name: sum(level[name] for level in levels) for name in ("cases", "improved", "unchanged", "degraded")}
+    if totals != {"cases": 900, "improved": 281, "unchanged": 230, "degraded": 389}:
+        raise SystemExit(f"retention sweep totals are {totals}")
+    document = {
+        "balancedWind": {
+            "runId": decision["run_id"],
+            "cohort": "new_source",
+            "recordings": recordings,
+            "patterns": patterns,
+            "priorsDeg": priors,
+            "conditions": cells,
+            "frames": manifest["budget"]["frames"],
+            "retain": manifest["config"]["retain"],
+            "randomSeeds": seeds,
+            "metric": (
+                "Mean full-path position RMSE in millimeters. Each condition is one recording, one wind "
+                "pattern, and one prior. Random is first averaged over its five seeds inside a condition."
+            ),
+            "methods": methods,
+            "byPattern": pattern_rows,
+            "priorIndependent": no_prior,
+            "selection": selection,
+            "sources": [
+                rel(stage / "wind_summary.csv"),
+                rel(stage / "by_condition.csv"),
+                rel(stage / "decision.json"),
+            ],
+        },
+        "developmentCases": {
+            "runId": "main-7472b7199eb3",
+            "cases": len(cases),
+            "sequences": int(overall["sequences"]),
+            "biasesDeg": biases,
+            "recordings": sorted({row["recording"] for row in cases}),
+            "motions": sorted({row["motion"] for row in cases}),
+            "winds": sorted({row["wind"] for row in cases}),
+            "framesPerPath": int(cases[0]["frame_count"]),
+            "retention": round(float(cases[0]["retention"]), 2),
+            "outcomes": {**outcomes, "incomplete": 0},
+            "medianPositionDeltaMm": round(float(overall["median_position_delta_m"]) * 1000.0, 4),
+            "metric": (
+                "Each case compares the filtered and unfiltered median of the per-frame position error "
+                "over the whole path, frame 0 excluded. Both paths must reach the last frame."
+            ),
+            "sources": [rel(development_stage / "summary.csv"), rel(development_stage / "retention_summary.csv")],
+        },
+        "retentionSweep": {
+            "runId": "retention-39dd42eac939",
+            **totals,
+            "levels": levels,
+            "sources": [rel(sweep_stage / "retention_summary.csv")],
+        },
+    }
+    destination = _write_json("discussion-evidence.json", document)
+    return {
+        "file": "data/discussion-evidence.json",
+        "sha256": sha256(destination),
+        "balancedWindConditions": cells,
+        "developmentCases": len(cases),
+        "retentionCases": totals["cases"],
+    }
+
+
+def export_lighting_real() -> dict[str, object]:
+    """Fixed-camera frames of one reviewed moving-shadow segment."""
+    labels = REPO / "data/recording_labels/segments.csv"
+    segment = next(
+        row
+        for row in _read_csv(labels)
+        if row["recording"] == SHADOW_RECORDING and row["lighting_cause"] == "shadow_passing"
+    )
+    if (segment["start_frame"], segment["end_frame"]) != ("47", "357"):
+        raise SystemExit("the 085611 shadow segment is not f47-357")
+    if (segment["camera_motion"], segment["wind"], segment["review_state"]) != (
+        "stationary",
+        "no_visible_wind",
+        "reviewed",
+    ):
+        raise SystemExit("the 085611 shadow segment is not a reviewed fixed-camera, no-wind segment")
+    exposure = next(
+        row
+        for row in _read_csv(labels)
+        if row["recording"] == "20261106_084852" and row["lighting_cause"] == "global_brightness"
+    )
+    folder = REPO / "out/extract" / SHADOW_RECORDING
+    stamps = {int(row["index"]): row for row in _read_csv(folder / "rgb_timestamps.csv")}
+    first_ns = int(stamps[0]["global_timestamp_ns"])
+    # The label names the region on a 3-row, 4-column grid: rows 2-3, columns 1-2.
+    region = {"x": 0.0, "y": 1.0 / 3.0, "width": 0.5, "height": 2.0 / 3.0}
+
+    def gray(frame: int) -> np.ndarray:
+        image = cv2.imread(str(folder / "rgb" / stamps[frame]["filename"]), cv2.IMREAD_GRAYSCALE)
+        if image is None:
+            raise SystemExit(f"missing {SHADOW_RECORDING} frame {frame}")
+        return image
+
+    def inside(image: np.ndarray) -> float:
+        height, width = image.shape[:2]
+        return float(image[int(height * region["y"]) :, : int(width * region["width"])].mean())
+
+    reference = gray(SHADOW_FRAMES[0])
+    frames = []
+    hashes = []
+    for frame in SHADOW_FRAMES:
+        source = folder / "rgb" / stamps[frame]["filename"]
+        color = cv2.imread(str(source), cv2.IMREAD_COLOR)
+        if color is None or color.shape[:2] != (480, 640):
+            raise SystemExit(f"{SHADOW_RECORDING} frame {frame} is not 640x480")
+        image = _write_jpeg(f"media/lighting/real-085611-f{frame:03d}.jpg", color)
+        entry: dict[str, object] = {
+            "frame": frame,
+            "timeS": round((int(stamps[frame]["global_timestamp_ns"]) - first_ns) / 1e9, 3),
+            "image": image,
+            "meanGray": round(float(gray(frame).mean()), 2),
+            "regionMeanGray": round(inside(gray(frame)), 2),
+        }
+        if frame != SHADOW_FRAMES[0]:
+            difference = cv2.convertScaleAbs(cv2.absdiff(gray(frame), reference), alpha=4.0)
+            entry["difference"] = _write_jpeg(f"media/lighting/real-085611-f{frame:03d}-diff.jpg", difference, 80)
+        frames.append(entry)
+        hashes.append({"source": rel(source), "publicPath": image, "sha256": sha256(source)})
+    series = [
+        {"frame": frame, "meanGray": round(float(gray(frame).mean()), 2), "regionMeanGray": round(inside(gray(frame)), 2)}
+        for frame in sorted(stamps)
+    ]
+    by_frame = {entry["frame"]: entry for entry in frames}
+    if not by_frame[75]["regionMeanGray"] > by_frame[88]["regionMeanGray"] > by_frame[165]["regionMeanGray"]:  # type: ignore[operator]
+        raise SystemExit("the marked region does not darken from f75 to f88 to f165")
+    document = {
+        "recording": SHADOW_RECORDING,
+        "frameSize": [640, 480],
+        "segment": {
+            "startFrame": int(segment["start_frame"]),
+            "endFrame": int(segment["end_frame"]),
+            "startS": float(segment["start_s"]),
+            "endS": float(segment["end_s"]),
+            "camera": segment["camera_detail"],
+            "wind": segment["wind"],
+            "lighting": segment["lighting"],
+            "cause": segment["lighting_cause"],
+            "reviewState": segment["review_state"],
+            "evidence": segment["evidence"],
+        },
+        "labelBasis": "Labels are a manual review of the images. They are not a light measurement.",
+        "region": {**region, "definition": "Rows 2-3, columns 1-2 of the reviewer's 3 by 4 grid: the lower left."},
+        "frames": frames,
+        "differenceNote": "Absolute gray difference from f75, multiplied by 4.",
+        "brightness": {
+            "definition": "Mean 8-bit gray level, whole frame and marked region, computed by the export script.",
+            "series": series,
+        },
+        "exposureExample": {
+            "recording": exposure["recording"],
+            "startFrame": int(exposure["start_frame"]),
+            "endFrame": int(exposure["end_frame"]),
+            "cause": exposure["lighting_cause"],
+            "evidence": exposure["evidence"],
+        },
+        "sources": [rel(labels), f"out/extract/{SHADOW_RECORDING}/rgb/"],
+        "files": hashes,
+    }
+    _no_local_paths(document, "lighting-real.json")
+    destination = _write_json("lighting-real.json", document)
+    return {"file": "data/lighting-real.json", "sha256": sha256(destination), "frames": list(SHADOW_FRAMES)}
+
+
+def export_lighting_eval() -> dict[str, object]:
+    """Controlled photometric perturbation: one demo pair and the four-descriptor scores."""
+    stage = REPO / LIGHTING
+    manifest = json.loads((stage / "manifest.json").read_text())
+    verification = json.loads((stage / "verification.json").read_text())
+    if manifest["profile"] != "full" or manifest["recordings"] != list(JOINT_RECORDINGS):
+        raise SystemExit("lighting evaluation is not the full three-recording profile")
+    conditions = [item["name"] for item in manifest["conditions"]]
+    if conditions != ["clean", "global_dimming", "soft_shadow", "hard_shadow"]:
+        raise SystemExit(f"lighting conditions are {conditions}")
+    for recording, check in verification.items():
+        for name, flags in check["conditions"].items():
+            if not (
+                flags["shared_files_identical"]
+                and flags["pose_and_homography_identical"]
+                and flags["target_equals_clean_warp_plus_setting"]
+            ):
+                raise SystemExit(f"lighting geometry check failed for {recording} {name}")
+    pairs = _read_csv(stage / "pairs.csv")
+    if len(pairs) != len(JOINT_RECORDINGS) * 10 * len(conditions) * len(METHODS):
+        raise SystemExit(f"lighting pairs table has {len(pairs)} rows")
+    keys = {
+        condition: sorted((row["recording"], int(row["source_frame"]), row["method"]) for row in pairs if row["condition"] == condition)
+        for condition in conditions
+    }
+    if any(keys[condition] != keys["clean"] for condition in conditions):
+        raise SystemExit("lighting conditions do not share the same source frames")
+    for code, digest in manifest["code_sha256"].items():
+        if code.startswith("src/channels/rgbd/simulation/") and sha256(REPO / code) != digest:
+            raise SystemExit(f"{code} changed after the lighting evaluation")
+
+    def number(text: str) -> float | None:
+        return None if text == "" else round(float(text), 6)
+
+    summary = [
+        {
+            "scope": row["scope"],
+            "condition": row["condition"],
+            "method": row["method"],
+            "pairs": int(row["pairs"]),
+            "meanRepeatability": number(row["mean_repeatability"]),
+            "meanPrecision": number(row["mean_precision"]),
+            "meanSelectedPrecision": number(row["mean_selected_precision"]),
+            "precisionChange": number(row["precision_change"]),
+            "precisionChangeLow": number(row["precision_change_low"]),
+            "precisionChangeHigh": number(row["precision_change_high"]),
+            "poseAttempted": int(row["pose_attempted"]),
+            "poseReturned": int(row["pose_returned"]),
+            "medianRotationErrorDeg": number(row["median_rotation_error_deg"]),
+            "medianTranslationErrorM": number(row["median_translation_error_m"]),
+        }
+        for row in _read_csv(stage / "summary.csv")
+    ]
+    for row in summary:
+        returned = sum(
+            item["pose_returned"] == "yes"
+            for item in pairs
+            if item["condition"] == row["condition"]
+            and item["method"] == row["method"]
+            and (row["scope"] == "pooled" or item["recording"] == row["scope"])
+        )
+        if returned != row["poseReturned"]:
+            raise SystemExit(f"lighting pose count drifted for {row['scope']} {row['condition']} {row['method']}")
+        if (row["poseReturned"] == 0) != (row["medianRotationErrorDeg"] is None):
+            raise SystemExit("a lighting pose error is reported without a pose")
+    shares = [
+        {
+            "recording": row["recording"],
+            "condition": row["condition"],
+            "method": row["method"],
+            "pairs": int(row["pairs"]),
+            "regionShareOfValidArea": number(row["region_share_of_valid_area"]),
+            "cleanShareInRegion": number(row["clean_share_in_region"]),
+            "conditionShareInRegion": number(row["condition_share_in_region"]),
+        }
+        for row in _read_csv(stage / "detection_share.csv")
+    ]
+
+    demo_recording, demo_order = "20260926_102608b", 5
+    demo_frame = manifest["source_frames"][demo_recording][demo_order]
+    hashes = []
+    demo_conditions = []
+    source_image = ""
+    for item in manifest["conditions"]:
+        cell = REPO / LIGHTING_SIM / demo_recording / item["name"] / "combined"
+        truth = json.loads((cell / "simulation_ground_truth.json").read_text())
+        target = truth[2 * demo_order + 1]
+        if target["source"] or target["source_frame"] != demo_frame or target["photometric"] != item["photometric"]:
+            raise SystemExit(f"lighting demo frame is not source frame {demo_frame} in {item['name']}")
+        if item["name"] == "clean":
+            source_path = cell / "rgb" / f"{2 * demo_order:06d}.png"
+            source_image = _write_jpeg("media/lighting/sim-source.jpg", cv2.imread(str(source_path), cv2.IMREAD_COLOR))
+            hashes.append({"source": rel(source_path), "publicPath": source_image, "sha256": sha256(source_path)})
+        target_path = cell / "rgb" / f"{2 * demo_order + 1:06d}.png"
+        image = _write_jpeg(f"media/lighting/sim-{item['name'].replace('_', '-')}.jpg", cv2.imread(str(target_path), cv2.IMREAD_COLOR))
+        hashes.append({"source": rel(target_path), "publicPath": image, "sha256": sha256(target_path)})
+        check = verification[demo_recording]["conditions"][item["name"]]
+        demo_conditions.append(
+            {
+                "id": item["name"],
+                "label": item["label"],
+                "image": image,
+                "photometric": item["photometric"],
+                "flags": " ".join(item["flags"]),
+                "meanIntensityRatio": check["mean_intensity_ratio_to_clean"],
+                "changedFractionOfValidPixels": check["mean_changed_fraction_of_valid_pixels"],
+            }
+        )
+    shutil.copy2(stage / "pairs.csv", PUBLIC / "data" / "lighting-eval-pairs.csv")
+    document = {
+        "kind": "Small simulated evaluation. A controlled photometric perturbation, not a calibrated light model.",
+        "motion": manifest["motion"],
+        "heightM": manifest["height_m"],
+        "demo": {
+            "recording": demo_recording,
+            "sourceFrame": demo_frame,
+            "source": source_image,
+            "conditions": demo_conditions,
+            "note": "The perturbation is applied to the warped target RGB only, inside the valid mask.",
+        },
+        "evaluation": {
+            "recordings": manifest["recordings"],
+            "sourceFrames": manifest["source_frames"],
+            "frameRule": manifest["frame_rule"],
+            "pairsPerRecording": 10,
+            "methods": list(METHODS),
+            "conditions": [
+                {"id": item["name"], "label": item["label"], "photometric": item["photometric"]}
+                for item in manifest["conditions"]
+            ],
+            "scoring": manifest["scoring"],
+            "bootstrap": manifest["bootstrap"],
+            "verification": verification,
+            "summary": summary,
+            "detectionShare": shares,
+            "command": manifest["command"],
+            "versions": manifest["versions"],
+            "codeSha256": manifest["code_sha256"],
+        },
+        "limits": [
+            "Soft and hard shadows differ in gain, centre, radius, and edge, so their gap is not an edge effect.",
+            "HOG returns no pose on this combined motion in any condition, clean included, so its pose row cannot show a lighting effect.",
+            "The lawn is a rigid plane. Leaf transmission, three-dimensional shadows, and colour shifts are not modelled.",
+            "Thirty pairs from three recordings. Frames inside one recording are not independent.",
+        ],
+        "sources": [
+            f"{LIGHTING}/summary.csv",
+            f"{LIGHTING}/pairs.csv",
+            f"{LIGHTING}/detection_share.csv",
+            f"{LIGHTING}/verification.json",
+            f"{LIGHTING}/manifest.json",
+            "scripts/analysis/rgbd/lighting_eval.py",
+        ],
+        "files": hashes,
+    }
+    _no_local_paths(document, "lighting-eval.json")
+    destination = _write_json("lighting-eval.json", document)
+    return {
+        "file": "data/lighting-eval.json",
+        "sha256": sha256(destination),
+        "pairsTable": "data/lighting-eval-pairs.csv",
+        "pairsTableSha256": sha256(stage / "pairs.csv"),
+        "pairs": len(pairs),
+        "poseReturnedPooled": {
+            f"{row['condition']}/{row['method']}": f"{row['poseReturned']}/{row['poseAttempted']}"
+            for row in summary
+            if row["scope"] == "pooled"
+        },
+    }
+
+
+def export_mixed_corruption() -> dict[str, object]:
+    stage = REPO / "out/analysis/rgbd/reliability/mixed_corruption/full-60cdbc9a9555"
+    manifest = json.loads((stage / "manifest.json").read_text())
+    verification = json.loads((stage / "verification.json").read_text())
+    if manifest["policy"]["policy_id"] != "sobol-0218" or manifest["methods"] != ["unfiltered", "full", "residual-only"]:
+        raise SystemExit("mixed corruption is not the sobol-0218 comparison")
+    rows = []
+    for row in _read_csv(stage / "summary.csv"):
+        complete = row["status"] == "complete"
+        rmse = blank(row["position_rmse_m"])
+        if complete == (rmse is None) or complete != (row["reached_frames"] == row["scheduled_frames"]):
+            raise SystemExit(f"mixed corruption row {row['recording']} {row['method']} is inconsistent")
+        rows.append(
+            {
+                "recording": row["recording"],
+                "condition": row["condition"],
+                "priorDeg": float(row["prior_deg"]),
+                "method": row["method"],
+                "complete": complete,
+                "reachedFrames": int(row["reached_frames"]),
+                "scheduledFrames": int(row["scheduled_frames"]),
+                "firstFailedTargetFrame": None if row["first_failed_target_frame"] == "" else int(row["first_failed_target_frame"]),
+                "positionRmseMm": None if rmse is None else round(rmse * 1000.0, 4),
+            }
+        )
+    if len(rows) != 24:
+        raise SystemExit(f"mixed corruption has {len(rows)} rows")
+    index = {(row["recording"], row["condition"], row["priorDeg"], row["method"]): row for row in rows}
+    for (recording, method), value in {
+        ("20261030_174745", "unfiltered"): 47.9625,
+        ("20261106_085611", "unfiltered"): 41.9916,
+        ("20261030_174745", "full"): 1.6884,
+        ("20261106_085611", "full"): 2.0586,
+        ("20261030_174745", "residual-only"): 1.4880,
+        ("20261106_085611", "residual-only"): 1.4976,
+    }.items():
+        _close(float(index[(recording, "mixed", 0.0, method)]["positionRmseMm"]), value, f"mixed {recording} {method}")  # type: ignore[arg-type]
+    for row in rows:
+        if row["priorDeg"] == 1.0 and row["method"] != "unfiltered" and (row["complete"] or row["reachedFrames"] != 1):
+            raise SystemExit("a filtered 1 degree mixed-corruption run did not stop at frame 0")
+    injection = manifest["config"]["injection"]
+    document = {
+        "runId": manifest["run_id"],
+        "recordings": sorted({row["recording"] for row in rows}),
+        "trainingRecordings": manifest["decision_training_recordings"],
+        "frames": 121,
+        "methods": [
+            {"id": "unfiltered", "label": "Unfiltered", "note": "Every candidate match is kept."},
+            {"id": "full", "label": "Full score", "note": "Policy sobol-0218 with every searched cue."},
+            {"id": "residual-only", "label": "Residual only", "note": "The residual cue alone, same keep budget."},
+        ],
+        "mixed": {
+            "coherentFraction": injection["coherent_fraction"],
+            "localFraction": injection["local_fraction"],
+            "scatteredFraction": injection["scattered_fraction"],
+            "patchMaxPx": injection["patch_max_px"],
+            "scatteredPx": [injection["scattered_min_px"], injection["scattered_max_px"]],
+            "seed": injection["seed"],
+            "activeCounts": verification["injection_counts"],
+        },
+        "metric": (
+            "Full-path position RMSE: root mean square of the camera-center error after frame 0, "
+            "reported only when the run reaches the last scheduled frame."
+        ),
+        "priorNote": "The unfiltered path does not use the prior, so its 0 and 1 degree rows are the same run.",
+        "rows": rows,
+        "sources": [rel(stage / "summary.csv"), rel(stage / "manifest.json"), rel(stage / "verification.json")],
+    }
+    destination = _write_json("mixed-corruption.json", document)
+    return {"file": "data/mixed-corruption.json", "sha256": sha256(destination), "rows": len(rows)}
+
+
+def export_descriptor_recordings() -> dict[str, object]:
+    source = REPO / "report/data/precision_by_recording.csv"
+    rows = []
+    for row in _read_csv(source):
+        rows.append(
+            {
+                "recording": row["recording"],
+                "gyroDegPerS": float(row["gyro_deg_per_s"]),
+                "precision": {name: float(row[name]) for name in METHODS},
+                "low": {name: round(float(row[name]) - float(row[f"{name}_minus"]), 6) for name in METHODS},
+                "high": {name: round(float(row[name]) + float(row[f"{name}_plus"]), 6) for name in METHODS},
+            }
+        )
+    if len(rows) != 15:
+        raise SystemExit(f"per-recording precision has {len(rows)} recordings")
+    rates = [row["gyroDegPerS"] for row in rows]
+    if rates != sorted(rates):
+        raise SystemExit("per-recording precision is not ordered by gyro rate")
+    document = {
+        "recordings": len(rows),
+        "framesPerRecording": 30,
+        "motion": "one shared combined simulated motion",
+        "metric": "Correct-match fraction, counted before the ratio test and the planar-motion check.",
+        "interval": "Intervals resample the 30 frames inside each recording.",
+        "order": "Recordings run from the slowest median gyro rate to the fastest.",
+        "methods": list(METHODS),
+        "rows": rows,
+        "sources": [rel(source), "report/midterm.tex"],
+    }
+    destination = _write_json("descriptor-by-recording.json", document)
+    return {"file": "data/descriptor-by-recording.json", "sha256": sha256(destination), "recordings": len(rows)}
+
+
+def export_zero_velocity() -> dict[str, object]:
+    """The same walk integrated from zero initial velocity, beside the assisted IMU path."""
+    folder = REPO / "out/presentation/world_frame/20261119_073137"
+    side = _require_sidecar(folder / "world_frame.json")
+    labels = {
+        "imu_initial_v0": "IMU, zero initial velocity",
+        "imu_fitted_to_sift_rgbd": "IMU, RGB-D-assisted",
+        "sift_rgbd": "SIFT RGB-D",
+    }
+    grouped: dict[str, list[dict[str, str]]] = {name: [] for name in labels}
+    for row in _read_csv(folder / "trajectory_grassvio_world.csv"):
+        grouped[row["source"]].append(row)
+    stamps = [row["timestamp_ns"] for row in grouped["sift_rgbd"]]
+    series = []
+    for name, label in labels.items():
+        rows = grouped[name]
+        check = side["validation"]["series"][name]  # type: ignore[index]
+        if len(rows) != 899 or rows[0]["frame"] != "2" or rows[-1]["frame"] != "900":
+            raise SystemExit(f"{name} is not 899 samples from frame 2 to 900")
+        if [row["timestamp_ns"] for row in rows] != stamps:
+            raise SystemExit(f"{name} does not share the SIFT timestamps")
+        if any(row["coordinate_frame"] != "grassvio-world-frame-v1" for row in rows):
+            raise SystemExit(f"{name} is not in the walk world frame")
+        points = [(float(row["world_x_m"]), float(row["world_y_m"]), float(row["world_z_m"])) for row in rows]
+        if points[0] != (0.0, 0.0, 0.45454833222240476):
+            raise SystemExit(f"{name} does not start at the frame-2 anchor")
+        length = sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+        _close(length, check["path_length_m"], f"{name} path length")
+        _close(math.dist(points[0], points[-1]), check["endpoint_distance_m"], f"{name} endpoint distance")
+        series.append(
+            {
+                "id": name,
+                "label": label,
+                "count": len(rows),
+                "pathLengthM": round(length, 4),
+                "endpointDistanceM": round(math.dist(points[0], points[-1]), 4),
+                "heightRangeM": [round(min(p[2] for p in points), 4), round(max(p[2] for p in points), 4)],
+                "x": [round(p[0], 4) for p in points],
+                "y": [round(p[1], 4) for p in points],
+                "z": [round(p[2], 4) for p in points],
+            }
+        )
+    document = {
+        "recording": "20261119_073137",
+        "coordinateFrame": "grassvio-world-frame-v1",
+        "anchorFrame": 2,
+        "anchorTimestampNs": stamps[0],
+        "frames": [int(row["frame"]) for row in grouped["sift_rgbd"]],
+        "durationS": round((int(stamps[-1]) - int(stamps[0])) / 1e9, 3),
+        "shared": "All three series use the same 899 RGB timestamps and start at the frame-2 anchor.",
+        "series": series,
+        "sources": [rel(folder / "trajectory_grassvio_world.csv"), rel(folder / "world_frame.json")],
+    }
+    destination = _write_json("imu-zero-velocity-20261119.json", document)
+    return {
+        "file": "data/imu-zero-velocity-20261119.json",
+        "sha256": sha256(destination),
+        "endpointDistanceM": {item["id"]: item["endpointDistanceM"] for item in series},
+    }
+
+
+def export_dataset_index() -> dict[str, object]:
+    folder = REPO / "data/recording_labels"
+    recordings = _read_csv(folder / "recordings.csv")
+    segments = _read_csv(folder / "segments.csv")
+    per_recording: dict[str, int] = {}
+    for row in segments:
+        per_recording[row["recording"]] = per_recording.get(row["recording"], 0) + 1
+
+    def tally(rows: list[dict[str, str]], column: str) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for row in rows:
+            counts[row[column]] = counts.get(row[column], 0) + 1
+        return dict(sorted(counts.items(), key=lambda item: -item[1]))
+
+    days: dict[str, int] = {}
+    for row in recordings:
+        day = row["recording"].split("_")[0]
+        days[day] = days.get(day, 0) + 1
+    wind = tally(segments, "wind")
+    lighting = tally(segments, "lighting")
+    if (len(recordings), len(days), len(segments)) != (54, 6, 85):
+        raise SystemExit(f"labels are {len(recordings)} recordings, {len(days)} days, {len(segments)} segments")
+    if wind.get("visible_wind") != 10 or lighting.get("changing") != 14:
+        raise SystemExit(f"labels are {wind} and {lighting}")
+    document = {
+        "recordings": len(recordings),
+        "captureDays": [{"day": day, "recordings": count} for day, count in sorted(days.items())],
+        "segments": len(segments),
+        "recordingsWithSegments": len(per_recording),
+        "counts": {
+            "camera": tally(segments, "camera_motion"),
+            "wind": wind,
+            "lighting": lighting,
+            "lightingCause": tally([row for row in segments if row["lighting_cause"]], "lighting_cause"),
+            "reviewState": tally(segments, "review_state"),
+        },
+        "note": (
+            "A segment carries one camera, one wind, and one lighting label, so the categories overlap. "
+            "Uncertain is kept as its own value. Labels are a manual review of the images."
+        ),
+        "recordingRows": [
+            {
+                "recording": row["recording"],
+                "durationS": float(row["duration_s"]),
+                "rgbFrames": int(row["rgb_frame_count"]),
+                "camera": row["camera_summary"],
+                "wind": row["wind_summary"],
+                "lighting": row["lighting_summary"],
+                "streams": [name for name in ("rgb", "depth", "gyro", "accel") if row[f"has_{name}"] == "True"],
+                "segments": per_recording.get(row["recording"], 0),
+                "reviewState": row["review_state"],
+            }
+            for row in recordings
+        ],
+        "segmentRows": [
+            {
+                "recording": row["recording"],
+                "startFrame": int(row["start_frame"]),
+                "endFrame": int(row["end_frame"]),
+                "camera": row["camera_motion"],
+                "wind": row["wind"],
+                "lighting": row["lighting"],
+                "lightingCause": row["lighting_cause"],
+                "reviewState": row["review_state"],
+            }
+            for row in segments
+        ],
+        "sources": ["data/recording_labels/recordings.csv", "data/recording_labels/segments.csv"],
+    }
+    _no_local_paths(document, "dataset-index.json")
+    destination = _write_json("dataset-index.json", document)
+    return {
+        "file": "data/dataset-index.json",
+        "sha256": sha256(destination),
+        "recordings": len(recordings),
+        "segments": len(segments),
+    }
+
+
+EVIDENCE_EXPORTS = (
+    "export_wind_conditions",
+    "export_discussion_evidence",
+    "export_lighting_real",
+    "export_lighting_eval",
+    "export_mixed_corruption",
+    "export_descriptor_recordings",
+    "export_zero_velocity",
+    "export_dataset_index",
+)
+
+
+def export_evidence() -> dict[str, object]:
+    return {name.removeprefix("export_"): globals()[name]() for name in EVIDENCE_EXPORTS}
+
+
 def main() -> None:
     descriptors = export_descriptors()
     replay = export_wind()
     walk = export_trajectory()
+    pairs = export_frame_pairs()
+    combined = export_combined_motion()
+    recordings = export_sfm_recordings()
     depth = export_depth_pair()
+    evidence = export_evidence()
     media = copy_media()
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, check=True, capture_output=True, text=True).stdout.strip()
     videos = {
@@ -1096,6 +2189,10 @@ def main() -> None:
             "anchorFrame": walk["anchorFrame"],
             "sha256": walk["sha256"],
         },
+        "framePairs": pairs,
+        "combinedMotion": combined,
+        "sfmRecordings": recordings,
+        "evidence": evidence,
         "gaps": [
             "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",
             "A Three.js point-cloud viewer is not included. The registered depth map and the PLY download are the SfM structure view.",
@@ -1106,4 +2203,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--only":
+        for name in sys.argv[2:]:
+            result = globals()[name]()
+            print(name, result)
+    else:
+        main()

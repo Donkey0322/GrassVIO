@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { CartesianGrid, ComposedChart, Line, Scatter, Tooltip, XAxis, YAxis } from 'recharts'
 import { usePublicJson } from '../../lib/usePublicJson.ts'
 
@@ -85,10 +85,10 @@ function headAt(points: Sample[], frame: number): PlotPoint | null {
 }
 
 function rmseLabel(value: number | null): string {
-  return value == null ? 'undefined' : `${value.toFixed(2)} mm`
+  return value == null ? 'not computed' : `${value.toFixed(2)} mm`
 }
 
-export function WindReplay({ children }: { children?: ReactNode }) {
+export function WindReplay() {
   const replay = usePublicJson<ReplayFile>('data/wind-replay.json')
   const [prior, setPrior] = useState<Prior>(0)
   const [frame, setFrame] = useState(LAST_FRAME)
@@ -153,14 +153,7 @@ export function WindReplay({ children }: { children?: ReactNode }) {
   }
 
   if (replay.error) return <p className="source-note">{replay.error}</p>
-  if (!replay.data) {
-    return (
-      <>
-        <p className="source-note">{replay.error ?? 'Loading the 121-frame replay…'}</p>
-        {children}
-      </>
-    )
-  }
+  if (!replay.data) return <p className="source-note">Loading the 121-frame replay…</p>
 
   const data = replay.data
   const filtered = data.filtered[priorKey(prior)] ?? []
@@ -172,7 +165,8 @@ export function WindReplay({ children }: { children?: ReactNode }) {
 
   return (
     <div className="replay" onKeyDown={onKeyDown}>
-      <div className="replay-controls">
+      <div className="replay-prior">
+        <p className="kicker">Pose prior</p>
         <div className="axis-switch" role="group" aria-label="Pose prior">
           {PRIORS.map((value) => (
             <button key={value} type="button" aria-pressed={prior === value} onClick={() => choosePrior(value)}>
@@ -180,15 +174,31 @@ export function WindReplay({ children }: { children?: ReactNode }) {
             </button>
           ))}
         </div>
+      </div>
+      <figure className="replay-chart">
+        <ReplayChart
+          domain={data.domain}
+          frame={frame}
+          groundTruth={data.groundTruth}
+          unfiltered={data.unfiltered}
+          filtered={filtered}
+        />
+        <figcaption>
+          Top view, X and Y in meters. The scale stays fixed across the three priors. Ground
+          truth, unfiltered, and filtered are drawn through the current frame. A missing pose
+          is a gap, not a zero.
+        </figcaption>
+      </figure>
+      <div className="replay-transport-block">
         <div className="replay-transport" role="group" aria-label="Playback" tabIndex={0}>
           <button type="button" onClick={togglePlay} aria-pressed={playing}>
             {playing ? 'Pause' : 'Play'}
           </button>
-          <button type="button" onClick={() => seek(frame - 1)}>
-            Previous frame
+          <button type="button" aria-label="Previous frame" onClick={() => seek(frame - 1)}>
+            Previous
           </button>
-          <button type="button" onClick={() => seek(frame + 1)}>
-            Next frame
+          <button type="button" aria-label="Next frame" onClick={() => seek(frame + 1)}>
+            Next
           </button>
         </div>
         <label className="replay-seek" htmlFor={sliderId}>
@@ -220,51 +230,43 @@ export function WindReplay({ children }: { children?: ReactNode }) {
           {1000 / PLAYBACK_MS} fps
         </p>
       </div>
-      <div className="replay-stage">{children}</div>
-      <figure className="replay-chart">
-        <figcaption>
-          Top view, X and Y in meters, {data.coordinateFrame}. The scale stays fixed across the three priors.
-          Ground truth, unfiltered, and filtered are drawn through the current frame. A missing pose is a gap, not a zero.
-        </figcaption>
-        <ReplayChart
-          domain={data.domain}
-          frame={frame}
-          groundTruth={data.groundTruth}
-          unfiltered={data.unfiltered}
-          filtered={filtered}
-        />
-        {stopped ? (
-          <p className="replay-stop">Filtered: Stopped before the first pose step. The marker is frame 0.</p>
-        ) : null}
-      </figure>
       <article className="replay-card" aria-live="polite">
         <h3>{prior}° prior</h3>
         <p>
-          {data.recording} / {data.condition} / seed {data.seed} / {data.viewCount} frames. Injection{' '}
-          {(data.injectedFraction * 100).toFixed(0)}% at {data.offsetPx} px. Policy <code>{data.policy}</code>.
+          {data.recording}, primary case, seed {data.seed}, {data.viewCount} frames. Injection{' '}
+          {(data.injectedFraction * 100).toFixed(0)}% at {data.offsetPx} px.
         </p>
         <dl>
           <div>
-            <dt>Unfiltered</dt>
+            <dt>Unfiltered RMSE</dt>
             <dd>
-              {unfilteredCard ? `${unfilteredCard.reachedFrames}/${unfilteredCard.viewCount}` : '—'} · full-path
-              position RMSE {rmseLabel(unfilteredCard?.positionRmseMm ?? null)}
+              <strong>{rmseLabel(unfilteredCard?.positionRmseMm ?? null)}</strong>
+              {unfilteredCard ? <span>{unfilteredCard.reachedFrames}/{unfilteredCard.viewCount} frames</span> : null}
             </dd>
           </div>
           <div>
-            <dt>Filtered, {data.policy}</dt>
+            <dt>Filtered RMSE</dt>
             <dd>
-              {filteredCard ? `${filteredCard.reachedFrames}/${filteredCard.viewCount}` : '—'} · full-path position
-              RMSE {rmseLabel(filteredCard?.positionRmseMm ?? null)}
-              {filteredCard?.stoppedBeforeFirstPoseStep ? ' · Stopped before the first pose step' : ''}
+              <strong>{rmseLabel(filteredCard?.positionRmseMm ?? null)}</strong>
+              {filteredCard ? <span>{filteredCard.reachedFrames}/{filteredCard.viewCount} frames</span> : null}
             </dd>
           </div>
         </dl>
+        {filteredCard?.stoppedBeforeFirstPoseStep ? (
+          <p className="replay-stop">
+            Filtered: Stopped before the first pose step.{stopped ? ' The marker is frame 0.' : ''}
+          </p>
+        ) : null}
+        <p className="replay-readout">Position RMSE over the full path.</p>
       </article>
-      <p className="source-note">{data.videoNote}</p>
     </div>
   )
 }
+
+const REPLAY_CHART_MARGIN = { top: 12, right: 12, bottom: 12, left: 0 }
+const REPLAY_X_AXIS_HEIGHT = 44
+const REPLAY_Y_AXIS_WIDTH = 58
+const REPLAY_CHART_GUTTER = REPLAY_Y_AXIS_WIDTH + REPLAY_CHART_MARGIN.left + REPLAY_CHART_MARGIN.right
 
 function ReplayChart({
   domain,
@@ -286,8 +288,8 @@ function ReplayChart({
     const node = wrap.current
     if (!node) return
     const measure = () => {
-      const available = Math.max(180, node.clientWidth - 72)
-      setPlot(Math.min(available, 460))
+      const available = Math.max(140, node.clientWidth - REPLAY_CHART_GUTTER)
+      setPlot(Math.min(available, 512))
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -295,8 +297,8 @@ function ReplayChart({
     return () => observer.disconnect()
   }, [])
 
-  const width = plot + 70
-  const height = plot + 114
+  const width = plot + REPLAY_CHART_GUTTER
+  const height = plot + REPLAY_X_AXIS_HEIGHT + REPLAY_CHART_MARGIN.top + REPLAY_CHART_MARGIN.bottom
   const layers = [
     { key: 'groundTruth', points: groundTruth, ...SERIES.groundTruth },
     { key: 'unfiltered', points: unfiltered, ...SERIES.unfiltered },
@@ -305,22 +307,23 @@ function ReplayChart({
 
   return (
     <div className="replay-plot" ref={wrap}>
-      <ComposedChart width={width} height={height} margin={{ top: 12, right: 12, bottom: 72, left: 0 }}>
+      <ComposedChart width={width} height={height} margin={REPLAY_CHART_MARGIN}>
         <CartesianGrid stroke="#d2c8b6" />
         <XAxis
           type="number"
           dataKey="x"
           domain={domain.x}
           allowDataOverflow
+          height={REPLAY_X_AXIS_HEIGHT}
           tickFormatter={(value: number) => value.toFixed(2)}
-          label={{ value: 'X (m)', position: 'insideBottom', offset: -4 }}
+          label={{ value: 'X (m)', position: 'insideBottom', offset: 0 }}
         />
         <YAxis
           type="number"
           dataKey="y"
           domain={domain.y}
           allowDataOverflow
-          width={58}
+          width={REPLAY_Y_AXIS_WIDTH}
           tickFormatter={(value: number) => value.toFixed(2)}
           label={{ value: 'Y (m)', angle: -90, position: 'insideLeft' }}
         />
