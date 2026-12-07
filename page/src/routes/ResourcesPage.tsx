@@ -75,7 +75,35 @@ export function ResourcesPage() {
             <code>sobol-0218</code>, simulation frame{' '}
             <code>grassvio-simulation-world-frame-v1</code>. Walk frame{' '}
             <code>grassvio-world-frame-v1</code>. Assisted IMU series id{' '}
-            <code>imu_fitted_to_sift_rgbd</code>.
+            <code>imu_fitted_to_sift_rgbd</code>. Zero-velocity IMU id{' '}
+            <code>imu_initial_v0</code>.
+          </li>
+          <li>
+            Frame-to-frame steps:{' '}
+            <code>out/analysis/visual_inertial/dual_imu/20261119_073137/pairs_dual.csv</code>,
+            plotted by <code>scripts/plot/dual_imu.py</code>. Public table{' '}
+            <code>page/public/data/frame-pairs-20261119.json</code>. The fitted IMU is one
+            offline fit to the SIFT RGB-D path.
+          </li>
+          <li>
+            Combined-motion figures:{' '}
+            <code>report/fig/motion_simulated_pairs.png</code> and{' '}
+            <code>report/fig/motion_simulated_no_orb.png</code>. The plotted pairs are a
+            rerun, <code>out/analysis/rgbd/combined_rerun/20260926_155419/pairs.json</code>,
+            from the 155419 extract and the current pose solver. HOG is 0/30. Public file{' '}
+            <code>page/public/data/combined-motion-20260926.json</code>.
+          </li>
+          <li>
+            Verified walk world sidecar:{' '}
+            <code>out/analysis/sfm/20261119_073137/world/world_frame.json</code>. Anchor
+            frame 2, timestamp <code>1795091497419595703</code>, scale 0.28425320957439104
+            m/unit, applied once, ground under that camera. 20261119_074041 is a new
+            reconstruction, 34/34, scale 0.2368701009347704 m/unit. 20261119_074200 reuses
+            the registered solution, 37/37, scale 0.12923010908130322 m/unit. Both GrassVIO
+            world exports stay blocked. Their public paths use{' '}
+            <code>recording-gravity-frame-v1</code>, origin at each anchor camera, from{' '}
+            <code>gravity_world/gravity_frame.json</code>. Public file{' '}
+            <code>page/public/data/sfm-recordings.json</code>.
           </li>
           <li>
             Copied reports come from <code>report/midterm.pdf</code>,{' '}
@@ -110,6 +138,12 @@ export function ResourcesPage() {
             <a href={publicUrl('data/trajectory-20261119.json')}>Walk counts and ORB-SLAM3 coverage</a>
             {' · '}
             <a href={publicUrl('data/trajectory-series-20261119.json')}>Walk trajectory samples</a>
+            {' · '}
+            <a href={publicUrl('data/frame-pairs-20261119.json')}>Frame-to-frame pairs</a>
+            {' · '}
+            <a href={publicUrl('data/combined-motion-20260926.json')}>Combined-motion rerun</a>
+            {' · '}
+            <a href={publicUrl('data/sfm-recordings.json')}>Three SfM recordings</a>
             {' · '}
             <a href={publicUrl('media/structure-world-20261119.ply')}>SfM point cloud (PLY)</a>
           </li>

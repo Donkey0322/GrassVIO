@@ -995,6 +995,8 @@ def export_depth_pair() -> dict[str, object]:
 def copy_media() -> list[dict[str, str]]:
     copies = [
         ("report/fig/camera_motion.png", "media/camera-motion.png"),
+        ("report/fig/motion_simulated_pairs.png", "media/motion-simulated-pairs.png"),
+        ("report/fig/motion_simulated_no_orb.png", "media/motion-simulated-no-orb.png"),
         ("report/fig/precision_by_axis.png", "media/report-precision-by-axis.png"),
         ("report/fig/vo_success_by_axis.png", "media/report-pose-success-by-axis.png"),
         ("report/fig/vo_rotation_error_by_axis.png", "media/report-rotation-by-axis.png"),
@@ -1052,10 +1054,243 @@ def video_probe(path: Path) -> dict[str, str]:
     return {key: str(stream.get(key, "")) for key in ("codec_name", "width", "height", "avg_frame_rate", "nb_frames", "duration")}
 
 
+def _blank(text: str | None) -> float | None:
+    if text is None or text.strip() == "":
+        return None
+    return round(float(text), 6)
+
+
+def export_frame_pairs() -> dict[str, object]:
+    path = REPO / "out/analysis/visual_inertial/dual_imu/20261119_073137/pairs_dual.csv"
+    grouped: dict[str, list[dict[str, str]]] = {name: [] for name in METHODS}
+    with path.open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            grouped[row["method"]].append(row)
+    if any(len(rows) != 900 for rows in grouped.values()):
+        raise SystemExit("pairs_dual.csv is not 900 pairs for every method")
+    reference = grouped["orb"]
+    for index, row in enumerate(reference):
+        for name in METHODS:
+            other = grouped[name][index]
+            if (other["source_frame"], other["target_frame"], other["t0_ns"], other["t1_ns"]) != (
+                row["source_frame"],
+                row["target_frame"],
+                row["t0_ns"],
+                row["t1_ns"],
+            ):
+                raise SystemExit(f"pair {index} is not aligned across methods")
+            for column in (
+                "imu_zero_rotation_deg",
+                "imu_zero_translation_mm",
+                "imu_fit_rotation_deg",
+                "imu_fit_translation_mm",
+            ):
+                if other[column] != row[column]:
+                    raise SystemExit(f"IMU column {column} differs at pair {index}")
+    hog_miss = [int(row["source_frame"]) for row in grouped["hog"] if row["visual_status"] != "ok"]
+    if hog_miss != [574]:
+        raise SystemExit(f"HOG misses are {hog_miss}, expected source frame 574")
+    expected_peaks = {
+        "orb": 545.964685,
+        "sift": 32.617975,
+        "hog": 298.876798,
+        "bfm": 202.836593,
+    }
+    methods = []
+    for name in METHODS:
+        translations = [_blank(row["visual_translation_mm"]) for row in grouped[name]]
+        peak = max(value for value in translations if value is not None)
+        if abs(peak - expected_peaks[name]) > 5e-7:
+            raise SystemExit(f"{name} translation peak is {peak}")
+        methods.append(
+            {
+                "id": name,
+                "rotationDeg": [_blank(row["visual_rotation_deg"]) for row in grouped[name]],
+                "translationMm": translations,
+                "valid": sum(row["visual_status"] == "ok" for row in grouped[name]),
+            }
+        )
+    def imu(prefix: str) -> dict[str, object]:
+        rotation = [_blank(row[f"{prefix}_rotation_deg"]) for row in reference]
+        return {
+            "rotationDeg": rotation,
+            "translationMm": [_blank(row[f"{prefix}_translation_mm"]) for row in reference],
+            "validRotation": sum(value is not None for value in rotation),
+        }
+
+    zero = imu("imu_zero")
+    fitted = imu("imu_fit")
+    if zero["validRotation"] != 898 or fitted["validRotation"] != 898:
+        raise SystemExit("IMU rotation is not valid on 898 pairs")
+    document = {
+        "recording": "20261119_073137",
+        "pairCount": 900,
+        "sourceFrames": [int(row["source_frame"]) for row in reference],
+        "targetFrames": [int(row["target_frame"]) for row in reference],
+        "t0Ns": [row["t0_ns"] for row in reference],
+        "t1Ns": [row["t1_ns"] for row in reference],
+        "methods": methods,
+        "imuZero": zero,
+        "imuFitted": fitted,
+    }
+    destination = PUBLIC / "data" / "frame-pairs-20261119.json"
+    destination.write_text(json.dumps(document) + "\n")
+    return {"file": "data/frame-pairs-20261119.json", "sha256": sha256(destination), "pairCount": 900}
+
+
+def export_combined_motion() -> dict[str, object]:
+    source = REPO / "out/analysis/rgbd/combined_rerun/20260926_155419/pairs.json"
+    document = json.loads(source.read_text())
+    if document["pairCount"] != 30 or document["sourceFrames"] != [
+        0, 2, 4, 6, 7, 9, 11, 13, 15, 17, 19, 20, 22, 24, 26, 28, 30, 32, 34, 35, 37, 39, 41, 43, 45, 47, 48, 50, 52, 54,
+    ]:
+        raise SystemExit("combined rerun is not the 30 picked source frames")
+    posed = {method["id"]: method["posed"] for method in document["methods"]}
+    if posed != {"orb": 30, "sift": 30, "hog": 0, "bfm": 30}:
+        raise SystemExit(f"combined pose counts are {posed}")
+    public = {
+        "recording": document["recording"],
+        "pairCount": 30,
+        "rerun": True,
+        "sourceFrames": document["sourceFrames"],
+        "motionXyzM": document["motionXyzM"],
+        "motionRpyDeg": document["motionRpyDeg"],
+        "truth": document["truth"],
+        "coordinateFrame": document["coordinateFrame"],
+        "methods": document["methods"],
+        "provenance": {
+            "cell": "out/simulation/combined_rerun/20260926_155419/combined",
+            "solver": document["provenance"]["solver"],
+            "depth": document["provenance"]["depth"],
+            "note": "Regenerated from the 155419 extract. The report PNGs are the original figures.",
+        },
+    }
+    destination = PUBLIC / "data" / "combined-motion-20260926.json"
+    destination.write_text(json.dumps(public) + "\n")
+    return {"file": "data/combined-motion-20260926.json", "sha256": sha256(destination), "pairCount": 30, "posed": posed}
+
+
+def _rounded_sample(frame: str, timestamp: str, x: str, y: str, z: str) -> dict[str, object]:
+    return {
+        "frame": int(frame),
+        "timestampNs": timestamp,
+        "x": round(float(x), 6),
+        "y": round(float(y), 6),
+        "z": round(float(z), 6),
+    }
+
+
+def export_sfm_recordings() -> dict[str, object]:
+    world = json.loads((REPO / "out/analysis/sfm/20261119_073137/world/world_frame.json").read_text())
+    basis = json.loads((REPO / "out/analysis/visual_inertial/dual_imu/20261119_073137/world_frame.json").read_text())
+    if world["format"] != "grassvio-world-frame-v1" or world["reference"]["frame"] != 2:
+        raise SystemExit("073137 world frame is not the verified frame-2 export")
+    if world["scale"]["applied_again"] or abs(world["scale"]["coefficient_m_per_unit"] - 0.28425320957439104) > 1e-12:
+        raise SystemExit("073137 scale was not applied once at 0.28425320957439104")
+    with (REPO / "out/analysis/sfm/20261119_073137/world/sfm_world.csv").open(newline="") as handle:
+        walk_rows = [
+            _rounded_sample(row["frame"], row["timestamp_ns"], row["world_x_m"], row["world_y_m"], row["world_z_m"])
+            for row in csv.DictReader(handle)
+        ]
+    if len(walk_rows) != 38 or walk_rows[0]["frame"] != 0 or walk_rows[-1]["frame"] != 900:
+        raise SystemExit("073137 registered span is not 38 views from frame 0 to 900")
+    anchor = next(row for row in walk_rows if row["frame"] == 2)
+    if anchor["timestampNs"] != "1795091497419595703":
+        raise SystemExit("073137 anchor timestamp does not match the world sidecar")
+    stored = basis["gravity_provenance"]["stored_metadata"]
+    walk = {
+        "id": "20261119_073137",
+        "color": "#1665a3",
+        "coordinateFrame": "grassvio-world-frame-v1",
+        "origin": "Origin is the ground under the frame-2 camera. z is up.",
+        "yaw": "x is that camera’s horizontal heading. y is left.",
+        "groundDefined": True,
+        "anchorFrame": 2,
+        "anchorTimestampNs": "1795091497419595703",
+        "registered": 38,
+        "firstFrame": 0,
+        "lastFrame": 900,
+        "scaleMPerUnit": world["scale"]["coefficient_m_per_unit"],
+        "gravity": (
+            f"Gravity is IMU rest, same body axes, anchor inside the rest. "
+            f"Accel magnitude {stored['accel_magnitude_m_s2']:.4f} m/s^2."
+        ),
+        "samples": walk_rows,
+    }
+    others = []
+    for recording, color in (("20261119_074041", "#b45c32"), ("20261119_074200", "#2f6b4f")):
+        folder = REPO / "out/analysis/sfm" / recording / "gravity_world"
+        meta_path = folder / "gravity_frame.json"
+        if not meta_path.is_file():
+            raise SystemExit(f"{recording} has no gravity_world export")
+        meta = json.loads(meta_path.read_text())
+        if meta["format"] != "recording-gravity-frame-v1" or meta["ground_z0"] or meta["shared_origin_with_other_recordings"]:
+            raise SystemExit(f"{recording} is not an independent gravity frame")
+        if not meta["scale"]["usable"] or meta["scale"]["applied_again"]:
+            raise SystemExit(f"{recording} metric scale is not usable once")
+        with (folder / "sfm_gravity.csv").open(newline="") as handle:
+            samples = [
+                _rounded_sample(row["frame"], row["timestamp_ns"], row["x_m"], row["y_m"], row["z_m"])
+                for row in csv.DictReader(handle)
+            ]
+        if len(samples) != meta["registered"]:
+            raise SystemExit(f"{recording} sample count does not match the gravity document")
+        origin = next(row for row in samples if row["frame"] == meta["anchor_frame"])
+        if abs(origin["x"]) > 1e-4 or abs(origin["y"]) > 1e-4 or abs(origin["z"]) > 1e-4:
+            raise SystemExit(f"{recording} anchor is not at the origin")
+        if str(origin["timestampNs"]) != str(meta["anchor_timestamp_ns"]):
+            raise SystemExit(f"{recording} anchor timestamp disagrees with the CSV")
+        gravity = meta["gravity"]
+        others.append(
+            {
+                "id": recording,
+                "color": color,
+                "coordinateFrame": meta["format"],
+                "origin": "Origin is the anchor camera. Ground height was not measured.",
+                "yaw": "Heading is this camera’s own horizontal heading.",
+                "groundDefined": False,
+                "anchorFrame": meta["anchor_frame"],
+                "anchorTimestampNs": str(meta["anchor_timestamp_ns"]),
+                "registered": meta["registered"],
+                "firstFrame": meta["first_frame"],
+                "lastFrame": meta["last_frame"],
+                "scaleMPerUnit": meta["scale"]["coefficient_m_per_unit"],
+                "gravity": (
+                    f"Gravity source {gravity['source']}, same body axes {gravity['same_body_axes']}. "
+                    f"Anchor minus rest start {gravity['anchor_minus_rest_start_s']:.4f} s. "
+                    f"Half-period direction change {gravity['half_period_direction_deg']:.4f}°. "
+                    f"Accel magnitude {gravity['accel_magnitude_m_s2']:.4f} m/s^2."
+                ),
+                "samples": samples,
+            }
+        )
+    document = {
+        "sharedOrigin": False,
+        "note": (
+            "073137 uses the verified ground-origin world. 074041 and 074200 each use their own "
+            "gravity frame. Anchor-relative view subtracts each anchor and does not share a lawn."
+        ),
+        "recordings": [walk, *others],
+    }
+    destination = PUBLIC / "data" / "sfm-recordings.json"
+    destination.write_text(json.dumps(document) + "\n")
+    return {
+        "file": "data/sfm-recordings.json",
+        "sha256": sha256(destination),
+        "recordings": [
+            {"id": item["id"], "registered": item["registered"], "anchorFrame": item["anchorFrame"]}
+            for item in document["recordings"]
+        ],
+    }
+
+
 def main() -> None:
     descriptors = export_descriptors()
     replay = export_wind()
     walk = export_trajectory()
+    pairs = export_frame_pairs()
+    combined = export_combined_motion()
+    recordings = export_sfm_recordings()
     depth = export_depth_pair()
     media = copy_media()
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, check=True, capture_output=True, text=True).stdout.strip()
@@ -1096,6 +1331,9 @@ def main() -> None:
             "anchorFrame": walk["anchorFrame"],
             "sha256": walk["sha256"],
         },
+        "framePairs": pairs,
+        "combinedMotion": combined,
+        "sfmRecordings": recordings,
         "gaps": [
             "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",
             "A Three.js point-cloud viewer is not included. The registered depth map and the PLY download are the SfM structure view.",
@@ -1106,4 +1344,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--only":
+        for name in sys.argv[2:]:
+            result = globals()[name]()
+            print(name, result)
+    else:
+        main()

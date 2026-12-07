@@ -1,5 +1,5 @@
 {
-  "repoHead": "3a02348cceb9be4caf29b67954f5a3f034c00004",
+  "repoHead": "a0f224ba9457d052a2bddad60f58574dbf8c0f46",
   "researchBaseline": "af8aaea",
   "note": "Public files are the website inputs. Regenerating this manifest requires the local out/ and references/ trees; the production build does not.",
   "descriptorChecks": {
@@ -70,6 +70,16 @@
       "source": "report/fig/camera_motion.png",
       "publicPath": "media/camera-motion.png",
       "sha256": "200d290d520fcde0c683c17150fffb2cfba5b4187177d4b3ca1d2177652e1479"
+    },
+    {
+      "source": "report/fig/motion_simulated_pairs.png",
+      "publicPath": "media/motion-simulated-pairs.png",
+      "sha256": "fd1e0dc950c8cea7e46faed6bd6fe0cf520fc43abcfbb214863308b6558c2ce2"
+    },
+    {
+      "source": "report/fig/motion_simulated_no_orb.png",
+      "publicPath": "media/motion-simulated-no-orb.png",
+      "sha256": "1cbdd1f7cc257229eeba01420a917bf54cd78d38546b74905d10b6d3e10f68b0"
     },
     {
       "source": "report/fig/precision_by_axis.png",
@@ -203,6 +213,43 @@
       "trajectory": "6e503f7d211f9ea7cab446d65096918b099bdbb31f22f63eb1285c21e0d1db91",
       "commonSamples": "ffe008679f802e98cb4ec2c852b23a5b99abc9a54b6d869322c2c1059a0a4975"
     }
+  },
+  "framePairs": {
+    "file": "data/frame-pairs-20261119.json",
+    "sha256": "c4f7a423b2a40c9bc48d1f24e7945c4734d51184dc8ddef4170b99db2efec442",
+    "pairCount": 900
+  },
+  "combinedMotion": {
+    "file": "data/combined-motion-20260926.json",
+    "sha256": "64757f6708e107477364778607f0e0bd440f80ace6448214e34aeaf2160686ed",
+    "pairCount": 30,
+    "posed": {
+      "orb": 30,
+      "sift": 30,
+      "hog": 0,
+      "bfm": 30
+    }
+  },
+  "sfmRecordings": {
+    "file": "data/sfm-recordings.json",
+    "sha256": "af9c36ba0d4bd44c8dd6613934d9ab5fb04b4fce897b36a174947e17f8d71397",
+    "recordings": [
+      {
+        "id": "20261119_073137",
+        "registered": 38,
+        "anchorFrame": 2
+      },
+      {
+        "id": "20261119_074041",
+        "registered": 34,
+        "anchorFrame": 0
+      },
+      {
+        "id": "20261119_074200",
+        "registered": 37,
+        "anchorFrame": 0
+      }
+    ]
   },
   "gaps": [
     "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",

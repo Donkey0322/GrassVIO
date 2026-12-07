@@ -57,6 +57,7 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
     { id: 'pnp', label: 'PnP + RANSAC' },
     { id: 'pose-chaining', label: 'Physical motion transform' },
     { id: 'six-axes', label: 'Six motion axes' },
+    { id: 'combined-motion', label: 'Combined motion' },
     { id: 'metrics', label: 'Precision, pose success, rotation error' },
   ],
   [ROUTES.reliability]: [
@@ -74,7 +75,9 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
   ],
   [ROUTES.trajectories]: [
     { id: 'sfm', label: 'Structure from Motion' },
+    { id: 'sfm-recordings', label: 'Three SfM recordings' },
     { id: 'imu-integration', label: 'IMU integration' },
+    { id: 'frame-to-frame-motion', label: 'Frame-to-frame motion' },
     { id: 'world-frame', label: 'World frame and physical transform' },
     { id: 'assisted-estimates', label: 'Sensor fusion / assisted estimates' },
     { id: 'trajectory-comparison', label: 'Camera trajectory comparison' },

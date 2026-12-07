@@ -1,10 +1,13 @@
+import { Link } from 'react-router-dom'
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
+import { FrameMotion } from '../components/trajectories/FrameMotion.tsx'
+import { SfmRecordings } from '../components/trajectories/SfmRecordings.tsx'
 import { PointCloudGate } from '../components/trajectories/PointCloudGate.tsx'
 import { WalkTrajectories } from '../components/trajectories/WalkTrajectories.tsx'
 import { STILLS } from '../lib/media.ts'
-import { publicUrl, REPO_COMMIT, REPO_URL, ROUTES } from '../lib/paths.ts'
+import { publicUrl, REPO_COMMIT, REPO_URL, ROUTES, sectionPath } from '../lib/paths.ts'
 import { usePublicJson } from '../lib/usePublicJson.ts'
 
 type TrajectoryFile = {
@@ -72,12 +75,26 @@ export function TrajectoriesPage() {
         <p>
           Upstream reconstruction attribution stays in the repository README. This page
           reports the imported trajectory and the registered depth map, not a new bundle
-          adjustment.
+          adjustment. The next section compares this walk with the other two lawn
+          recordings. Each of those keeps its own origin and heading.
         </p>
         <SourceNote>
           {file.data?.coverageNote} Coordinate frame <code>{file.data?.coordinateFrame ?? 'grassvio-world-frame-v1'}</code>,
           alignment <code>{file.data?.alignmentMode ?? 'rigid'}</code>.
         </SourceNote>
+      </Section>
+      <Section id="sfm-recordings" title="Three SfM recordings" wide>
+        <p>
+          Can the three lawn walks be drawn in one world? Only 20261119_073137 has the
+          verified GrassVIO world, with the ground under its frame-2 anchor. 20261119_074041
+          and 20261119_074200 each have a metric reconstruction and a gravity direction from
+          that recording’s own IMU. Their origins are the anchor cameras, and their headings
+          are those cameras’ own. Ground height was not measured, so z = 0 is not drawn.
+        </p>
+        <SfmRecordings />
+        <p>
+          <a href={publicUrl('data/sfm-recordings.json')}>Download the three SfM paths (JSON)</a>
+        </p>
       </Section>
       <Section id="imu-integration" title="IMU integration">
         <p>
@@ -103,6 +120,35 @@ export function TrajectoriesPage() {
           </a>
         </p>
       </Section>
+      <Section id="frame-to-frame-motion" title="Frame-to-frame motion" wide>
+        <p>
+          Which RGB-D method takes a large step on this walk, and how do the two IMU
+          references differ? These charts are the 900 consecutive pairs on{' '}
+          {file.data?.recording ?? '20261119_073137'}, from f0 → f1 through f899 → f900.
+          Rotation is the step size in degrees. Displacement is the step size in millimeters.
+          A failed or missing step is a gap. HOG has no pose at f574 → f575. Both IMU curves
+          start at f2 → f3.
+        </p>
+        <p>
+          The RGB-D-fitted IMU is one offline fit to the SIFT RGB-D path, drawn with every
+          method so the methods share a reference. IMU (initial velocity = 0) starts from
+          rest. Neither curve is an independent translation truth. ORB RGB-D here is the
+          per-step RGB-D pose, not the ORB-SLAM3 tracking coverage later on this page.
+        </p>
+        <FrameMotion />
+        <p>
+          <Link to={sectionPath(ROUTES.trajectories, 'trajectory-comparison')}>
+            Open the full-walk comparison
+          </Link>
+          {' · '}
+          <a href={publicUrl('data/frame-pairs-20261119.json')}>Download the pair table (JSON)</a>
+        </p>
+        <SourceNote>
+          900 pairs, four methods. IMU rotation samples: 898. The full vertical scale includes
+          the ORB displacement peak. SIFT + IMU keeps that rotation scale and zooms only
+          the displacement chart.
+        </SourceNote>
+      </Section>
       <Section id="world-frame" title="World frame and physical transform">
         <p>
           Each branch has a physical-motion transform into <code>grassvio-world-frame-v1</code>.
@@ -127,10 +173,12 @@ export function TrajectoriesPage() {
       <Section id="trajectory-comparison" title="Camera trajectory comparison" wide>
         <p>
           Hover a curve, or drag Inspect frame, to read the frame, timestamp, and XYZ.
-          Turning a method off removes that curve and leaves the shared scale in place.
-          SfM is drawn only at registered views. A missing view stays blank. The static
-          figures under the charts are the published fallback; their footer is cropped in
-          the PNG, so the coverage sentence is in the caption.
+          The plane control switches among the top view and the two side views without
+          moving the frame or the method toggles. Turning a method off removes that curve
+          and leaves the shared scale in place. SfM is drawn only at registered views. A
+          missing view stays blank. The static figures under the charts are the published
+          top view and components; their footer is cropped in the PNG, so the coverage
+          sentence is in the caption.
         </p>
         <WalkTrajectories />
         <p>

@@ -13,6 +13,7 @@ import { usePublicJson } from '../../lib/usePublicJson.ts'
 
 type Sample = { frame: number; timestampNs: string; x: number; y: number; z: number }
 type AxisName = 'x' | 'y' | 'z'
+type PlaneId = 'xy' | 'xz' | 'yz'
 
 type Series = {
   id: string
@@ -41,6 +42,22 @@ type SeriesFile = {
 }
 
 type TipPayload = { payload?: Sample }
+
+const PLANES: Record<PlaneId, { h: AxisName; v: AxisName; hLabel: string; vLabel: string; title: string }> = {
+  xy: { h: 'x', v: 'y', hLabel: 'X (m)', vLabel: 'Y (m)', title: 'Top view, XY' },
+  xz: { h: 'x', v: 'z', hLabel: 'X (m)', vLabel: 'Z (m)', title: 'Side view, XZ' },
+  yz: { h: 'y', v: 'z', hLabel: 'Y (m)', vLabel: 'Z (m)', title: 'Side view, YZ' },
+}
+
+function equalDomain(horizontal: [number, number], vertical: [number, number]) {
+  const span = Math.max(horizontal[1] - horizontal[0], vertical[1] - vertical[0])
+  const size = span * 1.04
+  const center = (range: [number, number]): [number, number] => {
+    const mid = (range[0] + range[1]) / 2
+    return [mid - size / 2, mid + size / 2]
+  }
+  return { h: center(horizontal), v: center(vertical) }
+}
 
 function chunks(samples: Sample[]): Sample[][] {
   const runs: Sample[][] = []
@@ -110,6 +127,7 @@ export function WalkTrajectories() {
 
 function WalkChart({ data }: { data: SeriesFile }) {
   const [frame, setFrame] = useState(data.anchorFrame)
+  const [plane, setPlane] = useState<PlaneId>('xy')
   const [visible, setVisible] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(data.series.map((series) => [series.id, true])),
   )
@@ -140,6 +158,13 @@ function WalkChart({ data }: { data: SeriesFile }) {
             onClick={() => setVisible((current) => ({ ...current, [series.id]: !current[series.id] }))}
           >
             {series.label}
+          </button>
+        ))}
+      </div>
+      <div className="walk-controls" role="group" aria-label="Plane">
+        {(Object.keys(PLANES) as PlaneId[]).map((id) => (
+          <button key={id} type="button" aria-pressed={plane === id} onClick={() => setPlane(id)}>
+            {PLANES[id].title}
           </button>
         ))}
       </div>
@@ -206,10 +231,18 @@ function WalkChart({ data }: { data: SeriesFile }) {
       ) : null}
       <figure className="walk-chart">
         <figcaption>
-          Top view of {data.recording}. X and Y are meters in {data.coordinateFrame} ({data.worldAxes}). One
-          meter has the same length on both axes. {data.positionMeaning}. {data.gapPolicy}
+          {PLANES[plane].title} of {data.recording}. {PLANES[plane].hLabel.replace(' (m)', '')} and{' '}
+          {PLANES[plane].vLabel.replace(' (m)', '')} are meters in {data.coordinateFrame} ({data.worldAxes}).
+          One meter has the same length on both axes. {data.positionMeaning}. {data.gapPolicy}
         </figcaption>
-        <TopView data={data} shown={shown} anchor={anchor} frame={frame} onFrame={setFrame} />
+        <PlaneView
+          data={data}
+          plane={plane}
+          shown={shown}
+          anchor={anchor}
+          frame={frame}
+          onFrame={setFrame}
+        />
         <ul className="walk-legend">
           {data.series.map((series) => (
             <li key={series.id}>
@@ -253,44 +286,51 @@ function WalkChart({ data }: { data: SeriesFile }) {
   )
 }
 
-function TopView({
+function PlaneView({
   data,
+  plane,
   shown,
   anchor,
   frame,
   onFrame,
 }: {
   data: SeriesFile
+  plane: PlaneId
   shown: Series[]
   anchor: Sample | undefined
   frame: number
   onFrame: (frame: number) => void
 }) {
+  const spec = PLANES[plane]
+  const domain =
+    plane === 'xy'
+      ? { h: data.domain.x, v: data.domain.y }
+      : equalDomain(data.components[spec.h], data.components[spec.v])
   const { ref, width } = useBoxWidth()
   const plot = Math.min(Math.max(180, width - 72), 460)
   const chartWidth = plot + 70
   const chartHeight = plot + 114
 
   return (
-    <div className="walk-plot" ref={ref} data-plot="xy">
+    <div className="walk-plot" ref={ref} data-plot={plane}>
       <ComposedChart width={chartWidth} height={chartHeight} margin={{ top: 12, right: 12, bottom: 72, left: 0 }}>
         <CartesianGrid stroke="#d2c8b6" />
         <XAxis
           type="number"
-          dataKey="x"
-          domain={data.domain.x}
+          dataKey={spec.h}
+          domain={domain.h}
           allowDataOverflow
           tickFormatter={(value: number) => value.toFixed(1)}
-          label={{ value: 'X (m)', position: 'insideBottom', offset: -4 }}
+          label={{ value: spec.hLabel, position: 'insideBottom', offset: -4 }}
         />
         <YAxis
           type="number"
-          dataKey="y"
-          domain={data.domain.y}
+          dataKey={spec.v}
+          domain={domain.v}
           allowDataOverflow
           width={58}
           tickFormatter={(value: number) => value.toFixed(1)}
-          label={{ value: 'Y (m)', angle: -90, position: 'insideLeft' }}
+          label={{ value: spec.vLabel, angle: -90, position: 'insideLeft' }}
         />
         <Tooltip content={(props) => <QueryTip active={props.active} payload={props.payload} onFrame={onFrame} />} isAnimationActive={false} />
         {shown.flatMap((series) => {
@@ -302,7 +342,7 @@ function TopView({
               <Line
                 key={`${series.id}-${run[0]?.frame ?? 'line'}`}
                 data={run}
-                dataKey="y"
+                dataKey={spec.v}
                 stroke={series.color}
                 strokeDasharray={series.dash}
                 strokeWidth={2}
@@ -317,7 +357,7 @@ function TopView({
               <Scatter
                 key={`${series.id}-points`}
                 data={singles}
-                dataKey="y"
+                dataKey={spec.v}
                 fill={series.color}
                 isAnimationActive={false}
                 legendType="none"
@@ -332,7 +372,7 @@ function TopView({
             <Scatter
               key={`${series.id}-head`}
               data={[sample]}
-              dataKey="y"
+              dataKey={spec.v}
               fill={series.color}
               isAnimationActive={false}
               legendType="none"
@@ -340,7 +380,7 @@ function TopView({
           )
         })}
         {anchor ? (
-          <Scatter data={[anchor]} dataKey="y" shape={AnchorDot} isAnimationActive={false} legendType="none" />
+          <Scatter data={[anchor]} dataKey={spec.v} shape={AnchorDot} isAnimationActive={false} legendType="none" />
         ) : null}
       </ComposedChart>
     </div>

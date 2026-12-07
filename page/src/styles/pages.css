@@ -141,6 +141,7 @@
 .table-scroll {
   overflow-x: auto;
   max-width: 100%;
+  min-width: 0;
   margin: 0 0 1rem;
 }
 
@@ -456,6 +457,42 @@
   gap: 0.8rem;
 }
 
+.pair-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.pair-chart {
+  margin: 0;
+  min-width: 0;
+}
+
+.pair-scale {
+  margin: 0;
+  font-weight: 650;
+}
+
+.motion-grid,
+.sfm-own {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.sfm-own {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+@media (max-width: 900px) {
+  .pair-charts,
+  .motion-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .problem {
   margin: 0 0 2.4rem;
   max-width: 52rem;
@@ -555,7 +592,7 @@
 }
 
 body:has(.wind-page) {
-  min-width: min(320px, 100%);
+  min-width: 0;
 }
 
 .wind-page h1 {

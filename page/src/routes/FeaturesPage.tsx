@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { DescriptorCharts } from '../components/charts/DescriptorCharts.tsx'
 import { SourceNote } from '../components/content/SourceNote.tsx'
+import { CombinedMotion } from '../components/features/CombinedMotion.tsx'
 import {
   BackprojectionDemo,
   DepthMappingDemo,
@@ -130,6 +131,32 @@ export function FeaturesPage() {
             the single success, 1.38°.
           </figcaption>
         </figure>
+      </Section>
+      <Section id="combined-motion" title="Combined motion" wide>
+        <p>
+          On one simulated combined motion, can SIFT and BFM still follow the known step
+          once ORB is no longer setting the scale? Recording 20260926_155419 has 30 source
+          pairs. Rotation components are degrees in the source camera frame. Translation is
+          meters in that same frame. The known motion is the dashed line. These figures are
+          the historical camera-local diagnostic, separate from the one-axis charts above.
+        </p>
+        <p>
+          The charts use a rerun of the same combined motion on the 155419 extract: 30 source
+          frames, one planar warp, then the current ratio test and PnP. The two images under
+          the charts are the original report figures. HOG still returns no pose. SIFT’s median
+          absolute error stays near a few thousandths of a degree and a few tenths of a
+          millimeter. BFM’s largest median component is about 0.085° and 0.0013 m.
+        </p>
+        <CombinedMotion />
+        <p>
+          <a href={publicUrl('docs/midterm.pdf')}>Midterm report</a>
+          {' · '}
+          <a href={publicUrl('data/combined-motion-20260926.json')}>Download the rerun pairs (JSON)</a>
+        </p>
+        <SourceNote>
+          The two report figures use different vertical scales. The charts above are the
+          rerun, not a digitization of those images.
+        </SourceNote>
       </Section>
       <Section id="metrics" title="Precision, pose success, rotation error">
         <p>
