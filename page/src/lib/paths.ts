@@ -28,6 +28,7 @@ export const COURSE = {
 
 export const REPO_URL = 'https://github.com/Donkey0322/GrassVIO'
 export const REPO_COMMIT = 'af8aaea'
+export const PRESENTATION_URL = 'https://www.youtube.com/watch?v=1yMPMNlYTVw'
 
 export function publicUrl(path: string): string {
   const base = import.meta.env.BASE_URL

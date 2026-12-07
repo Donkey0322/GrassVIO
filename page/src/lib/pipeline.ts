@@ -98,7 +98,7 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
   ],
   [ROUTES.resources]: [
     { id: 'github', label: 'Code' },
-    { id: 'reports', label: 'Reports and technical PDFs' },
+    { id: 'reports', label: 'Presentation and reports' },
     { id: 'media', label: 'Selected media and tables' },
     { id: 'technical', label: 'Technical references' },
     { id: 'reproduce', label: 'Reproduce' },

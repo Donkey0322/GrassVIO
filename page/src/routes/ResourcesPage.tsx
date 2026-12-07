@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { RetentionSweep } from '../components/discussion/DiscussionEvidence.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
-import { AUTHORS, REPO_COMMIT, REPO_URL, ROUTES, publicUrl, sectionPath } from '../lib/paths.ts'
+import { AUTHORS, PRESENTATION_URL, REPO_COMMIT, REPO_URL, ROUTES, publicUrl, sectionPath } from '../lib/paths.ts'
 
 const DOCS = [
   ['docs/midterm.pdf', 'Midterm report (PDF)'],
@@ -35,8 +35,11 @@ export function ResourcesPage() {
           <Link to={sectionPath(ROUTES.resources, 'technical')}>Technical references</Link>.
         </p>
       </Section>
-      <Section id="reports" title="Reports and technical PDFs">
+      <Section id="reports" title="Presentation and reports">
         <ul>
+          <li>
+            <a href={PRESENTATION_URL}>Project presentation (YouTube)</a>
+          </li>
           {DOCS.map(([file, label]) => (
             <li key={file}>
               <a href={publicUrl(file)}>{label}</a>

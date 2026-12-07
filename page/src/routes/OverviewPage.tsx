@@ -7,7 +7,7 @@ const Formula = lazy(() =>
 )
 import { StillFigure } from '../components/media/StillFigure.tsx'
 import { STILLS } from '../lib/media.ts'
-import { AUTHORS, COURSE, ROUTES, sectionPath } from '../lib/paths.ts'
+import { AUTHORS, COURSE, PRESENTATION_URL, ROUTES, sectionPath } from '../lib/paths.ts'
 
 export function OverviewPage() {
   const [formulaReady, setFormulaReady] = useState(false)
@@ -32,9 +32,9 @@ export function OverviewPage() {
               </Link>
             </li>
             <li>
-              <Link className="button" to={ROUTES.wind}>
-                Wind experiments
-              </Link>
+              <a className="button" href={PRESENTATION_URL}>
+                Watch the presentation
+              </a>
             </li>
           </ul>
           <p className="authors">
