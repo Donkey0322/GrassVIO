@@ -10,17 +10,8 @@ import {
   YAxis,
 } from 'recharts'
 import { usePublicJson } from '../../lib/usePublicJson.ts'
+import { METHODS, METHOD_STYLE, type MethodName } from '../../lib/methods.ts'
 import { publicUrl } from '../../lib/paths.ts'
-
-const METHODS = ['orb', 'sift', 'hog', 'bfm'] as const
-type MethodName = (typeof METHODS)[number]
-
-const METHOD_STYLE: Record<MethodName, { label: string; stroke: string; dash: string }> = {
-  orb: { label: 'ORB', stroke: '#1f2c21', dash: '0' },
-  sift: { label: 'SIFT', stroke: '#5e7f93', dash: '7 4' },
-  hog: { label: 'HOG', stroke: '#b45c32', dash: '2 3' },
-  bfm: { label: 'BFM order 5', stroke: '#4f7a46', dash: '10 4 2 4' },
-}
 
 const AXES = [
   { id: 'roll', label: 'Roll' },

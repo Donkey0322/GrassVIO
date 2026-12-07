@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { SourceNote } from '../components/content/SourceNote.tsx'
+import { BalancedWind, DevelopmentOutcomes } from '../components/discussion/DiscussionEvidence.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { publicUrl, ROUTES, sectionPath } from '../lib/paths.ts'
 
@@ -65,6 +66,52 @@ export function DiscussionPage() {
           <a href={publicUrl('data/wind-primary.json')}>Primary wind prior table</a>, recording
           20260926_102608b, 121 frames.
         </SourceNote>
+      </Section>
+      <Section id="random-baseline" title="Against a random baseline">
+        <p>
+          A filter that drops matches should beat dropping the same number at random. This
+          run tests that on two recordings held out of the weight search, four kinds of
+          synthetic wind, and two priors: 16 conditions of 121 frames. Policies A and B
+          keep the 90% of scorable matches they score highest. Random keeps a random 90%,
+          five seeds per condition.
+        </p>
+        <BalancedWind />
+        <p>
+          Random has the lowest mean, 39.78 mm, against 42.06 mm for A, 41.94 mm for B, and
+          44.40 mm unfiltered. A and B improve on unfiltered only on coherent wind, 85.67
+          and 84.63 mm against 107.78 mm. On local, mixed, and scattered wind both are worse
+          than unfiltered and worse than random. Every path completes, so the difference is
+          accuracy, not tracking loss.
+        </p>
+        <p>
+          Neither policy passed the search’s own qualification rule; both are exploratory
+          picks. Unfiltered and random do not use the prior, so their 16 conditions are 8
+          distinct runs counted at both priors.
+        </p>
+        <p>
+          <Link to={sectionPath(ROUTES.wind, 'filter-conditions')}>Primary and scattered offsets on three recordings</Link>.
+        </p>
+        <SourceNote>
+          <a href={publicUrl('data/discussion-evidence.json')}>Balanced-wind and development counts</a>, run
+          balanced-wind-20261201-full-v1, recordings 20260926_155614 and 20261026_173154.
+        </SourceNote>
+      </Section>
+      <Section id="development-cases" title="How often filtering helps">
+        <p>
+          The reliability score with frozen weights was run on 180 short simulated paths,
+          keeping the 90% of matches it scores highest. A case counts as improved or degraded by its median per-frame position
+          error against the unfiltered path. All 180 filtered paths reach the last frame.
+        </p>
+        <DevelopmentOutcomes />
+        <p>
+          70 cases improve, 14 stay similar, and 96 degrade. The median change is +0.09 mm,
+          slightly worse. More cases degrade than improve, by a small amount each. These are
+          the development recordings the score was tuned on, so the count is not a held-out
+          estimate. A case is similar when the two medians differ by less than 0.001 mm.
+        </p>
+        <p>
+          <Link to={sectionPath(ROUTES.resources, 'extensions')}>The same count at five retention levels</Link>.
+        </p>
       </Section>
       <Section id="no-independent-truth" title="What real recordings can support">
         <p>

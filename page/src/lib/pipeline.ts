@@ -48,6 +48,8 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
     { id: 'timestamps', label: 'Timestamps and sync' },
     { id: 'calibration', label: 'Intrinsics and extrinsics' },
     { id: 'condition-labels', label: 'Wind and illumination labels' },
+    { id: 'moving-shadow', label: 'A moving shadow, recorded' },
+    { id: 'dataset-index', label: 'Dataset index' },
   ],
   [ROUTES.features]: [
     { id: 'matching', label: 'Descriptor matching' },
@@ -58,6 +60,8 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
     { id: 'pose-chaining', label: 'Physical motion transform' },
     { id: 'six-axes', label: 'Six motion axes' },
     { id: 'combined-motion', label: 'Combined motion' },
+    { id: 'across-recordings', label: 'Across recordings' },
+    { id: 'lighting', label: 'Lighting changes' },
     { id: 'metrics', label: 'Precision, pose success, rotation error' },
   ],
   [ROUTES.reliability]: [
@@ -66,10 +70,12 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
     { id: 'neighborhood', label: 'Neighborhood cues' },
     { id: 'persistence', label: 'Temporal persistence' },
     { id: 'active-cues', label: 'Cues used in each experiment' },
+    { id: 'mixed-corruption', label: 'Full score against the residual alone' },
   ],
   [ROUTES.wind]: [
     { id: 'explore', label: 'Explore the matches' },
     { id: 'replay', label: 'Replay the experiment' },
+    { id: 'filter-conditions', label: 'When filtering helps' },
     { id: 'priors', label: 'Prior conditions' },
     { id: 'real-recordings', label: 'Real recordings' },
   ],
@@ -86,6 +92,8 @@ export const PAGE_SECTIONS: Record<string, PageSection[]> = {
   [ROUTES.discussion]: [
     { id: 'descriptor-failure', label: 'When descriptors fail' },
     { id: 'prior-bias', label: 'Prior bias and filtering' },
+    { id: 'random-baseline', label: 'Against a random baseline' },
+    { id: 'development-cases', label: 'How often filtering helps' },
     { id: 'no-independent-truth', label: 'What real recordings can support' },
   ],
   [ROUTES.resources]: [

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { RetentionSweep } from '../components/discussion/DiscussionEvidence.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { AUTHORS, REPO_COMMIT, REPO_URL, ROUTES, publicUrl, sectionPath } from '../lib/paths.ts'
 
@@ -106,6 +107,20 @@ export function ResourcesPage() {
             <code>page/public/data/sfm-recordings.json</code>.
           </li>
           <li>
+            Three-recording offsets: <code>joint-8b97b9a71985</code>, earlier score id{' '}
+            <code>existing-score-0.70</code>. Mixed corruption: <code>full-60cdbc9a9555</code>.
+            Balanced wind: <code>balanced-wind-20261201-full-v1</code>, policies{' '}
+            <code>sobol-0063</code> (A) and <code>sobol-0005</code> (B). Development cases:{' '}
+            <code>main-7472b7199eb3</code>. Retention sweep: <code>retention-39dd42eac939</code>.
+          </li>
+          <li>
+            Lighting evaluation: <code>scripts/analysis/rgbd/lighting_eval.py</code>, simulator{' '}
+            <code>src/channels/rgbd/simulation/photometric.py</code>, outputs{' '}
+            <code>out/analysis/rgbd/method/lighting/full/</code>. Segment labels:{' '}
+            <code>data/recording_labels/segments.csv</code>. Per-recording precision:{' '}
+            <code>report/data/precision_by_recording.csv</code>.
+          </li>
+          <li>
             Copied reports come from <code>report/midterm.pdf</code>,{' '}
             <code>report/reliability_model.pdf</code>, and <code>references/docs/</code>.
             Descriptor CSVs come from <code>report/data/</code>.
@@ -114,6 +129,8 @@ export function ResourcesPage() {
             Follow-on outputs that are not the headline numbers:{' '}
             <code>out/presentation/world_frame/prior/</code>,{' '}
             <code>out/analysis/rgbd/reliability/balanced_wind/</code>,{' '}
+            <code>out/analysis/rgbd/reliability/prior_robustness/prior-91adebc541e5/full/</code>,{' '}
+            <code>out/analysis/rgbd/reliability/diagnostics/development-957611e3c5c1/</code>,{' '}
             <code>out/analysis/rgbd/reliability/loop/full/confirmation/report.md</code>,{' '}
             <code>integrations/openvins/README.md</code>,{' '}
             <code>out/analysis/orbslam3/baseline_summary.csv</code>.
@@ -148,6 +165,27 @@ export function ResourcesPage() {
             <a href={publicUrl('media/structure-world-20261119.ply')}>SfM point cloud (PLY)</a>
           </li>
           <li>
+            <a href={publicUrl('data/wind-conditions.json')}>Primary and scattered offsets, three recordings</a>
+            {' · '}
+            <a href={publicUrl('data/mixed-corruption.json')}>Mixed corruption</a>
+            {' · '}
+            <a href={publicUrl('data/discussion-evidence.json')}>Balanced wind, development cases, retention sweep</a>
+          </li>
+          <li>
+            <a href={publicUrl('data/lighting-real.json')}>Moving-shadow frames</a>
+            {' · '}
+            <a href={publicUrl('data/lighting-eval.json')}>Lighting evaluation</a>
+            {' · '}
+            <a href={publicUrl('data/lighting-eval-pairs.csv')}>Lighting pairs (CSV)</a>
+            {' · '}
+            <a href={publicUrl('data/descriptor-by-recording.json')}>Descriptors by recording</a>
+          </li>
+          <li>
+            <a href={publicUrl('data/dataset-index.json')}>Dataset index</a>
+            {' · '}
+            <a href={publicUrl('data/imu-zero-velocity-20261119.json')}>Zero-velocity IMU paths</a>
+          </li>
+          <li>
             <a href={publicUrl('data/sources.json')}>Source manifest</a>
           </li>
         </ul>
@@ -170,7 +208,11 @@ npm run lint
 npm run build
 
 # regenerate public data when out/ and references/ are present
-../.venv/bin/python scripts/export_site_data.py`}</pre>
+../.venv/bin/python scripts/export_site_data.py
+
+# rerun the lighting evaluation, from the repository root
+.venv/bin/python -m scripts.analysis.rgbd.lighting_eval --profile smoke
+.venv/bin/python -m scripts.analysis.rgbd.lighting_eval --profile full`}</pre>
         <p>
           <code>npm run build</code> does not read <code>out/</code> or <code>references/</code>.
           Node 22.22.3 is the version in <code>.nvmrc</code>.
@@ -185,6 +227,79 @@ npm run build
           <Link to={ROUTES.trajectories}>Trajectories</Link>. The{' '}
           <Link to={ROUTES.pipeline}>pipeline</Link> is the map back to those sections.
         </p>
+        <dl className="study-list">
+          <div>
+            <dt>Guard and fallback for a biased prior</dt>
+            <dd>
+              Whether a guarded policy finishes paths that the selected filter stops on.
+            </dd>
+            <dd>
+              <strong>Status.</strong> Completion only. More paths finish, but the accuracy target under a biased prior
+              is not met. A fallback that finishes a path is not a recovered trajectory.
+            </dd>
+          </div>
+          <div>
+            <dt>Balanced wind</dt>
+            <dd>
+              Two held-out recordings, four wind patterns, two priors, against a random baseline.
+            </dd>
+            <dd>
+              <strong>Status.</strong> Exploratory. Random has the lowest mean error.{' '}
+              <Link to={sectionPath(ROUTES.discussion, 'random-baseline')}>Discussion</Link>.
+            </dd>
+          </div>
+          <div>
+            <dt>Retention sweep</dt>
+            <dd>
+              The 180 development cases at five retention levels, 900 cases.
+            </dd>
+            <dd>
+              <strong>Status.</strong> Development only. More cases degrade than improve at every level below 1.00.
+            </dd>
+          </div>
+          <div>
+            <dt>Loop confirmation</dt>
+            <dd>
+              3,240 cases. On 270 held-out cases the 0.70 score has position RMSE 9.948 mm
+              against 9.920 mm unfiltered, with 116 against 120 accurate cases. All complete.
+            </dd>
+            <dd>
+              <strong>Status.</strong> Confirmed as no overall improvement.
+            </dd>
+          </div>
+          <div>
+            <dt>Point diagnostics</dt>
+            <dd>
+              Share of moving, correctly matched points rejected when 90% of static points
+              are kept: residual alone 0.348, fused 0.338, over 11,656,344 points.
+            </dd>
+            <dd>
+              <strong>Status.</strong> A per-point measure. It is not a trajectory result.
+            </dd>
+          </div>
+          <div>
+            <dt>OpenVINS adapter</dt>
+            <dd>
+              Prepares and replays one recording through OpenVINS.
+            </dd>
+            <dd>
+              <strong>Status.</strong> Runs. The reliability score is not fed into its update, and no OpenVINS
+              trajectory is reported here.
+            </dd>
+          </div>
+          <div>
+            <dt>Lighting evaluation</dt>
+            <dd>
+              Four descriptors under dimming and two shadows, 30 simulated pairs.
+            </dd>
+            <dd>
+              <strong>Status.</strong> Small simulated evaluation.{' '}
+              <Link to={sectionPath(ROUTES.features, 'lighting')}>Features</Link>.
+            </dd>
+          </div>
+        </dl>
+        <h3>Retention sweep</h3>
+        <RetentionSweep />
         <p>
           Their run ids and local paths are in{' '}
           <Link to={sectionPath(ROUTES.resources, 'technical')}>Technical references</Link>.

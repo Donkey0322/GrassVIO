@@ -1,5 +1,5 @@
 {
-  "repoHead": "a0f224ba9457d052a2bddad60f58574dbf8c0f46",
+  "repoHead": "dbf3c2cdbbf04f8f1b19a52240b079a729924821",
   "researchBaseline": "af8aaea",
   "note": "Public files are the website inputs. Regenerating this manifest requires the local out/ and references/ trees; the production build does not.",
   "descriptorChecks": {
@@ -250,6 +250,79 @@
         "anchorFrame": 0
       }
     ]
+  },
+  "evidence": {
+    "wind_conditions": {
+      "file": "data/wind-conditions.json",
+      "sha256": "7b7c801bbdb1b1666693282616d842b6a4db12533df53e17619ca69fc432d4ba",
+      "rows": 18
+    },
+    "discussion_evidence": {
+      "file": "data/discussion-evidence.json",
+      "sha256": "80f086c6c4d4539292c693f2ab6b1883061769b52f67fd3eb772b0fd05b3afd0",
+      "balancedWindConditions": 16,
+      "developmentCases": 180,
+      "retentionCases": 900
+    },
+    "lighting_real": {
+      "file": "data/lighting-real.json",
+      "sha256": "2331a3ede4db54925bf908767d967c54a4a26fff7363e9086881b816353ee102",
+      "frames": [
+        75,
+        88,
+        165
+      ]
+    },
+    "lighting_eval": {
+      "file": "data/lighting-eval.json",
+      "sha256": "dfb2c8cb4142bc4e30183214ddc16e84748e8d1c911f4d09b461d329cab086a1",
+      "pairsTable": "data/lighting-eval-pairs.csv",
+      "pairsTableSha256": "9bb818f710fb524e81e6e4f02ebc55e125f51a0f46b842c2f0a8d5043e5d1d1d",
+      "pairs": 480,
+      "poseReturnedPooled": {
+        "clean/orb": "30/30",
+        "clean/sift": "30/30",
+        "clean/hog": "0/30",
+        "clean/bfm": "30/30",
+        "global_dimming/orb": "30/30",
+        "global_dimming/sift": "30/30",
+        "global_dimming/hog": "0/30",
+        "global_dimming/bfm": "30/30",
+        "soft_shadow/orb": "30/30",
+        "soft_shadow/sift": "30/30",
+        "soft_shadow/hog": "0/30",
+        "soft_shadow/bfm": "30/30",
+        "hard_shadow/orb": "30/30",
+        "hard_shadow/sift": "30/30",
+        "hard_shadow/hog": "0/30",
+        "hard_shadow/bfm": "30/30"
+      }
+    },
+    "mixed_corruption": {
+      "file": "data/mixed-corruption.json",
+      "sha256": "09ae43ad0e8391efd1c121cfc231f7d4e11c8467a8b78dcbeb3cc3d65c23c589",
+      "rows": 24
+    },
+    "descriptor_recordings": {
+      "file": "data/descriptor-by-recording.json",
+      "sha256": "f42034b2e7d7694b28710c61d8605b71fd322f93e377ac6e517a6066a99b87b2",
+      "recordings": 15
+    },
+    "zero_velocity": {
+      "file": "data/imu-zero-velocity-20261119.json",
+      "sha256": "18d75d22a27b94dada455e3740f5dbe508d078fd785388421d9891a23f16272b",
+      "endpointDistanceM": {
+        "imu_initial_v0": 28.076,
+        "imu_fitted_to_sift_rgbd": 0.1043,
+        "sift_rgbd": 0.1443
+      }
+    },
+    "dataset_index": {
+      "file": "data/dataset-index.json",
+      "sha256": "af24d514c1c050e549100ab26b39e5ac7e7589ba46b310f7015ad1d79bc17a38",
+      "recordings": 54,
+      "segments": 85
+    }
   },
   "gaps": [
     "Per-frame retained/rejected match arrows are not in this export. The simulation clip is the published 0 degree trajectory animation, not a lawn overlay.",

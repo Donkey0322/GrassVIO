@@ -283,7 +283,7 @@ function FrameChart({ data }: { data: PairFile }) {
     scene === 'overview'
       ? 'All six curves share the full vertical scale. The cursor is the same pair on both charts.'
       : scene === 'peak'
-        ? `The cursor is f${data.sourceFrames[peak]} → f${data.targetFrames[peak]}. ORB displacement is ${orb?.translationMm[peak]?.toFixed(2) ?? ''} mm. The scale is still the full chart, which is why the other curves sit low.`
+        ? `The marked point is f${data.sourceFrames[peak]} → f${data.targetFrames[peak]}, where ORB displacement peaks at ${orb?.translationMm[peak]?.toFixed(2) ?? ''} mm. The label stays on that point. Inspect pair starts there and reads out whichever pair the cursor is on. The scale is still the full chart, which is why the other curves sit low.`
         : `ORB, HOG, and BFM have left the chart. Displacement now fits SIFT and the two IMU curves. ${rotationHeld ? 'Rotation keeps the full scale, because those three curves reach the same rotation peak.' : 'Rotation uses the smaller visible peak and does not exceed the full scale.'}`
 
   return (
@@ -350,9 +350,10 @@ function FrameChart({ data }: { data: PairFile }) {
       </label>
       <dl className="walk-readout">
         <div>
-          <dt>Pair</dt>
-          <dd>
+          <dt>Current pair</dt>
+          <dd data-readout="pair">
             f{data.sourceFrames[frame]} → f{data.targetFrames[frame]}
+            {scene === 'peak' && frame !== peak ? ` · the ORB peak is f${data.sourceFrames[peak]} → f${data.targetFrames[peak]}` : ''}
           </dd>
         </div>
         {curves
@@ -457,16 +458,7 @@ function MotionPlot({
               content={(props) => <PairTip active={props.active} payload={props.payload} onFrame={onFrame} />}
               isAnimationActive={false}
             />
-            <ReferenceLine
-              x={frames[frame]}
-              stroke="#152940"
-              strokeDasharray="4 3"
-              label={
-                marker
-                  ? { value: marker.label, position: 'insideTopRight', fill: '#b45c32', fontSize: 12 }
-                  : undefined
-              }
-            />
+            <ReferenceLine x={frames[frame]} stroke="#152940" strokeDasharray="4 3" />
             {curves.flatMap((curve) =>
               runs(frames, curve[metric])
                 .filter((run) => run.length >= 2)
@@ -492,6 +484,7 @@ function MotionPlot({
                 data={[marker]}
                 dataKey="value"
                 fill="#b45c32"
+                shape={PeakDot}
                 isAnimationActive={false}
                 legendType="none"
               />
@@ -500,6 +493,18 @@ function MotionPlot({
         ) : null}
       </div>
     </figure>
+  )
+}
+
+function PeakDot({ cx, cy, payload }: { cx?: number; cy?: number; payload?: { label?: string } }) {
+  if (cx == null || cy == null) return null
+  return (
+    <g data-peak-marker="orb">
+      <circle cx={cx} cy={cy} r={4.5} fill="#b45c32" stroke="#fff" strokeWidth={1.5} />
+      <text x={cx - 9} y={cy + 4} textAnchor="end" fill="#b45c32" fontSize={12} fontWeight={700}>
+        {payload?.label}
+      </text>
+    </g>
   )
 }
 

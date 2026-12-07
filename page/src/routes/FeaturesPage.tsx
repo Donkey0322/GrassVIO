@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom'
 import { DescriptorCharts } from '../components/charts/DescriptorCharts.tsx'
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { CombinedMotion } from '../components/features/CombinedMotion.tsx'
+import { LightingChanges } from '../components/features/LightingChanges.tsx'
+import { RecordingPrecision } from '../components/features/RecordingPrecision.tsx'
 import {
   BackprojectionDemo,
   DepthMappingDemo,
@@ -157,6 +159,24 @@ export function FeaturesPage() {
           The two report figures use different vertical scales. The charts above are the
           rerun, not a digitization of those images.
         </SourceNote>
+      </Section>
+      <Section id="across-recordings" title="Across recordings" wide>
+        <p>
+          Does the ranking hold from one lawn recording to the next? Only in part. The
+          same combined motion is applied to 15 recordings, 30 frames each. SIFT barely
+          moves between recordings. ORB and HOG move a lot, and ORB passes SIFT on some
+          lawns.
+        </p>
+        <RecordingPrecision />
+      </Section>
+      <Section id="lighting" title="Lighting changes" wide>
+        <p>
+          The camera motion is held fixed and only the brightness of the second frame
+          changes. Switch between a clean target, a uniform dimming, and two local shadows.
+          The real footage this imitates is on the{' '}
+          <Link to={sectionPath(ROUTES.data, 'moving-shadow')}>data page</Link>.
+        </p>
+        <LightingChanges />
       </Section>
       <Section id="metrics" title="Precision, pose success, rotation error">
         <p>

@@ -2,10 +2,12 @@ import { useRef } from 'react'
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
+import { FilterConditions } from '../components/wind/FilterConditions.tsx'
 import { MatchSandbox } from '../components/wind/MatchSandbox.tsx'
 import { WindReplay } from '../components/wind/WindReplay.tsx'
 import { STILLS } from '../lib/media.ts'
-import { publicUrl, ROUTES } from '../lib/paths.ts'
+import { Link } from 'react-router-dom'
+import { publicUrl, ROUTES, sectionPath } from '../lib/paths.ts'
 import { usePublicJson } from '../lib/usePublicJson.ts'
 import handheldPublished from '../../public/data/wind-handheld.json'
 
@@ -168,6 +170,28 @@ export function WindPage() {
             </p>
           </details>
         </div>
+      </Section>
+      <Section id="filter-conditions" title="When does filtering help?" wide>
+        <p>
+          The replay is one recording and one kind of offset. The table repeats it on three
+          recordings and adds a second kind. Every run is 121 frames with a 0° prior, which
+          is the true relative pose from the simulated route. Switch the filter to compare
+          each one against the unfiltered run.
+        </p>
+        <FilterConditions />
+        <p>
+          On the primary offsets the selected filter brings the unfiltered error from 468.61,
+          148.02, and 446.14 mm down to 0.59, 0.55, and 0.34 mm. On the scattered offsets it
+          keeps about 2% of the matches and stops at frame 0 on all three recordings, while
+          the unfiltered run finishes at 40 to 47 mm. The earlier score does the reverse: it
+          finishes the scattered runs under 1 mm and leaves the primary runs no better than
+          unfiltered. Neither filter helps on both kinds of offset, even with a true prior.
+        </p>
+        <p>
+          <Link to={sectionPath(ROUTES.wind, 'priors')}>What a wrong prior does to the selected filter</Link>
+          {' · '}
+          <Link to={sectionPath(ROUTES.discussion, 'random-baseline')}>The same filters against a random baseline</Link>
+        </p>
       </Section>
       <Section id="priors" title="Prior conditions" wide>
         {wind.error ? <p className="source-note">{wind.error}</p> : null}

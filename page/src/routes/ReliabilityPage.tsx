@@ -3,6 +3,7 @@ import { Formula } from '../components/content/Formula.tsx'
 import { SourceNote } from '../components/content/SourceNote.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
+import { MixedCorruption } from '../components/reliability/MixedCorruption.tsx'
 import { STILLS } from '../lib/media.ts'
 import { publicUrl, ROUTES, sectionPath } from '../lib/paths.ts'
 
@@ -195,6 +196,25 @@ export function ReliabilityPage() {
           {' · '}
           <Link to={sectionPath(ROUTES.resources, 'technical')}>Technical references</Link>
         </SourceNote>
+      </Section>
+      <Section id="mixed-corruption" title="Full score against the residual alone" wide>
+        <p>
+          Do the neighborhood and time cues add anything once the residual is in the score?
+          Two recordings that were not used to choose the weights get a mix of three offset
+          patterns at once. The full score and the residual cue alone keep the same share of
+          matches.
+        </p>
+        <MixedCorruption />
+        <p>
+          With a true prior both filters recover the path: unfiltered ends at 47.96 and
+          41.99 mm, the full score at 1.69 and 2.06 mm, and the residual alone at 1.49 and
+          1.50 mm. The residual alone is no worse on either recording, so this test does
+          not show a gain from the added cues. With a 1° prior both filters stop at the
+          first pose step, on clean and on mixed input, while the unfiltered run finishes.
+        </p>
+        <p>
+          <Link to={sectionPath(ROUTES.wind, 'filter-conditions')}>The same filter on primary and scattered offsets</Link>.
+        </p>
       </Section>
     </PageShell>
   )

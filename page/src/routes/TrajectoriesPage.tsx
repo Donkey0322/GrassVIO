@@ -6,6 +6,7 @@ import { FrameMotion } from '../components/trajectories/FrameMotion.tsx'
 import { SfmRecordings } from '../components/trajectories/SfmRecordings.tsx'
 import { PointCloudGate } from '../components/trajectories/PointCloudGate.tsx'
 import { WalkTrajectories } from '../components/trajectories/WalkTrajectories.tsx'
+import { ZeroVelocity } from '../components/trajectories/ZeroVelocity.tsx'
 import { STILLS } from '../lib/media.ts'
 import { publicUrl, REPO_COMMIT, REPO_URL, ROUTES, sectionPath } from '../lib/paths.ts'
 import { usePublicJson } from '../lib/usePublicJson.ts'
@@ -103,6 +104,16 @@ export function TrajectoriesPage() {
           the figures is RGB-D-assisted IMU, not a raw inertial trajectory and not an
           independent translation truth.
         </p>
+        <details className="reader-details">
+          <summary>What the IMU gives without RGB-D help</summary>
+          <p>
+            Integrating the same samples from the anchor with zero initial velocity and no
+            visual correction drifts 28.08 m from the start over 30 s. The RGB-D-assisted
+            curve ends 0.10 m from its start and the SIFT RGB-D path 0.14 m. This is why
+            the site plots the assisted curve and names it as assisted.
+          </p>
+          <ZeroVelocity />
+        </details>
         <p>
           OpenVINS is a separate adapter and replay. It runs on one existing extract without
           resampling camera frames. It does not yet use the reliability score. The

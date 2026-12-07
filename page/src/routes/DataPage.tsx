@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom'
 import { SourceNote } from '../components/content/SourceNote.tsx'
+import { DatasetIndex } from '../components/data/DatasetIndex.tsx'
+import { MovingShadow } from '../components/data/MovingShadow.tsx'
 import { PageShell, Section } from '../components/layout/PageShell.tsx'
 import { StillFigure } from '../components/media/StillFigure.tsx'
 import { STILLS } from '../lib/media.ts'
@@ -141,6 +143,32 @@ export function DataPage() {
           handheld visible-wind, stable-light intervals 20261106_085224 frames 95–209 and
           20261106_085301 frames 185–229. A label is not itself a motion residual.
         </p>
+      </Section>
+      <Section id="moving-shadow" title="A moving shadow, recorded" wide>
+        <p>
+          What does a lighting change look like when the camera and the grass are both
+          still? On the tripod recording 20261106_085611 a shadow sweeps the lower left of
+          the lawn. Step between the three frames, or show what changed since the first.
+        </p>
+        <MovingShadow />
+        <p>
+          Between f75 and f88 the marked region darkens by 14.3 gray levels and the whole
+          frame by 8.5. The lawn texture stays where it was. A descriptor now sees the same
+          points under a different brightness, with no camera motion to explain it.
+        </p>
+        <p>
+          <Link to={sectionPath(ROUTES.features, 'lighting')}>
+            The same kind of change, applied under control to simulated pairs
+          </Link>
+          .
+        </p>
+      </Section>
+      <Section id="dataset-index" title="Dataset index" wide>
+        <p>
+          Every recording behind this site, with the reviewed labels counted by segment.
+          Uncertain labels stay uncertain; they are not folded into either side.
+        </p>
+        <DatasetIndex />
       </Section>
     </PageShell>
   )
